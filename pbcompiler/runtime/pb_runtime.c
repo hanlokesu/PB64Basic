@@ -2842,6 +2842,16 @@ static char* bstr_from_buf_len(char* buf, unsigned int len) {
     return bstr;
 }
 
+/* STR$(DWORD): PBWin prints the full unsigned value with a leading blank
+   (" 4294967295"), not a signed -1 (PBWin10 measured, batch 428). */
+char* pb_str_u32(unsigned int v) {
+    char* buf = (char*)malloc(64);
+    if (!buf) return 0;
+    buf[0] = ' ';
+    snprintf(buf + 1, 63, "%u", v);
+    return bstr_from_buf(buf);
+}
+
 char* pb_format_digits(double val, int digits);   /* forward decl */
 
 /* ============================================================
@@ -5471,6 +5481,16 @@ void pb_print_str(const char* s) {
 void pb_print_i32(int v) {
     char buf[64];
     snprintf(buf, sizeof(buf), "% d", v);
+    pb_print_write(buf, (unsigned long)strlen(buf));
+}
+
+/* PB DWORD is unsigned; PRINT &HFFFFFFFF must show 4294967295, not -1
+   (PBWin10 measured, batch 428). */
+void pb_print_u32(unsigned int v) {
+    char buf[64];
+    /* `% u` is undefined for unsigned; keep PB's leading space explicitly. */
+    buf[0] = ' ';
+    snprintf(buf + 1, sizeof(buf) - 1, "%u", v);
     pb_print_write(buf, (unsigned long)strlen(buf));
 }
 
@@ -12812,6 +12832,14 @@ void pb_lprint_int(int n) {
     pb_lpt_write(b, (unsigned int)l);
     pb_lpt_write(" ", 1);
 }
+/* DWORD is unsigned: LPRINT &HFFFFFFFF must show 4294967295 without a sign
+   column (PBWin10 measured, batch 428). */
+void pb_lprint_u32(unsigned int n) {
+    char b[32]; int l = sprintf(b, "%u", n);
+    pb_lpt_write(" ", 1);
+    pb_lpt_write(b, (unsigned int)l);
+    pb_lpt_write(" ", 1);
+}
 void pb_lprint_i64(long long n) {
     char b[32]; int l = sprintf(b, "%lld", n);
     if (n >= 0) pb_lpt_write(" ", 1);
@@ -19351,6 +19379,77 @@ unsigned int pb_get_cb_nmid(void) {
 
 void pb_register_dialog_cb(void* fn) { pb_dialog_cb = fn; }
 
+/* Per-dialog callback registry.  The single global pb_dialog_cb made a
+   modeless child inherit whichever callback happened to be registered last:
+   two modeless dialogs with different CALLBACK FUNCTIONs both ran the
+   second one, and a child shown from its parent's WM_INITDIALOG was skipped
+   by the old global re-entrancy guard.  DDT knows the callback at the
+   DIALOG SHOW statement, so register it against the dialog handle. */
+#define PB_DIALOG_CB_SLOTS 64
+typedef struct {
+    void* hwnd;
+    void* fn;
+    int used;
+} pb_dialog_cb_slot;
+static pb_dialog_cb_slot pb_dialog_cbs[PB_DIALOG_CB_SLOTS];
+
+__declspec(dllimport) void* __stdcall GetParent(void*);
+
+void pb_register_dialog_cb_for(void* hwnd, void* fn) {
+    int i;
+    if (!hwnd) { pb_dialog_cb = fn; return; }
+    for (i = 0; i < PB_DIALOG_CB_SLOTS; i++) {
+        if (pb_dialog_cbs[i].used && pb_dialog_cbs[i].hwnd == hwnd) {
+            pb_dialog_cbs[i].fn = fn;
+            return;
+        }
+    }
+    for (i = 0; i < PB_DIALOG_CB_SLOTS; i++) {
+        if (!pb_dialog_cbs[i].used) {
+            pb_dialog_cbs[i].used = 1;
+            pb_dialog_cbs[i].hwnd = hwnd;
+            pb_dialog_cbs[i].fn = fn;
+            return;
+        }
+    }
+}
+
+/* Exact lookup: used=1 with fn=0 means "this dialog deliberately has no
+   callback" and must not fall back to its owner's callback. */
+static int pb_dialog_cb_exact(void* hwnd, void** out) {
+    int i;
+    for (i = 0; i < PB_DIALOG_CB_SLOTS; i++) {
+        if (pb_dialog_cbs[i].used && pb_dialog_cbs[i].hwnd == hwnd) {
+            *out = pb_dialog_cbs[i].fn;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void* pb_dialog_cb_for(void* hwnd) {
+    void* fn = 0;
+    void* h = hwnd;
+    int depth;
+    for (depth = 0; h && depth < 8; depth++) {
+        if (pb_dialog_cb_exact(h, &fn)) return fn;
+        h = GetParent(h);
+    }
+    return pb_dialog_cb;
+}
+
+static void pb_dialog_cb_forget(void* hwnd) {
+    int i;
+    for (i = 0; i < PB_DIALOG_CB_SLOTS; i++) {
+        if (pb_dialog_cbs[i].used && pb_dialog_cbs[i].hwnd == hwnd) {
+            pb_dialog_cbs[i].used = 0;
+            pb_dialog_cbs[i].hwnd = 0;
+            pb_dialog_cbs[i].fn = 0;
+            return;
+        }
+    }
+}
+
 /* DIALOG SHOW MODELESS ... TO result: the result is assigned when the
    dialog is destroyed by DIALOG END, not when the modeless statement
    returns.  Remember the target variable and its storage width here. */
@@ -19707,7 +19806,8 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
            0341 (owner-drawn BUTTON, no explicit `FUNCTION = 1`) showed the
            default "Push" face instead of its black/white FillRect.  Call the
            dialog callback here and consume the message unconditionally. */
-        if (pb_dialog_cb) {
+        void* dcb = pb_dialog_cb_for(hWnd);
+        if (dcb) {
             cb_msg = Msg;
             cb_hwnd = hWnd;
             cb_ctl = di ? di->CtlID : 0;
@@ -19715,7 +19815,7 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
             cb_wparam = wParam;
             cb_lparam = lParam;
             {
-                pb_dlg_cb_fn df = (pb_dlg_cb_fn)pb_dialog_cb;
+                pb_dlg_cb_fn df = (pb_dlg_cb_fn)dcb;
                 (void)df(hWnd, Msg, wParam, lParam);
             }
             return 1;
@@ -19773,6 +19873,7 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
         pb_font_forget(hWnd);
         pb_dlg_info_forget(hWnd);
         pb_lastfocus_forget(hWnd);
+        pb_dialog_cb_forget(hWnd);
         PostQuitMessage(0);
         return 0;
     }
@@ -19795,8 +19896,8 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
             pb_dlg_cb_fn cf = (pb_dlg_cb_fn)fn;
             if (cf(hWnd, Msg, wParam, lParam)) return 0;
         }
-        if (pb_dialog_cb) {
-            pb_dlg_cb_fn df = (pb_dlg_cb_fn)pb_dialog_cb;
+        if (pb_dialog_cb_for(hWnd)) {
+            pb_dlg_cb_fn df = (pb_dlg_cb_fn)pb_dialog_cb_for(hWnd);
             if (df(hWnd, Msg, wParam, lParam)) return 0;
         }
         return DefWindowProcA(hWnd, Msg, wParam, lParam);
@@ -19836,8 +19937,8 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
             cb_wparam = wParam;
             cb_lparam = lParam;
             long long notify_result = 0;
-            if (pb_dialog_cb) {
-                pb_dlg_cb_fn fn = (pb_dlg_cb_fn)pb_dialog_cb;
+            if (pb_dialog_cb_for(hWnd)) {
+                pb_dlg_cb_fn fn = (pb_dlg_cb_fn)pb_dialog_cb_for(hWnd);
                 notify_result = fn(hWnd, Msg, wParam, lParam);
             }
             /* WM_NOTIFY is one of the messages whose LRESULT is meaningful:
@@ -19864,14 +19965,14 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
     if (Msg >= 0x0132 && Msg <= 0x0138) {
         void* br = pb_ctlcolor_brush((void*)lParam, (void*)wParam);
         if (br) return (long long)(size_t)br;
-        if (pb_dialog_cb) {
+        if (pb_dialog_cb_for(hWnd)) {
             cb_msg = Msg;
             cb_hwnd = hWnd;
             cb_ctl = 0;
             cb_ctlmsg = 0;
             cb_wparam = wParam;
             cb_lparam = lParam;
-            pb_dlg_cb_fn df = (pb_dlg_cb_fn)pb_dialog_cb;
+            pb_dlg_cb_fn df = (pb_dlg_cb_fn)pb_dialog_cb_for(hWnd);
             long long r = df(hWnd, Msg, wParam, lParam);
             if (r) return (long)r;
         }
@@ -19942,7 +20043,7 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
        so a `TCP NOTIFY ... 1024` event was posted and silently dropped by
        DefWindowProcA.  A non-zero callback result consumes the message,
        exactly like the WM_COMMAND branch above. */
-    if (pb_dialog_cb) {
+    if (pb_dialog_cb_for(hWnd)) {
         cb_msg = Msg;
         cb_hwnd = hWnd;
         cb_ctl = 0;
@@ -19950,7 +20051,7 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
         cb_wparam = wParam;
         cb_lparam = lParam;
         {
-            pb_dlg_cb_fn df = (pb_dlg_cb_fn)pb_dialog_cb;
+            pb_dlg_cb_fn df = (pb_dlg_cb_fn)pb_dialog_cb_for(hWnd);
             long long r = df(hWnd, Msg, wParam, lParam);
             if (r) return (long)r;
         }
@@ -21121,6 +21222,14 @@ void pb_txt_print_i64(long long v) {
     pb_txt_print_str(buf);
 }
 
+/* TXT PRINT DWORD: unsigned, still reserving PB's leading numeric space. */
+void pb_txt_print_u32(unsigned int v) {
+    char buf[40];
+    buf[0] = ' ';
+    snprintf(buf + 1, sizeof(buf) - 1, "%u", v);
+    pb_txt_print_str(buf);
+}
+
 void pb_txt_print_f64(double v) {
     char buf[64];
     snprintf(buf, sizeof(buf), "% .6g", v);
@@ -21463,21 +21572,29 @@ static void pb_dispatch_init(void* hDlg) {
     /* PBWin sends WM_INITDIALOG before the dialog becomes visible.  The
        hand-built dialog loop never did, so samples that draw in their
        WM_INITDIALOG handler (RULER) stayed blank. */
-    if (!pb_dialog_cb) return;
+    void* fn = pb_dialog_cb_for(hDlg);
+    if (!fn) return;
     /* A modeless child shown from inside the parent's WM_INITDIALOG (0287/
        0289) used to re-enter this function with the same global callback,
        recursively creating another child and never reaching ShowWindow for
-       the parent.  WM_INITDIALOG is not re-entrant for the same callback. */
-    static int pb_dispatch_init_busy = 0;
-    if (pb_dispatch_init_busy) return;
-    pb_dispatch_init_busy = 1;
+       the parent.  Track the callbacks currently initialising: the same
+       callback must not re-enter, but a child with its own CALLBACK
+       FUNCTION must still receive WM_INITDIALOG. */
+    static void* pb_dispatch_init_active[16];
+    static int pb_dispatch_init_depth = 0;
+    int i;
+    for (i = 0; i < pb_dispatch_init_depth; i++) {
+        if (pb_dispatch_init_active[i] == fn) return;
+    }
+    if (pb_dispatch_init_depth >= 16) return;
+    pb_dispatch_init_active[pb_dispatch_init_depth++] = fn;
     cb_msg = 0x0110; /* WM_INITDIALOG */
     cb_hwnd = hDlg;
     cb_ctl = 0;
     cb_ctlmsg = 0;
     cb_wparam = 0;
     cb_lparam = 0;
-    ((pb_dlg_cb_fn)pb_dialog_cb)(hDlg, 0x0110, 0, 0);
+    ((pb_dlg_cb_fn)fn)(hDlg, 0x0110, 0, 0);
     /* A dialog created with WS_VISIBLE never receives a spontaneous WM_SIZE
        from ShowWindow, so controls declared with a zero size stayed at 0x0.
        PBWin delivers WM_SIZE after WM_INITDIALOG; synthesize the same
@@ -21495,10 +21612,10 @@ static void pb_dispatch_init(void* hDlg) {
             cb_ctlmsg = 0;
             cb_wparam = 0;
             cb_lparam = lp;
-            ((pb_dlg_cb_fn)pb_dialog_cb)(hDlg, 0x0005, 0, lp);
+            ((pb_dlg_cb_fn)fn)(hDlg, 0x0005, 0, lp);
         }
     }
-    pb_dispatch_init_busy = 0;
+    pb_dispatch_init_depth--;
 }
 
 /* SysIPAddress32 forgets the IPM_SETFOCUS field whenever the control gets a
@@ -25483,8 +25600,8 @@ static long __stdcall pb_tabpage_wndproc(void* hWnd, unsigned int Msg,
         if (fn) {
             pb_dlg_cb_fn f = (pb_dlg_cb_fn)fn;
             f(dlg, Msg, (unsigned long long)wParam, (unsigned long long)lParam);
-        } else if (pb_dialog_cb) {
-            pb_dlg_cb_fn f = (pb_dlg_cb_fn)pb_dialog_cb;
+        } else if (pb_dialog_cb_for(dlg ? dlg : hWnd)) {
+            pb_dlg_cb_fn f = (pb_dlg_cb_fn)pb_dialog_cb_for(dlg ? dlg : hWnd);
             f(dlg, Msg, (unsigned long long)wParam, (unsigned long long)lParam);
         }
         return 0;
@@ -25495,7 +25612,7 @@ static long __stdcall pb_tabpage_wndproc(void* hWnd, unsigned int Msg,
        page fell back to COLOR_WINDOW. */
     {
         void* fn = pb_lookup_callback_hwnd(hWnd);
-        pb_dlg_cb_fn f = fn ? (pb_dlg_cb_fn)fn : (pb_dlg_cb_fn)pb_dialog_cb;
+        pb_dlg_cb_fn f = fn ? (pb_dlg_cb_fn)fn : (pb_dlg_cb_fn)pb_dialog_cb_for(hWnd);
         if (f) {
             long long r;
             void* dlg = pb_tabpage_dlg(hWnd);

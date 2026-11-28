@@ -21,6 +21,7 @@ pub enum ErrorKind {
     Parser,
     Runtime,
     Io,
+    Codegen,
 }
 
 impl PbError {
@@ -88,6 +89,18 @@ impl PbError {
     pub fn generic(msg: impl Into<String>) -> Self {
         PbError {
             kind: ErrorKind::Io,
+            message: msg.into(),
+            file: None,
+            line: None,
+            col: None,
+        }
+    }
+
+    /// Code-generation rejection: the source parsed, but the construct is not
+    /// legal PowerBASIC (for example pointer division, Error 477).
+    pub fn codegen(msg: impl Into<String>) -> Self {
+        PbError {
+            kind: ErrorKind::Codegen,
             message: msg.into(),
             file: None,
             line: None,
@@ -300,6 +313,7 @@ impl PbError {
             ErrorKind::Parser => 477,       // Syntax error
             ErrorKind::Runtime => 51,       // Internal error
             ErrorKind::Io => 51,            // Already handled above; unreachable
+            ErrorKind::Codegen => 477,      // Syntax error (illegal construct)
         }
     }
 }
@@ -312,6 +326,7 @@ impl fmt::Display for PbError {
             ErrorKind::Parser => "Parse error",
             ErrorKind::Runtime => "Runtime error",
             ErrorKind::Io => "I/O error",
+            ErrorKind::Codegen => "Compile error",
         };
         write!(f, "{}", kind_str)?;
         if let Some(ref file) = self.file {

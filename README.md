@@ -446,7 +446,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 427 (v0.2.207). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 428 (v0.2.208). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 428 (v0.2.208) - Close the Long Pointer numeric-operation family, per-window dialog callback routing, unsigned DWORD output, and the tab-page callback path: pointer +=/-= and comparisons no longer fall into string concatenation, illegal pointer arithmetic is rejected with Error 477, modeless dialogs and tab pages dispatch by window handle, and PRINT/STR$/PRINT#/LPRINT/TXT PRINT render DWORD unsigned. 509 examples compile, 347 headless build and 343 run with 0 failures, 40 negative probes and both link targets are clean.
 > batch 427 (v0.2.207) - Close the remaining dialog defects from Gary Beene batches 3 and 4: empty-argument `CALL DlgProc()` in DIALOG SHOW MODAL/MODELESS, numeric `CB.HNDL` in superclass procedures, `ES_MULTILINE` initial focus for superclassed edits, and re-entrant `WM_INITDIALOG` when a modeless child is created inside the parent handler. Batch 6 is 50/50 identical (0 near, 0 diff); samples 1359/1360, 0287/0289 and 0335 now open and compare. Batch 4 rerun is 42 identical / 2 near / 1 diff (0335 2.613%), with six PBWin10-only compile failures.
 > batch 426 (v0.2.206) - Fix x86_64 0263 array and pointer crash paths: multi-variable REDIM, STATIC array descriptor lifetime, ARRAYATTR totals, and POKE pointer addresses. Add examples/batch426_array_static_test.bas; all six 0263 buttons now complete under the full 100000-iteration loop, and 505 examples compile with 0 failures.
 > batch 425 (v0.2.205) - Implemented a true 10-byte x87 Extended type: LEN=10, MKE$/CVE$, 80-bit scalar/array/UDT/global layout, 80-bit arithmetic and output, VAL(), and function argument/return passing. The x87 control word is initialised to 0x037F at process and thread entry, and f80 helpers cover SQR/EXP/LOG/trig/pow/round. Floating literals now carry PBWin's default precision class (<=6 digits SINGLE, 7-16 DOUBLE, 17+ EXT; !/#/## override), and `^` always evaluates on the x87 stack. Gary Beene batch 5 is now 50 of 50 pixel-identical; batch 2 rerun is 39 identical / 3 dependency skip / 2 dynamic pass / 6 PBWin10 compile failures. Self-check: examples/batch421_ext_test.bas and examples/batch424_ext_thread_test.bas.
@@ -1099,6 +1100,33 @@ pattern (AllocConsole/WriteFile) exactly like the batch 234 examples.
 | `PRINT` | Console output flushed immediately after each line (visible under redirection / on abort). |
 
 ## Changelog
+### v0.2.208 (2026-11-29)
+
+This release closes the Long Pointer numeric-operation family, per-window dialog callback routing, and unsigned DWORD output.
+
+#### Pointer arithmetic and comparisons
+
+- Typed pointers (`LONG/BYTE/WORD/DWORD POINTER` and `ANY PTR`) now use native integer arithmetic for `+=`, `-=`, and the expression forms `p + n` / `p - n`. Previously any pointer operand was routed to the string concatenation helper, so `p += 8` appended text to the address or crashed in OLEAUT32 on x86_64.
+- Address comparisons (`=`, `<>`, `<`, `>`, `<=`, `>=`) and truth tests (`IF p THEN`, `IF p = 0 THEN`) lower to integer compares. `AND`/`OR`/`XOR`/`EQV`/`IMP` and unary `NOT`/`-` convert the address to an integer first. `p = 0` no longer enters the string comparison path.
+- Pointer operations outside that set (`*`, `/`, `MOD`, `^`, pointer plus pointer, and `&` with a string) are rejected at compile time with Error 477 instead of silently producing 0. PBWin10 rejects the same forms with Error 477.
+- `examples/batch428_pointer_arith.bas` covers every pointer width, `ANY PTR`, `+=`, `-=`, expression arithmetic, comparisons, truth tests, bit masks, and the string control case. It reports `FAILURES: 0` on x86_64 and i686.
+
+#### Dialog callbacks
+
+- Dialog callbacks are registered per window handle. `pb_register_dialog_cb_for(hwnd, fn)` records an exact slot; dispatch matches the handle first, walks up to eight parent windows, then falls back to the global callback. A `MODELESS` dialog without `CALL` registers a null slot, so it no longer inherits its owner's callback.
+- `pb_dispatch_init` de-duplicates by callback function instead of a single re-entry flag. Two modeless children with different callbacks each receive `WM_INITDIALOG`.
+- Tab pages route `WM_COMMAND` and general messages through the callback registered by `TAB INSERT PAGE ... CALL`. Only pages without their own callback fall back to the parent dialog callback.
+- `examples/batch428_dialog_map.bas` and `examples/batch428_tab_callbacks.bas` assert this routing for a modeless parent with two callback-bearing children plus one callback-less child, and for three tab pages. Both report `FAILURES: 0`.
+
+#### DWORD output
+
+- `PRINT`, `STR$`/`CSTR$`, `PRINT #`, `LPRINT`, and `TXT PRINT` route `DWORD` through unsigned formatting. `&HFFFFFFFF` prints ` 4294967295` instead of `-1`, and string concatenation uses the same conversion.
+- New runtime helpers `pb_print_u32`, `pb_str_u32`, `pb_lprint_u32`, and `pb_txt_print_u32` format with `%u` without emitting clang format warnings.
+
+#### Verification
+
+- Full gates: `--compile-all` 509 compiled / 0 failed; `--all-headless` 347 compiled / 343 ran / 0 failed / 0 timeout / 4 no-exe; 40 negative probes / 0 bad; x86_64 and i686 link smoke 0 failures; `cargo test --release` 9 passed; `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean.
+
 ### v0.2.207 (2026-11-28)
 
 This release closes the remaining dialog defects found in Gary Beene batches 3 and 4 and ships the sixth batch as a complete 50-sample regression.

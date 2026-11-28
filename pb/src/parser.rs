@@ -14384,7 +14384,7 @@ impl Parser {
                     }
                     self.consume_to_eol();
                     return Ok(Statement::Call(CallStmt {
-                        name: "DIALOG_SHOW".to_string(),
+                        name: "DIALOG_SHOW_MODELESS".to_string(),
                         // %SW_SHOW - display and activate; the message pump is
                         // the program's own (DIALOG DOEVENTS / PBMAIN loop).
                         args: vec![hd, Expr::IntegerLit(5)],

@@ -3776,6 +3776,7 @@ impl Compiler {
         for (name, ret, params) in [
             ("pb_print_str", IrType::Void, vec![IrType::Ptr]),
             ("pb_print_i32", IrType::Void, vec![IrType::I32]),
+            ("pb_print_u32", IrType::Void, vec![IrType::I32]),
             ("pb_print_i64", IrType::Void, vec![IrType::I64]),
             ("pb_print_f64", IrType::Void, vec![IrType::Double]),
             ("pb_print_newline", IrType::Void, vec![]),
@@ -6000,6 +6001,12 @@ impl Compiler {
             false,
         );
         self.module.declare_function(
+            "pb_register_dialog_cb_for",
+            &IrType::Void,
+            &[IrType::Ptr, IrType::Ptr],
+            false,
+        );
+        self.module.declare_function(
             "pb_dialog_get_text",
             &IrType::Void,
             &[IrType::Ptr, IrType::Ptr, IrType::I64],
@@ -6642,6 +6649,8 @@ impl Compiler {
             .declare_function("pb_txt_print_str", &IrType::Void, &[IrType::Ptr], false);
         self.module
             .declare_function("pb_txt_print_i64", &IrType::Void, &[IrType::I64], false);
+        self.module
+            .declare_function("pb_txt_print_u32", &IrType::Void, &[IrType::I32], false);
         self.module
             .declare_function("pb_txt_print_f64", &IrType::Void, &[IrType::Double], false);
         self.module
@@ -8775,6 +8784,8 @@ impl Compiler {
             &[IrType::Double, IrType::I32],
             false,
         );
+        self.module
+            .declare_function("pb_str_u32", &IrType::Ptr, &[IrType::I32], false);
         self.module.declare_function(
             "pb_cset_str",
             &IrType::Ptr,
@@ -9339,6 +9350,8 @@ impl Compiler {
             .declare_function("pb_lprint_bstr", &IrType::Void, &[IrType::Ptr], false);
         self.module
             .declare_function("pb_lprint_int", &IrType::Void, &[IrType::I32], false);
+        self.module
+            .declare_function("pb_lprint_u32", &IrType::Void, &[IrType::I32], false);
         self.module
             .declare_function("pb_lprint_i64", &IrType::Void, &[IrType::I64], false);
         self.module
@@ -25931,6 +25944,10 @@ impl Compiler {
                     if call.args.len() < 2 {
                         // Bare "DIALOG SHOW MODAL hDlg": no callback to
                         // register, but the modal loop must still run.
+                        fb.call_void(
+                            "pb_register_dialog_cb_for",
+                            &[hd_ptr.clone(), fb.const_null_ptr()],
+                        );
                         fb.call_void("pb_show_modal_to", &[hd_ptr]);
                     } else if let Expr::Variable(name) = &call.args[1] {
                         let upper = name.to_uppercase();
@@ -25942,7 +25959,7 @@ impl Compiler {
                         if let Some(fi) = fi {
                             self.note_reference(&upper, &fi);
                             let fn_ptr = Val::new(format!("@{}", fi.ir_name), IrType::Ptr);
-                            fb.call_void("pb_register_dialog_cb", &[fn_ptr]);
+                            fb.call_void("pb_register_dialog_cb_for", &[hd_ptr.clone(), fn_ptr]);
                             // batch 243: pass the dialog handle so the modal loop can
                             // route Enter/Tab via IsDialogMessage (BS_DEFPUSHBUTTON).
                             fb.call_void("pb_show_modal_to", &[hd_ptr]);
@@ -25985,7 +26002,7 @@ impl Compiler {
                         if let Some(fi) = fi {
                             self.note_reference(&upper, &fi);
                             let fn_ptr = Val::new(format!("@{}", fi.ir_name), IrType::Ptr);
-                            fb.call_void("pb_register_dialog_cb", &[fn_ptr]);
+                            fb.call_void("pb_register_dialog_cb_for", &[hd_ptr.clone(), fn_ptr]);
                             let res = fb.call(&IrType::I32, "pb_show_modal_to", &[hd_ptr]);
                             if let Some((ptr, ty, pty)) = self.lvalue_ptr(fb, &call.args[2]) {
                                 let cv = self.convert_value(fb, &res, &ty, &pty);
@@ -26033,6 +26050,10 @@ impl Compiler {
                     } else {
                         hd
                     };
+                    fb.call_void(
+                        "pb_register_dialog_cb_for",
+                        &[hd_ptr.clone(), fb.const_null_ptr()],
+                    );
                     let res = fb.call(&IrType::I32, "pb_show_modal_to", &[hd_ptr]);
                     if let Some((ptr, ty, pty)) = self.lvalue_ptr(fb, &call.args[1]) {
                         let cv = self.convert_value(fb, &res, &ty, &pty);
@@ -26179,7 +26200,7 @@ impl Compiler {
                         if let Some(fi) = fi {
                             self.note_reference(&upper, &fi);
                             let fn_ptr = Val::new(format!("@{}", fi.ir_name), IrType::Ptr);
-                            fb.call_void("pb_register_dialog_cb", &[fn_ptr]);
+                            fb.call_void("pb_register_dialog_cb_for", &[hd_ptr.clone(), fn_ptr]);
                             fb.call_void("pb_dialog_show", &[hd_ptr, fb.const_i32(5)]);
                         } else {
                             return Err(pb::error::PbError::parser(
@@ -26232,7 +26253,7 @@ impl Compiler {
                         if let Some(fi) = fi {
                             self.note_reference(&upper, &fi);
                             let fn_ptr = Val::new(format!("@{}", fi.ir_name), IrType::Ptr);
-                            fb.call_void("pb_register_dialog_cb", &[fn_ptr]);
+                            fb.call_void("pb_register_dialog_cb_for", &[hd_ptr.clone(), fn_ptr]);
                             fb.call_void("pb_dialog_show", &[hd_ptr.clone(), fb.const_i32(5)]);
                             if let Some((ptr, ty, _pty)) = self.lvalue_ptr(fb, &call.args[2]) {
                                 let width = if ty == IrType::I64 { 8 } else { 4 };
@@ -26282,6 +26303,10 @@ impl Compiler {
                     } else {
                         hd
                     };
+                    fb.call_void(
+                        "pb_register_dialog_cb_for",
+                        &[hd_ptr.clone(), fb.const_null_ptr()],
+                    );
                     fb.call_void("pb_dialog_show", &[hd_ptr.clone(), fb.const_i32(5)]);
                     if let Some((ptr, ty, _pty)) = self.lvalue_ptr(fb, &call.args[1]) {
                         let width = if ty == IrType::I64 { 8 } else { 4 };
@@ -26290,6 +26315,27 @@ impl Compiler {
                             &[hd_ptr, ptr, fb.const_i32(width)],
                         );
                     }
+                }
+                return Ok(());
+            }
+            "DIALOG_SHOW_MODELESS" => {
+                // DIALOG SHOW MODELESS hDlg (no CALL clause): PBWin does not
+                // hand this dialog the previously registered callback.  An
+                // explicit null slot prevents the parent/owner fallback.
+                if call.args.len() >= 2 {
+                    let hd = self.compile_expr(fb, &call.args[0])?;
+                    let hd_ptr = if hd.ty != IrType::Ptr {
+                        self.value_as_ptr(fb, &hd)
+                    } else {
+                        hd
+                    };
+                    fb.call_void(
+                        "pb_register_dialog_cb_for",
+                        &[hd_ptr.clone(), fb.const_null_ptr()],
+                    );
+                    let cmd = self.compile_expr(fb, &call.args[1])?;
+                    let cmd32 = self.to_i32(fb, &cmd);
+                    fb.call_void("pb_dialog_show", &[hd_ptr, cmd32]);
                 }
                 return Ok(());
             }
@@ -31577,6 +31623,7 @@ impl Compiler {
                 continue;
             }
             let val = self.compile_expr(fb, arg)?;
+            let arg_type = self.expr_pb_type(arg);
             if val.ty == IrType::Ptr {
                 // The runtime writes into the active console page; it keeps
                 // control characters literal (CHW CON.PRINT) and falls back to
@@ -31589,7 +31636,11 @@ impl Compiler {
                     fb.call_void("pb_print_i64", &[val]);
                 } else {
                     let val_i32 = self.to_i32(fb, &val);
-                    fb.call_void("pb_print_i32", &[val_i32]);
+                    if matches!(arg_type, Some(PbType::Dword)) {
+                        fb.call_void("pb_print_u32", &[val_i32]);
+                    } else {
+                        fb.call_void("pb_print_i32", &[val_i32]);
+                    }
                 }
             } else if val.ty == IrType::X86Fp80 {
                 let slot = fb.alloca(&IrType::X86Fp80);
@@ -31623,13 +31674,18 @@ impl Compiler {
     fn compile_lprint(&mut self, fb: &mut FunctionBuilder, print_stmt: &PrintStmt) -> PbResult<()> {
         for (i, arg) in print_stmt.args.iter().enumerate() {
             let val = self.compile_expr(fb, arg)?;
+            let arg_type = self.expr_pb_type(arg);
             if val.ty == IrType::Ptr {
                 fb.call_void("pb_lprint_bstr", std::slice::from_ref(&val));
             } else if val.ty == IrType::I64 {
                 fb.call_void("pb_lprint_i64", std::slice::from_ref(&val));
             } else if val.ty.is_int() {
                 let v = self.to_i32(fb, &val);
-                fb.call_void("pb_lprint_int", std::slice::from_ref(&v));
+                if matches!(arg_type, Some(PbType::Dword)) {
+                    fb.call_void("pb_lprint_u32", std::slice::from_ref(&v));
+                } else {
+                    fb.call_void("pb_lprint_int", std::slice::from_ref(&v));
+                }
             } else if val.ty.is_float() {
                 let v = self.to_f64(fb, &val);
                 fb.call_void("pb_lprint_dbl", std::slice::from_ref(&v));
@@ -31662,12 +31718,16 @@ impl Compiler {
                     fb.call_void("pb_txt_print_tab", &[n32]);
                 } else {
                     let v = self.compile_expr(fb, arg)?;
+                    let arg_type = self.expr_pb_type(arg);
                     if v.ty == IrType::Ptr {
                         let s = self.convert_value(fb, &v, &IrType::Ptr, &PbType::String);
                         fb.call_void("pb_txt_print_str", &[s]);
                     } else if v.ty.is_float() {
                         let f = self.to_f64(fb, &v);
                         fb.call_void("pb_txt_print_f64", &[f]);
+                    } else if matches!(arg_type, Some(PbType::Dword)) {
+                        let n = self.to_i32(fb, &v);
+                        fb.call_void("pb_txt_print_u32", &[n]);
                     } else {
                         let n = if v.ty == IrType::I64 {
                             v
@@ -31679,12 +31739,16 @@ impl Compiler {
                 }
             } else {
                 let v = self.compile_expr(fb, arg)?;
+                let arg_type = self.expr_pb_type(arg);
                 if v.ty == IrType::Ptr {
                     let s = self.convert_value(fb, &v, &IrType::Ptr, &PbType::String);
                     fb.call_void("pb_txt_print_str", &[s]);
                 } else if v.ty.is_float() {
                     let f = self.to_f64(fb, &v);
                     fb.call_void("pb_txt_print_f64", &[f]);
+                } else if matches!(arg_type, Some(PbType::Dword)) {
+                    let n = self.to_i32(fb, &v);
+                    fb.call_void("pb_txt_print_u32", &[n]);
                 } else {
                     let n = if v.ty == IrType::I64 {
                         v
@@ -34385,6 +34449,12 @@ impl Compiler {
                 // CHW NOT is integer-class. PBWin does not reject a float
                 // operand: it rounds half-to-even to an integer, then bitwise
                 // one's-complement (measured: NOT 1.5=-3, NOT 2.5=-3).
+                if val.ty == IrType::Ptr
+                    && matches!(self.expr_pb_type(inner), Some(PbType::Pointer(_)))
+                {
+                    let i = fb.ptrtoint_native(&val, self.module.is_32bit());
+                    return Ok(fb.not(&i));
+                }
                 if val.ty.is_float() {
                     let i = Self::float_to_rounded_i64(fb, &val);
                     Ok(fb.not(&i))
@@ -34394,6 +34464,12 @@ impl Compiler {
             }
             Expr::UnaryOp(UnaryOp::Neg, inner) => {
                 let val = self.compile_expr(fb, inner)?;
+                if val.ty == IrType::Ptr
+                    && matches!(self.expr_pb_type(inner), Some(PbType::Pointer(_)))
+                {
+                    let i = fb.ptrtoint_native(&val, self.module.is_32bit());
+                    return Ok(fb.neg(&i));
+                }
                 if val.ty.is_float() {
                     Ok(fb.fneg(&val))
                 } else {
@@ -34429,12 +34505,154 @@ impl Compiler {
             Expr::BinaryOp(op, left, right) => {
                 let lhs = self.compile_expr(fb, left)?;
                 let rhs = self.compile_expr(fb, right)?;
+                // Numeric pointer arithmetic: `p += 8` on a `Long Pointer`
+                // must add bytes, not concatenate a BSTR.  The generic Ptr
+                // branch below treats any pointer operand as a string; only
+                // typed-pointer plus an integer offset may take this path.
+                let ptr_arith = matches!(op, BinaryOp::Add | BinaryOp::Sub)
+                    && matches!(self.expr_pb_type(left), Some(PbType::Pointer(_)))
+                    && rhs.ty.is_int();
+                if ptr_arith {
+                    return Ok(self.compile_pointer_arith(fb, op, &lhs, &rhs));
+                }
+                // A typed pointer compared with 0/another pointer is an
+                // address comparison.  Leaving it to compile_binary_op sent
+                // every pointer operand through compile_string_binop, which
+                // read the address as a BSTR and crashed in OLEAUT32
+                // (`IF p = 0` on a Long Pointer, batch 428).
+                let lptr = matches!(self.expr_pb_type(left), Some(PbType::Pointer(_)));
+                let rptr = matches!(self.expr_pb_type(right), Some(PbType::Pointer(_)));
+                let ptr_cmp = matches!(
+                    op,
+                    BinaryOp::Eq
+                        | BinaryOp::Neq
+                        | BinaryOp::Lt
+                        | BinaryOp::Gt
+                        | BinaryOp::Lte
+                        | BinaryOp::Gte
+                ) && ((lptr && (rptr || rhs.ty.is_int()))
+                    || (rptr && lhs.ty.is_int()));
+                if ptr_cmp {
+                    return Ok(self.compile_pointer_cmp(fb, op, &lhs, &rhs));
+                }
+                let ptr_bit = matches!(
+                    op,
+                    BinaryOp::And | BinaryOp::Or | BinaryOp::Xor | BinaryOp::Eqv | BinaryOp::Imp
+                ) && ((lptr && (rptr || rhs.ty.is_int()))
+                    || (rptr && lhs.ty.is_int()));
+                if ptr_bit {
+                    return Ok(self.compile_pointer_bitop(fb, op, &lhs, &rhs));
+                }
                 // WSTRING (batch 281): a concat with a wide side promotes the
                 // whole result to WSTRING, so the wide flags must be known here
                 // (the Val layer has already lost the static PB types).
                 let lwide = self.expr_is_wstring(left);
                 let rwide = self.expr_is_wstring(right);
-                self.compile_binary_op(fb, op, &lhs, &rhs, lwide, rwide)
+                let lpb = self.expr_pb_type(left);
+                let rpb = self.expr_pb_type(right);
+                self.compile_binary_op(fb, op, &lhs, &rhs, (lwide, rwide), (lpb, rpb))
+            }
+        }
+    }
+
+    /// Add/subtract a byte offset to a typed pointer at the target width.
+    /// `Ptr` is opaque to LLVM, so arithmetic goes through ptrtoint first;
+    /// the assignment's `convert_value` turns the resulting integer back
+    /// into the pointer slot.  No signed-overflow trap: pointer arithmetic
+    /// is an address calculation, not PowerBASIC integer arithmetic.
+    fn compile_pointer_arith(
+        &self,
+        fb: &mut FunctionBuilder,
+        op: &BinaryOp,
+        lhs: &Val,
+        rhs: &Val,
+    ) -> Val {
+        let is_32 = self.module.is_32bit();
+        let base = fb.ptrtoint_native(lhs, is_32);
+        let offset = if is_32 {
+            self.to_i32(fb, rhs)
+        } else {
+            self.to_i64(fb, rhs)
+        };
+        if matches!(op, BinaryOp::Add) {
+            fb.add(&base, &offset)
+        } else {
+            fb.sub(&base, &offset)
+        }
+    }
+
+    /// Compare a typed pointer by address, never through the string path.
+    /// A pointer operand is converted to its native integer width; an integer
+    /// operand is widened to the same width first.  The result is the usual
+    /// i32 boolean produced by `icmp`.
+    fn compile_pointer_cmp(
+        &self,
+        fb: &mut FunctionBuilder,
+        op: &BinaryOp,
+        lhs: &Val,
+        rhs: &Val,
+    ) -> Val {
+        let is_32 = self.module.is_32bit();
+        let left = if lhs.ty == IrType::Ptr {
+            fb.ptrtoint_native(lhs, is_32)
+        } else if is_32 {
+            self.to_i32(fb, lhs)
+        } else {
+            self.to_i64(fb, lhs)
+        };
+        let right = if rhs.ty == IrType::Ptr {
+            fb.ptrtoint_native(rhs, is_32)
+        } else if is_32 {
+            self.to_i32(fb, rhs)
+        } else {
+            self.to_i64(fb, rhs)
+        };
+        match op {
+            BinaryOp::Eq => fb.icmp("eq", &left, &right),
+            BinaryOp::Neq => fb.icmp("ne", &left, &right),
+            BinaryOp::Lt => fb.icmp("slt", &left, &right),
+            BinaryOp::Gt => fb.icmp("sgt", &left, &right),
+            BinaryOp::Lte => fb.icmp("sle", &left, &right),
+            _ => fb.icmp("sge", &left, &right),
+        }
+    }
+
+    /// Bitwise operators on typed pointers: convert both sides to the native
+    /// integer width first.  Without this `p AND &HFF` went through the string
+    /// path and produced 0 instead of the masked address (batch 428).
+    fn compile_pointer_bitop(
+        &self,
+        fb: &mut FunctionBuilder,
+        op: &BinaryOp,
+        lhs: &Val,
+        rhs: &Val,
+    ) -> Val {
+        let is_32 = self.module.is_32bit();
+        let left = if lhs.ty == IrType::Ptr {
+            fb.ptrtoint_native(lhs, is_32)
+        } else if is_32 {
+            self.to_i32(fb, lhs)
+        } else {
+            self.to_i64(fb, lhs)
+        };
+        let right = if rhs.ty == IrType::Ptr {
+            fb.ptrtoint_native(rhs, is_32)
+        } else if is_32 {
+            self.to_i32(fb, rhs)
+        } else {
+            self.to_i64(fb, rhs)
+        };
+        match op {
+            BinaryOp::And => fb.and(&left, &right),
+            BinaryOp::Or => fb.or(&left, &right),
+            BinaryOp::Xor => fb.xor(&left, &right),
+            BinaryOp::Eqv => {
+                let x = fb.xor(&left, &right);
+                fb.not(&x)
+            }
+            _ => {
+                let nl = fb.not(&left);
+                fb.or(&nl, &right)
             }
         }
     }
@@ -34445,12 +34663,36 @@ impl Compiler {
         op: &BinaryOp,
         lhs: &Val,
         rhs: &Val,
-        lwide: bool,
-        rwide: bool,
+        wide: (bool, bool),
+        pb_types: (Option<PbType>, Option<PbType>),
     ) -> PbResult<Val> {
+        let (lwide, rwide) = wide;
+        let (lhs_pb, rhs_pb) = pb_types;
+        // A typed pointer that reaches the generic binary path has an
+        // operation PBWin10 rejects (Error 477): `p * 2`, `p / 2`, `p MOD 3`,
+        // `p ^ 2`, `p + q`, or `p & "x"`.  Previously these fell through to
+        // compile_string_binop, which treated the address as a BSTR and either
+        // printed 0 or crashed in OLEAUT32.  Reject them at compile time.
+        let lptr = matches!(&lhs_pb, Some(PbType::Pointer(_)));
+        let rptr = matches!(&rhs_pb, Some(PbType::Pointer(_)));
+        if lptr || rptr {
+            return Err(PbError::codegen(
+                "Error 477: pointer operands support only + or - with an integer offset, \
+                 address comparisons and bitwise AND/OR/XOR/EQV/IMP",
+            ));
+        }
         // String operations
         if lhs.ty == IrType::Ptr || rhs.ty == IrType::Ptr {
-            return self.compile_string_binop(fb, op, lhs, rhs, lwide, rwide);
+            return self.compile_string_binop(fb, op, lhs, rhs, wide, (lhs_pb, rhs_pb));
+        }
+
+        // `&` on non-string operands converts each side with its static PB
+        // type.  A DWORD keeps its unsigned range (`&HFFFFFFFF` -> " 4294967295")
+        // instead of the signed "% d" used by the generic numeric renderer.
+        if matches!(op, BinaryOp::StrConcat) {
+            let ls = self.stringify_operand(fb, lhs, lhs_pb);
+            let rs = self.stringify_operand(fb, rhs, rhs_pb);
+            return Ok(self.compile_str_concat(fb, &ls, &rs, lwide, rwide));
         }
 
         // Float promotion if either side is float.  An EXT operand promotes
@@ -34793,16 +35035,18 @@ impl Compiler {
         op: &BinaryOp,
         lhs: &Val,
         rhs: &Val,
-        lwide: bool,
-        rwide: bool,
+        wide: (bool, bool),
+        pb_types: (Option<PbType>, Option<PbType>),
     ) -> PbResult<Val> {
+        let (lwide, rwide) = wide;
+        let (lhs_pb, rhs_pb) = pb_types;
         // Null-guard both operands for all string operations.
         // A numeric operand in a string context must first be converted to
         // text: pb_str_concat/strcmp expect ptr, and passing an i32/f64 Val
         // as a ptr is a type mismatch (batch 226: "P3" & LEN("abc") dropped
         // the whole output; "ISFILE = " & ISFILE(...) lost the value).
-        let safe_l = self.stringify_operand(fb, lhs);
-        let safe_r = self.stringify_operand(fb, rhs);
+        let safe_l = self.stringify_operand(fb, lhs, lhs_pb);
+        let safe_r = self.stringify_operand(fb, rhs, rhs_pb);
         // WSTRING (batch 363): PBWin compares STRING and WSTRING after
         // promoting the ANSI side to UTF-16.  Without this, a WSTRING read
         // back from a CHR=WIDE file never equals an ANSI literal because the
@@ -34908,6 +35152,14 @@ impl Compiler {
             return Ok(val);
         }
         if val.ty == IrType::Ptr {
+            // A typed pointer in a boolean context is an address, not a
+            // BSTR.  Reading the first byte of address 0x3E8 crashed in
+            // `IF p THEN` (batch 428).
+            if matches!(self.expr_pb_type(expr), Some(PbType::Pointer(_))) {
+                let addr = fb.ptrtoint_native(&val, self.module.is_32bit());
+                let zero = Val::new(addr.ty.zero_literal(), addr.ty.clone());
+                return Ok(fb.icmp("ne", &addr, &zero));
+            }
             // String: non-empty = true (check first byte != 0)
             let safe = self.null_guard_string(fb, &val);
             let first_byte = fb.load(&IrType::I8, &safe);
@@ -34977,9 +35229,17 @@ impl Compiler {
     /// null guard, turn numeric operands into text (STR$ semantics) so mixed
     /// `"x" & 42` / `"x" & LEN(...)` concatenations and comparisons receive
     /// well-formed ptr arguments.
-    fn stringify_operand(&mut self, fb: &mut FunctionBuilder, val: &Val) -> Val {
+    fn stringify_operand(
+        &mut self,
+        fb: &mut FunctionBuilder,
+        val: &Val,
+        pb_type: Option<PbType>,
+    ) -> Val {
         if val.ty == IrType::Ptr {
             self.null_guard_string(fb, val)
+        } else if matches!(pb_type, Some(PbType::Dword)) {
+            let v = self.to_i32(fb, val);
+            fb.call(&IrType::Ptr, "pb_str_u32", &[v])
         } else {
             self.num_to_string(fb, val)
         }
@@ -40045,6 +40305,11 @@ impl Compiler {
     fn builtin_str(&mut self, fb: &mut FunctionBuilder, args: &[Expr]) -> PbResult<Val> {
         let val = self.compile_expr(fb, &args[0])?;
         self.guard_numeric_operand(&val, "STR$/CSTR$")?;
+        // DWORD is unsigned: STR$(&HFFFFFFFF) is " 4294967295", not -1.
+        if matches!(self.expr_pb_type(&args[0]), Some(PbType::Dword)) {
+            let v = self.to_i32(fb, &val);
+            return Ok(fb.call(&IrType::Ptr, "pb_str_u32", &[v]));
+        }
         let buf_size = fb.const_i32(32);
         let buf = self.malloc_or_raise(fb, &buf_size);
         if val.ty.is_int() {
@@ -40173,6 +40438,10 @@ impl Compiler {
 
     /// STR$-style rendering that keeps the declared precision of a literal.
     fn num_to_string_of(&mut self, fb: &mut FunctionBuilder, val: &Val, expr: &Expr) -> Val {
+        if matches!(self.expr_pb_type(expr), Some(PbType::Dword)) {
+            let v = self.to_i32(fb, val);
+            return fb.call(&IrType::Ptr, "pb_str_u32", &[v]);
+        }
         if val.ty == IrType::Double {
             if let Expr::FloatLit(_, src, _) = expr {
                 if Self::float_lit_is_single_prec(src) {
