@@ -9,13 +9,23 @@ echo ==================================================
 echo   PB64Basic - One-click Setup
 echo ==================================================
 echo.
-echo This script checks and installs:
-echo   1. Rust toolchain       (if missing)
-echo   2. LLVM / Clang         (if missing, ~500 MB download)
-echo   3. Windows SDK          (if missing)
-echo   4. Checks for PowerBASIC WinAPI includes (optional)
-echo   5. Builds pb_runtime_x64.obj / pb_runtime_x86.obj and PB64Basic.exe
-echo   6. Android build toolchain (optional, ~1.3 GB download, needs 4.6 GB free)
+echo This script checks and installs, in this order:
+echo   1. Visual C++ Build Tools (MSVC)  REQUIRED for linking, ~2-4 GB download
+echo   2. Rust toolchain                 (source builds only)
+echo   3. LLVM / Clang                   REQUIRED for compiling, ~500 MB download
+echo   4. Windows SDK                    REQUIRED for Windows headers
+echo   5. Checks for PowerBASIC WinAPI includes (optional, licensed)
+echo   6. Builds PB64Basic, or uses the prebuilt files already in this ZIP
+echo   7. Android build toolchain        (optional, ~1.3 GB download)
+echo.
+echo WHAT WILL HAPPEN:
+echo   - Windows may ask for permission. Click YES.
+echo   - The script downloads and installs only what is missing.
+echo   - If PB64Basic.exe and both runtime .obj files are already here,
+echo     the Rust/source build is skipped. MSVC is still installed because
+echo     every program you compile later needs link.exe.
+echo   - Do not close this window until you see "Setup finished".
+echo   - On a brand-new machine this can take 10-30 minutes.
 echo.
 echo Optional: pass a PowerBASIC install root or WinAPI folder as the first argument,
 echo for example: setup.bat "C:\PBWin10" or setup.bat "C:\PBWin10\WINAPI"
@@ -36,6 +46,9 @@ echo platform-tools, platforms/build-tools 34/35 and NDK r27c.
 echo It downloads about 1.3 GB and needs at least 4.6 GB free
 echo (about 3 GB installed plus download and working space).
 echo Android Studio, the emulator and system images are NOT installed.
+echo.
+echo Android is NOT needed to compile normal Windows programs.
+echo If you do not need to build Android APK files, answer N.
 echo Type Y to install, anything else to skip.
 set /p "ANDROIDDO=Install Android build toolchain? (Y/N): "
 if defined PB64_INCLUDE (

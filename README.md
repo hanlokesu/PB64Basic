@@ -144,18 +144,30 @@ and expression functions with no implementation (`Unknown function — 0`).
 
 ## Getting Started (new users)
 
-**Option A — no toolchain needed (recommended): download the prebuilt
-package from [Releases](https://github.com/hanlokesu/PB64Basic/releases).**
-Pick the latest `PB64Basic-Enhanced-vX.Y.Z-x64.zip` (replace `X.Y.Z` with the
-version you downloaded); it already contains the compiled `PB64Basic.exe`,
-the 64-bit and 32-bit runtime objects
-(`pb_runtime_x64.obj`, `pb_runtime_x86.obj`), sample
-programs and a one-click `compile.bat`. Unzip and run:
+**Option A — prebuilt package (recommended for new users): download the
+latest `PB64Basic-Enhanced-vX.Y.Z-x64.zip` from
+[Releases](https://github.com/hanlokesu/PB64Basic/releases).**
+Replace `X.Y.Z` with the version you downloaded. The ZIP already contains the
+compiled `PB64Basic.exe`, the 64-bit and 32-bit runtime objects
+(`pb_runtime_x64.obj`, `pb_runtime_x86.obj`), sample programs and a one-click
+`compile.bat`.
 
-```bat
-cd PB64Basic-Enhanced-vX.Y.Z-x64
-compile.bat          :: builds examples\hello.bas -> examples\hello_x64.exe
-```
+1. **Unzip the package to a normal folder**, for example
+   `C:\PB64Basic`. Do not run it from inside the ZIP file.
+2. **Double-click `setup.bat` once.** It installs the compiler toolchain that
+   every PB64Basic program needs:
+   - **Visual C++ Build Tools (MSVC)** — required, because it provides
+     `link.exe` and the C/C++ headers. Without it, clang reports
+     `stdio.h` not found and Rust reports `link.exe` not found.
+   - **LLVM / Clang** — required to compile the generated code.
+   - **Windows SDK** — required for Windows headers and import libraries.
+   The ZIP already contains `PB64Basic.exe` and both runtime objects, so
+   Rust and a source rebuild are **not** needed for Option A. `setup.bat`
+   still installs MSVC because every program you compile later must be linked
+   into an EXE. The first run can take 10-30 minutes; click **YES** on any
+   Windows UAC prompt and do not close the window.
+3. **Double-click `compile.bat`.** It builds `examples\hello.bas` into
+   `examples\hello_x64.exe` and runs it.
 
 > **Which download should I use?** The green **Code → Download ZIP** button
 > (named `PB64Basic-main.zip` by GitHub) is the **raw source tree only** —
@@ -163,12 +175,17 @@ compile.bat          :: builds examples\hello.bas -> examples\hello_x64.exe
 > users who just want to compile PB programs should use the **Releases**
 > package instead. (GitHub also auto-attaches "Source code (zip)" archives to
 > every Release — those are source-only as well, ignore them.)
+>
+> **Step-by-step help:** every prompt and every manual fallback is written in
+> [`SETUP.md`](SETUP.md). Read that file if `setup.bat` reports a missing item.
 
 **Option B — build from source:** the quickest path on a brand-new machine:
 
 1. **Double-click `setup.bat`** (or run
    `powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1`).
    It checks for and installs (via `winget`, if missing):
+   - **Visual C++ Build Tools (MSVC)** (`Microsoft.VisualStudio.2022.BuildTools`,
+     the **Desktop development with C++** workload; ~2-4 GB download)
    - Rust toolchain (`Rustlang.Rustup`)
    - LLVM / Clang (`LLVM.LLVM`, ~500 MB download; a UAC prompt may appear
      - click YES)
@@ -446,7 +463,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 428 (v0.2.208). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 429 (v0.2.209). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 429 (v0.2.209) - Setup/MSVC installer fix: `setup.bat` / `setup.ps1` now install Visual C++ Build Tools (MSVC) when missing, load the MSVC and Windows SDK `INCLUDE`/`LIB`/`PATH` environment, and run a `stdio.h` + `link.exe` smoke test before building. The prebuilt release package skips Rust/source rebuilds but still installs MSVC because every user program needs `link.exe`. `setup.bat` now explains each step, UAC, disk/time cost, and the manual fallback; new `SETUP.md` is the step-by-step guide. No compiler behavior change.
 > batch 428 (v0.2.208) - Close the Long Pointer numeric-operation family, per-window dialog callback routing, unsigned DWORD output, and the tab-page callback path: pointer +=/-= and comparisons no longer fall into string concatenation, illegal pointer arithmetic is rejected with Error 477, modeless dialogs and tab pages dispatch by window handle, and PRINT/STR$/PRINT#/LPRINT/TXT PRINT render DWORD unsigned. 509 examples compile, 347 headless build and 343 run with 0 failures, 40 negative probes and both link targets are clean.
 > batch 427 (v0.2.207) - Close the remaining dialog defects from Gary Beene batches 3 and 4: empty-argument `CALL DlgProc()` in DIALOG SHOW MODAL/MODELESS, numeric `CB.HNDL` in superclass procedures, `ES_MULTILINE` initial focus for superclassed edits, and re-entrant `WM_INITDIALOG` when a modeless child is created inside the parent handler. Batch 6 is 50/50 identical (0 near, 0 diff); samples 1359/1360, 0287/0289 and 0335 now open and compare. Batch 4 rerun is 42 identical / 2 near / 1 diff (0335 2.613%), with six PBWin10-only compile failures.
 > batch 426 (v0.2.206) - Fix x86_64 0263 array and pointer crash paths: multi-variable REDIM, STATIC array descriptor lifetime, ARRAYATTR totals, and POKE pointer addresses. Add examples/batch426_array_static_test.bas; all six 0263 buttons now complete under the full 100000-iteration loop, and 505 examples compile with 0 failures.
@@ -1100,6 +1118,39 @@ pattern (AllocConsole/WriteFile) exactly like the batch 234 examples.
 | `PRINT` | Console output flushed immediately after each line (visible under redirection / on abort). |
 
 ## Changelog
+### v0.2.209 (2026-11-29)
+
+This release fixes the setup path that failed on a machine with Rust, LLVM and the Windows SDK but no Visual C++ Build Tools (MSVC). It is a packaging and setup change; compiler behavior is unchanged.
+
+#### Why MSVC is required
+
+- The Windows SDK ships the UCRT headers and import libraries, but not `link.exe` and not the MSVC C/C++ headers. Without MSVC, clang reports `stdio.h` not found and Rust reports `linker 'link.exe' not found`. Both errors have the same root cause.
+- `setup.bat` / `setup.ps1` now install **Visual C++ Build Tools 2022** with the **Desktop development with C++** workload when MSVC is missing. The installer runs through `winget` with `--wait --quiet --norestart --includeRecommended`.
+
+#### Environment and smoke test
+
+- After installation, setup calls `vcvarsall.bat` and explicitly adds the Windows SDK `ucrt`, `shared`, `um` and `winrt` include folders plus the `ucrt` / `um` library folders to the current process. A standalone Windows SDK is not always visible to `vcvarsall.bat`, so relying on it alone is not enough.
+- A small `stdio.h` C program is compiled and linked before the real build. This catches the exact PUMP #14 failure early and prints the manual MSVC steps instead of a wall of clang or Rust errors.
+- `setup.bat` now explains the order of operations, the UAC prompt, the 10-30 minute duration, the 2-4 GB MSVC download, the disk-space check, and the manual `vs_buildtools.exe` fallback.
+
+#### Prebuilt package and rebuild
+
+- When `PB64Basic.exe`, `pb_runtime_x64.obj` and `pb_runtime_x86.obj` are all present, setup skips Rust and the source build. It still installs and verifies MSVC, because compiling any user program requires `link.exe`.
+- `setup.ps1 -Rebuild` forces a source rebuild even when prebuilt files are present.
+- The final summary now recognizes the release-root `PB64Basic.exe`, not only `target\release\PB64Basic.exe`, and exits with a non-zero code when a required item is missing.
+
+#### Documentation
+
+- New `SETUP.md` is a step-by-step guide for a first-time Windows user: unzip, UAC, Android prompt, waiting, success summary, `compile.bat` test, and manual fixes for MSVC, LLVM, Windows SDK and winget.
+- `README.md` now states that the prebuilt package still needs the compiler toolchain (MSVC, LLVM, Windows SDK); it no longer claims "no toolchain needed".
+
+#### Verification
+
+- `setup.ps1` parse check passed.
+- Source-tree setup on a machine with MSVC installed: MSVC detection, `vcvarsall` environment import, Windows SDK environment injection, `stdio.h` + `link.exe` smoke test, x64/x86 runtime build and `cargo build --release -p pbcompiler` all passed; exit code 0.
+- Release-package-shaped folder (`PB64Basic.exe` + both runtime objects): `setup.bat` skipped the source build, verified MSVC/LLVM/SDK, ran the smoke test, printed the success summary and exited 0; `compile.bat` built and linked `examples\hello_x64.exe`.
+- The automatic VS Build Tools installation branch itself could not be executed end-to-end without uninstalling MSVC from the test machine; the package ID, workload ID and installer arguments were checked against `winget show` and the Visual Studio Build Tools documentation.
+
 ### v0.2.208 (2026-11-29)
 
 This release closes the Long Pointer numeric-operation family, per-window dialog callback routing, and unsigned DWORD output.
