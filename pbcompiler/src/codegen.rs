@@ -817,6 +817,10 @@ pub struct CompileOptions {
     /// subsystem.  Some(true) links /SUBSYSTEM:CONSOLE (PRINT/WRITE go to the
     /// owning console); None / Some(false) keeps the GUI subsystem.
     pub console_mode: Option<bool>,
+    /// `--small` — link against the system VC++/UCRT DLLs instead of the
+    /// static CRT.  Much smaller images, but the target needs VCRUNTIME140.dll
+    /// and the UCRT (both standard on Windows 10/11 with the VC++ runtime).
+    pub small_crt: bool,
     /// `#COM NAME "ProgID", version` — ProgID registered by DllRegisterServer.
     /// Falls back to the COM CLASS name when the source omits it.
     pub com_progid: Option<String>,
@@ -1668,6 +1672,19 @@ fn link_exe(
     args.push("-Wl,/OPT:REF".to_string());
     args.push("-Wl,/OPT:ICF".to_string());
     args.push("-Wl,/DEBUG:NONE".to_string());
+
+    // --small: the static CRT's startup object (libcmt:exe_main.obj) is a
+    // monolithic block that pulls C++ type_info, SEH tables, locale and stdio
+    // into every image; on an empty GUI program it is most of the 180 KB.
+    // Suppressing libcmt and importing msvcrt/ucrt instead produces a ~31 KB
+    // EXE.  The runtime object itself is unchanged: its UCRT references resolve
+    // against the DLL import libraries.  Requires VCRUNTIME140.dll and UCRT on
+    // the target machine (standard on Windows 10/11 with the VC++ runtime).
+    if opts.small_crt {
+        args.push("-Wl,/NODEFAULTLIB:libcmt".to_string());
+        args.push("-lmsvcrt".to_string());
+        args.push("-lucrt".to_string());
+    }
 
     // #STACK num_expr (batch 299): request a custom runtime stack reserve.
     // CHW rounds up to the next 64 Kb boundary, minimum 128 Kb; the

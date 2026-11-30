@@ -154,6 +154,9 @@ fn real_main() {
         eprintln!("       [--session-struct]");
         eprintln!("       [--emit-llvm] [--parse-only] [--runtime-lib path] [--lib-dir path]");
         eprintln!("       [--include-dir path] [--debug] [--target triple] [--console]");
+        eprintln!(
+            "       [--small]  link against the system VC++/UCRT DLLs instead of the static CRT"
+        );
         eprintln!("       PB64Basic --version");
         process::exit(2);
     }
@@ -239,6 +242,10 @@ fn real_main() {
     // --console: force the console PE subsystem regardless of the source's
     // #CONSOLE directive (batch 310).
     let cli_console = args.iter().any(|a| a == "--console");
+    // --small: use the system VC++/UCRT DLLs (dynamic CRT) instead of the
+    // static CRT.  On an empty GUI program this cuts the EXE from ~180 KB to
+    // ~31 KB.  Trade-off: the target machine needs the VC++ 2015-2022 runtime.
+    let small_crt = args.iter().any(|a| a == "--small");
 
     let output_flag = get_flag_value(&args, "-o");
     let output = output_flag.clone().unwrap_or_else(|| {
@@ -331,6 +338,7 @@ fn real_main() {
         option_explicit: false,
         stack_size: None,
         console_mode: None,
+        small_crt,
         com_progid,
         export_names: Vec::new(),
         source_dir: Path::new(&file_path)
@@ -462,6 +470,7 @@ const BOOL_FLAGS: &[&str] = &[
     "--debug",
     "--console",
     "--obj-only",
+    "--small",
 ];
 const VALUE_FLAGS: &[&str] = &[
     "-o",

@@ -1,6 +1,6 @@
 # PB64Basic — Official Statement Coverage Matrix
 
-> **Last updated from batch 430 (v0.2.210)** — 2026-11-30. All statements through batch 430 are reflected in this matrix.
+> **Last updated from batch 431 (v0.2.211)** — 2026-11-30. All statements through batch 431 are reflected in this matrix.
 
 Ground truth: **PowerBASIC official documentation** (MIT license, 735 keywords / 1282 topic pages, PB/Win 10+11 / PB/CC 6+7).
 
@@ -979,3 +979,4 @@ Ground truth: **PowerBASIC official documentation** (MIT license, 735 keywords /
 | TIME | FUNCTION | PB/Win + PB/CC | Implemented |
 | UBOUND | FUNCTION | PB/Win + PB/CC | Implemented |
 | WHILE_WEND | BLOCK | PB/Win + PB/CC | Implemented |
+
