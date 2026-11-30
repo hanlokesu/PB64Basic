@@ -11618,9 +11618,15 @@ impl Compiler {
             "REMOVEPROP",
             "GLOBALALLOC",
             "GLOBALLOCK",
+            "GLOBALREALLOC",
             "LOCALALLOC",
             "LOCALLOCK",
+            "LOCALREALLOC",
             "VIRTUALALLOC",
+            "HEAPALLOC",
+            "COTASKMEMALLOC",
+            "COTASKMEMREALLOC",
+            "SHALLOC",
             "MAPVIEWOFILE",
             "GETCURRENTPROCESS",
             "GETCURRENTTHREAD",
@@ -16666,6 +16672,45 @@ impl Compiler {
     fn compile_dim(&mut self, fb: &mut FunctionBuilder, dim: &DimStatement) -> PbResult<()> {
         let name = normalize_name(&dim.name);
         let (scalar_ir, scalar_pb) = self.effective_var_type(&dim.name, &dim.pb_type);
+
+        // STATIC array WITH declared bounds inside a procedure: the storage
+        // must live in module storage.  The ordinary array path below allocas
+        // it in the current frame, so every callback invocation got a fresh
+        // zeroed array; a WNDPROC that loaded DIB pointers in WM_CREATE then
+        // saw garbage in WM_PAINT (Apollo11, discussion #10).
+        if dim.scope == DimScope::Static && dim.is_array && !dim.bounds.is_empty() {
+            let global_name = match &self.current_fn_name {
+                Some(fn_name) => format!("__static_{}_{}", fn_name, name),
+                None => format!("__static_{}", name),
+            };
+            let elem_ir = Self::array_elem_ir(&dim.pb_type);
+            let mut dims = Vec::new();
+            let mut total = 1usize;
+            for bound in &dim.bounds {
+                let lower = Self::eval_const_expr(&bound.lower).unwrap_or(0);
+                let upper = Self::eval_const_expr(&bound.upper).unwrap_or(0);
+                let count = (upper - lower + 1).max(0) as usize;
+                dims.push((lower, count as i64));
+                total *= count;
+            }
+            let array_ir = IrType::Array(total, Box::new(elem_ir.clone()));
+            self.module
+                .add_global(&global_name, &array_ir, "zeroinitializer");
+            self.symbols.insert_local_array(
+                name.clone(),
+                ArrayInfo {
+                    ptr_name: format!("@{}", global_name),
+                    array_ir_type: array_ir,
+                    elem_ir_type: elem_ir,
+                    pb_type: dim.pb_type.clone(),
+                    dims,
+                    total_elements: total,
+                    indirect_base: false,
+                    dynamic: false,
+                },
+            );
+            return Ok(());
+        }
 
         // STATIC array without declared bounds: keep its descriptor slot in
         // module storage so the value survives across callback/procedure
@@ -36802,6 +36847,34 @@ impl Compiler {
                                     size =
                                         Self::pb_scalar_size(&info.pb_type, self.module.is_32bit());
                                 }
+                            }
+                        }
+                        Expr::Deref(inner) => {
+                            // SIZEOF(@p) is the size of the pointee, not the
+                            // pointer.  PBWin samples use
+                            // SIZEOF(@pbmfh(0)) to advance past BITMAPFILEHEADER;
+                            // before this branch the expression fell through to
+                            // size 0, so the DIB header pointer stayed on the
+                            // file header and SetDIBitsToDevice rejected it.
+                            if let Some(inner_ty) = self.expr_pb_type(inner) {
+                                let pointee = match &inner_ty {
+                                    PbType::Pointer(p) => p.as_ref(),
+                                    // `@udtvar` / `@array(i)` is an address
+                                    // expression: the operand is already the
+                                    // UDT, so SIZEOF reports its layout.
+                                    PbType::UserDefined(_) => &inner_ty,
+                                    other => other,
+                                };
+                                size = match pointee {
+                                    PbType::UserDefined(tn) => {
+                                        let tn = normalize_name(tn);
+                                        self.type_layouts
+                                            .get(&tn)
+                                            .map(|l| l.size as i32)
+                                            .unwrap_or(0)
+                                    }
+                                    other => Self::pb_scalar_size(other, self.module.is_32bit()),
+                                };
                             }
                         }
                         Expr::TypeMember(base, member) => {

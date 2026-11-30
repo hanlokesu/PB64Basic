@@ -463,7 +463,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 429 (v0.2.209). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 430 (v0.2.210). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 430 (v0.2.210) - Win64 callback and DIB fixes for Discussions #10 (`Apollo11` quits silently): six allocation APIs (`GLOBALREALLOC`, `LOCALREALLOC`, `HEAPALLOC`, `COTASKMEMALLOC`, `COTASKMEMREALLOC`, `SHALLOC`) now return a full 64-bit pointer instead of a truncated `DWORD`; `SIZEOF(@udtvar)` / `SIZEOF(@array(i))` now report the pointed-to UDT layout (previously 0, so the DIB header pointer stayed on `BITMAPFILEHEADER`); and bounded `STATIC` arrays declared inside a function now use module-level storage instead of a per-call stack slot, so a callback keeps the pointers it stored in `WM_CREATE` when `WM_PAINT` runs. Verified with the `Apollo11` sample (four 220x240 DIBs draw, `SetDIBitsToDevice` returns 240) and new `examples/batch430_static_ptr_array.bas` (`static= 77 sizeof= 14`, `=== FAILURES: 0`).
 > batch 429 (v0.2.209) - Setup/MSVC installer fix: `setup.bat` / `setup.ps1` now install Visual C++ Build Tools (MSVC) when missing, load the MSVC and Windows SDK `INCLUDE`/`LIB`/`PATH` environment, and run a `stdio.h` + `link.exe` smoke test before building. The prebuilt release package skips Rust/source rebuilds but still installs MSVC because every user program needs `link.exe`. `setup.bat` now explains each step, UAC, disk/time cost, and the manual fallback; new `SETUP.md` is the step-by-step guide. No compiler behavior change.
 > batch 428 (v0.2.208) - Close the Long Pointer numeric-operation family, per-window dialog callback routing, unsigned DWORD output, and the tab-page callback path: pointer +=/-= and comparisons no longer fall into string concatenation, illegal pointer arithmetic is rejected with Error 477, modeless dialogs and tab pages dispatch by window handle, and PRINT/STR$/PRINT#/LPRINT/TXT PRINT render DWORD unsigned. 509 examples compile, 347 headless build and 343 run with 0 failures, 40 negative probes and both link targets are clean.
 > batch 427 (v0.2.207) - Close the remaining dialog defects from Gary Beene batches 3 and 4: empty-argument `CALL DlgProc()` in DIALOG SHOW MODAL/MODELESS, numeric `CB.HNDL` in superclass procedures, `ES_MULTILINE` initial focus for superclassed edits, and re-entrant `WM_INITDIALOG` when a modeless child is created inside the parent handler. Batch 6 is 50/50 identical (0 near, 0 diff); samples 1359/1360, 0287/0289 and 0335 now open and compare. Batch 4 rerun is 42 identical / 2 near / 1 diff (0335 2.613%), with six PBWin10-only compile failures.
@@ -1118,6 +1119,32 @@ pattern (AllocConsole/WriteFile) exactly like the batch 234 examples.
 | `PRINT` | Console output flushed immediately after each line (visible under redirection / on abort). |
 
 ## Changelog
+### v0.2.210 (2026-11-30)
+
+This release fixes the silent exit reported in Discussion #10 for the `Apollo11` sample from Petzold's `Petzold.rar`. The program compiled and linked successfully but the window closed immediately with exit code `0xC000041D` (`STATUS_FATAL_USER_CALLBACK_EXCEPTION`). Three compiler defects were involved.
+
+#### Win64 allocation APIs returned a truncated pointer
+
+`ObjBase.inc` declares `CoTaskMemAlloc` as `AS DWORD`. On x64 the real return value is a 64-bit pointer, so the upper 32 bits were lost and the first `ReadFile` on the returned `MEMORY` handle failed. The compiler now treats the following allocation calls as full-width pointer returns: `GLOBALREALLOC`, `LOCALREALLOC`, `HEAPALLOC`, `COTASKMEMALLOC`, `COTASKMEMREALLOC` and `SHALLOC`. They join the allocator family already declared as Win64 pointer returns.
+
+#### `SIZEOF(@udtvar)` evaluated to zero
+
+`SIZEOF` handled `SIZEOF(udtvar)` and `SIZEOF(udtarray(i))`, but not a dereference/address expression. `SIZEOF(@pbmfh(0))` therefore produced 0 instead of 14, and the DIB header pointer remained on `BITMAPFILEHEADER`; `SetDIBitsToDevice` rejected the bitmap format. The `Expr::Deref` branch now unwraps a pointer to its pointee, and also accepts a UDT operand directly, so `SIZEOF(@hdr)` returns the UDT layout size.
+
+#### Bounded `STATIC` arrays did not survive between callback calls
+
+`DIM pbmfh(1) AS STATIC BITMAPFILEHEADER PTR` inside `WndProc` was emitted as an `alloca` in the current stack frame even though the array was `STATIC`. `WM_CREATE` stored the DIB pointers, but `WM_PAINT` received a fresh frame and the array contents were gone, so `SetDIBitsToDevice` failed and `@pbits(0)` crashed. Bounded `STATIC` arrays now use module-level storage, the same lifetime rule already used for undimensioned `STATIC` arrays. Unbounded `STATIC` arrays keep their existing dynamic-array path.
+
+#### Source compatibility note
+
+A user-defined function that returns a pointer must declare `AS QUAD` (or an equivalent 64-bit pointer type) on x64. The sample's `DibLoadImage` was declared `AS DWORD`, which truncated its return value. The compiler follows the declared type; the corrected sample declares `FUNCTION DibLoadImage (...) AS QUAD`.
+
+#### Verification
+
+- `Apollo11` diagnostic build: `WM_CREATE dims 220x 240 220x 240`; `WM_PAINT draw0= 240`, `drawDC= 240`, `drawLit= 240`, `drawStretch= 240`; process remained alive and displayed four 220x240 DIBs.
+- New `examples/batch430_static_ptr_array.bas`: compiles and runs with `static= 77 sizeof= 14` and `=== FAILURES: 0`.
+- `cargo build --release -p pbcompiler` completed successfully.
+
 ### v0.2.209 (2026-11-29)
 
 This release fixes the setup path that failed on a machine with Rust, LLVM and the Windows SDK but no Visual C++ Build Tools (MSVC). It is a packaging and setup change; compiler behavior is unchanged.
