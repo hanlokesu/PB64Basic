@@ -1119,6 +1119,42 @@ pattern (AllocConsole/WriteFile) exactly like the batch 234 examples.
 | `PRINT` | Console output flushed immediately after each line (visible under redirection / on abort). |
 
 ## Changelog
+### v0.2.211 (2026-11-30)
+
+This release adds an opt-in `--small` link mode for smaller executables, addressing Discussion #11 (`Reducing the executable sizes`). The default build is unchanged and still links the static CRT.
+
+#### Why the default executable is large
+
+The static CRT startup object `libcmt:exe_main.obj` is referenced from `mainCRTStartup` and pulls in C++ exception handling (`__FrameHandler3`), locale tables, stdio and type-info code. `/OPT:REF` and `/OPT:ICF` are already enabled but cannot remove those sections because they are live from the entry point. The PB runtime and user code are only a small part of the image, so trimming generated code does not move the size much.
+
+#### `--small` mode
+
+Pass `--small` to the `build` command:
+
+```
+PB64Basic build QuickTest.bas --exe --small --target x86_64-pc-windows-msvc
+```
+
+Internally the linker adds `-Wl,/NODEFAULTLIB:libcmt -lmsvcrt -lucrt`, so the executable imports `VCRUNTIME140.dll` and the Universal CRT instead of embedding the static CRT. The runtime object is not rebuilt; only the link step changes.
+
+Measured with an empty GUI program (`FUNCTION PBMAIN() AS LONG` / `END FUNCTION`):
+
+| Target | Default | `--small` | Reduction |
+| --- | --- | --- | --- |
+| x64 | 183,808 B | 31,744 B | 82.7% |
+| x86 | 170,496 B | 26,112 B | 84.7% |
+
+#### Trade-off
+
+`--small` executables require `VCRUNTIME140.dll` and the Universal CRT on the target machine. Windows 10/11 normally have them after installing the VC++ 2015-2022 Redistributable. The default mode remains self-contained with no CRT dependency, and existing projects do not need any change.
+
+#### Verification
+
+- Empty GUI x64 and x86 builds compile, run and exit 0.
+- `examples/batch430_static_ptr_array.bas` with `--small` prints `static= 77 sizeof= 14` and `=== FAILURES: 0`.
+- The Apollo11 DIB sample with `--small` stays alive and draws all four 220x240 images (`draw0= 240`, `drawDC= 240`, `drawLit= 240`, `drawStretch= 240`).
+- The full example suite was not re-run in this opt-in mode; treat it as a new option and report regressions.
+
 ### v0.2.210 (2026-11-30)
 
 This release fixes the silent exit reported in Discussion #10 for the `Apollo11` sample from Petzold's `Petzold.rar`. The program compiled and linked successfully but the window closed immediately with exit code `0xC000041D` (`STATUS_FATAL_USER_CALLBACK_EXCEPTION`). Three compiler defects were involved.
