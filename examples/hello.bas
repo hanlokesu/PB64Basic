@@ -4,6 +4,8 @@
 DECLARE FUNCTION AllocConsole LIB "KERNEL32.DLL" ALIAS "AllocConsole" () AS LONG
 DECLARE FUNCTION AttachConsole LIB "KERNEL32.DLL" ALIAS "AttachConsole" (BYVAL dwProcessId AS DWORD) AS LONG
 DECLARE FUNCTION GetStdHandle LIB "KERNEL32.DLL" ALIAS "GetStdHandle" (BYVAL nStdHandle AS DWORD) AS LONG
+DECLARE FUNCTION GetConsoleMode LIB "KERNEL32.DLL" ALIAS "GetConsoleMode" (BYVAL hConsoleHandle AS LONG, lpMode AS DWORD) AS LONG
+DECLARE FUNCTION SetConsoleMode LIB "KERNEL32.DLL" ALIAS "SetConsoleMode" (BYVAL hConsoleHandle AS LONG, BYVAL dwMode AS DWORD) AS LONG
 DECLARE FUNCTION WriteFile LIB "KERNEL32.DLL" ALIAS "WriteFile" (BYVAL hFile AS LONG, lpBuffer AS ANY, BYVAL nBytesToWrite AS DWORD, lpBytesWritten AS DWORD, BYVAL lpOverlapped AS LONG) AS LONG
 DECLARE FUNCTION ReadFile LIB "KERNEL32.DLL" ALIAS "ReadFile" (BYVAL hFile AS LONG, lpBuffer AS ANY, BYVAL nBytesToRead AS DWORD, lpBytesRead AS DWORD, BYVAL lpOverlapped AS LONG) AS LONG
 SUB ConPrint(BYVAL s AS STRING)
@@ -22,9 +24,16 @@ SUB ConWaitKey()
     LOCAL h AS LONG
     LOCAL c AS STRING * 1
     LOCAL n AS DWORD
+    LOCAL mode AS DWORD
+    LOCAL orig AS DWORD
     h = GetStdHandle(-10)
     IF h <> 0 THEN
+        IF GetConsoleMode(h, mode) <> 0 THEN
+            orig = mode
+            SetConsoleMode h, mode AND &HFFFFFFFD
+        END IF
         ReadFile h, c, 1, n, 0
+        IF orig <> 0 THEN SetConsoleMode h, orig
     END IF
 END SUB
 
@@ -32,10 +41,10 @@ END SUB
 
 FUNCTION PBMAIN() AS LONG
     LOCAL here AS STRING
-    ConPrint "Hello from PB64Basic Enhanced v0.1.15!"
+    ConPrint "Hello from PB64Basic Enhanced v0.1.15!" & CHR$(13, 10)
     here = CURDIR$
-    ConPrint "CURDIR$ = " & here
-    ConPrint "Press any key to exit..."
+    ConPrint "CURDIR$ = " & here & CHR$(13, 10)
+    ConPrint "Press any key to exit..." & CHR$(13, 10)
     ConWaitKey
 END FUNCTION
 
