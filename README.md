@@ -1121,6 +1121,7 @@ pattern (AllocConsole/WriteFile) exactly like the batch 234 examples.
 
 ## Changelog
 ### v0.2.212 (2026-12-01)
+
 > batch 432 (v0.2.212) - fix `examples/hello.bas` console output reported in Discussions #11: append CRLF to every line (the sample previously wrote one run-together line) and clear `ENABLE_LINE_INPUT` while reading the key so any key exits, then restore the original console mode. Verified on both default and `--small` builds: 125-byte output, three CRLF, byte-identical. No compiler/runtime change; the `--small` linker path is unchanged.
 
 ### v0.2.211 (2026-11-30)
