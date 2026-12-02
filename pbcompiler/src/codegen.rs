@@ -11363,11 +11363,15 @@ impl Compiler {
                 }));
         if !self.module.is_32bit()
             && matches!(fd.return_type, PbType::Dword | PbType::Long)
-            && Self::declare_return_is_win64_pointer(&name)
+            && (Self::declare_return_is_win64_pointer(&name)
+                || Self::function_returns_pointer_value(fd))
         {
             // User-level wrappers from WinUser.inc (FUNCTION CreateWindow ...)
             // forward a 64-bit handle result but are declared DWORD.  Widening
-            // them keeps the handle intact through the wrapper frame.
+            // them keeps the handle intact through the wrapper frame.  The
+            // body scan also catches helpers such as Petzold's DibLoadImage,
+            // which return a pointer local while the 32-bit header spells the
+            // result AS DWORD; the original source then needs no edit.
             ret_type = IrType::I64;
         }
         if is_window_proc
@@ -11573,6 +11577,8 @@ impl Compiler {
             "LOADCURSOR",
             "LOADBITMAP",
             "LOADIMAGE",
+            "DIBLOADIMAGE",
+            "AFXDIBLOADIMAGE",
             "GETSTOCKOBJECT",
             "CREATEWINDOWEX",
             "CREATEWINDOW",
@@ -11663,6 +11669,135 @@ impl Compiler {
             "MAKEBITMAP",
         ];
         BASES.contains(&base)
+    }
+
+    /// x64-only helper for legacy PBWin sources: a function declared
+    /// `AS DWORD`/`AS LONG` may actually return a pointer because the 32-bit
+    /// headers spelled pointers that way.  Returning the value through a
+    /// 32-bit slot drops the upper half of the address, so a caller that
+    /// stores it into a PTR gets a bogus address (Petzold's Apollo11
+    /// DibLoadImage did exactly this).  We promote only when the body itself
+    /// proves the intent: a returned PTR-typed local, or a call to a
+    /// known pointer-returning API.  A genuine 32-bit arithmetic result is
+    /// left alone.
+    fn function_returns_pointer_value(fd: &FunctionDecl) -> bool {
+        let mut pointer_vars = HashSet::new();
+        Self::collect_pointer_vars(&fd.body, &mut pointer_vars);
+        Self::body_returns_pointer_value(&fd.body, &pointer_vars)
+    }
+
+    fn collect_pointer_vars(body: &[Statement], out: &mut HashSet<String>) {
+        for stmt in body {
+            match stmt {
+                Statement::Dim(d) | Statement::Redim(d) => {
+                    if matches!(&d.pb_type, PbType::Pointer(_)) {
+                        out.insert(normalize_name(&d.name));
+                    }
+                }
+                Statement::Block(inner) => Self::collect_pointer_vars(inner, out),
+                Statement::If(s) => {
+                    Self::collect_pointer_vars(&s.then_body, out);
+                    for clause in &s.elseif_clauses {
+                        Self::collect_pointer_vars(&clause.body, out);
+                    }
+                    Self::collect_pointer_vars(&s.else_body, out);
+                }
+                Statement::For(s) => Self::collect_pointer_vars(&s.body, out),
+                Statement::ForEach(s) => Self::collect_pointer_vars(&s.body, out),
+                Statement::DoLoop(s) => Self::collect_pointer_vars(&s.body, out),
+                Statement::WhileWend(s) => Self::collect_pointer_vars(&s.body, out),
+                Statement::SelectCase(s) => {
+                    for clause in &s.cases {
+                        Self::collect_pointer_vars(&clause.body, out);
+                    }
+                    Self::collect_pointer_vars(&s.else_body, out);
+                }
+                Statement::Try(s) => {
+                    Self::collect_pointer_vars(&s.body, out);
+                    Self::collect_pointer_vars(&s.catch, out);
+                    Self::collect_pointer_vars(&s.finally, out);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn body_returns_pointer_value(body: &[Statement], pointer_vars: &HashSet<String>) -> bool {
+        for stmt in body {
+            match stmt {
+                Statement::FunctionReturn(ret) => {
+                    if Self::expr_is_pointer_value(&ret.value, pointer_vars) {
+                        return true;
+                    }
+                }
+                Statement::Block(inner) => {
+                    if Self::body_returns_pointer_value(inner, pointer_vars) {
+                        return true;
+                    }
+                }
+                Statement::If(s) => {
+                    if Self::body_returns_pointer_value(&s.then_body, pointer_vars) {
+                        return true;
+                    }
+                    for clause in &s.elseif_clauses {
+                        if Self::body_returns_pointer_value(&clause.body, pointer_vars) {
+                            return true;
+                        }
+                    }
+                    if Self::body_returns_pointer_value(&s.else_body, pointer_vars) {
+                        return true;
+                    }
+                }
+                Statement::For(s) => {
+                    if Self::body_returns_pointer_value(&s.body, pointer_vars) {
+                        return true;
+                    }
+                }
+                Statement::ForEach(s) => {
+                    if Self::body_returns_pointer_value(&s.body, pointer_vars) {
+                        return true;
+                    }
+                }
+                Statement::DoLoop(s) => {
+                    if Self::body_returns_pointer_value(&s.body, pointer_vars) {
+                        return true;
+                    }
+                }
+                Statement::WhileWend(s) => {
+                    if Self::body_returns_pointer_value(&s.body, pointer_vars) {
+                        return true;
+                    }
+                }
+                Statement::SelectCase(s) => {
+                    for clause in &s.cases {
+                        if Self::body_returns_pointer_value(&clause.body, pointer_vars) {
+                            return true;
+                        }
+                    }
+                    if Self::body_returns_pointer_value(&s.else_body, pointer_vars) {
+                        return true;
+                    }
+                }
+                Statement::Try(s)
+                    if Self::body_returns_pointer_value(&s.body, pointer_vars)
+                        || Self::body_returns_pointer_value(&s.catch, pointer_vars)
+                        || Self::body_returns_pointer_value(&s.finally, pointer_vars) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn expr_is_pointer_value(expr: &Expr, pointer_vars: &HashSet<String>) -> bool {
+        match expr {
+            Expr::Variable(name) => pointer_vars.contains(&normalize_name(name)),
+            Expr::ArrayAccess(name, _) => pointer_vars.contains(&normalize_name(name)),
+            Expr::FunctionCall(name, _) => Self::declare_return_is_win64_pointer(name),
+            _ => false,
+        }
     }
 
     fn register_declare(&mut self, ds: &DeclareStmt) {

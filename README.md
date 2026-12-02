@@ -463,7 +463,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 432 (v0.2.212). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 433 (v0.2.213). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 433 (v0.2.213) - x64 automatic pointer-return promotion: a user function declared `AS DWORD`/`AS LONG` that returns a PTR-typed local (or a known pointer-returning API) now returns a full 64-bit value, so the original `DibLoadImage ... AS DWORD` source works without editing to `AS QUAD`. Genuine 32-bit numeric returns keep DWORD width. Self-check: `examples/batch433_auto_ptr_return.bas` passes on x64 and x86 (`=== FAILURES: 0`), and the exact Apollo11 `DibLoadImage` body reads and dereferences a BMP correctly on x64.
 > batch 432 (v0.2.212) - fix examples/hello.bas CRLF and any-key console input (Discussions #11); default and --small outputs byte-identical
 > batch 430 (v0.2.210) - Win64 callback and DIB fixes for Discussions #10 (`Apollo11` quits silently): six allocation APIs (`GLOBALREALLOC`, `LOCALREALLOC`, `HEAPALLOC`, `COTASKMEMALLOC`, `COTASKMEMREALLOC`, `SHALLOC`) now return a full 64-bit pointer instead of a truncated `DWORD`; `SIZEOF(@udtvar)` / `SIZEOF(@array(i))` now report the pointed-to UDT layout (previously 0, so the DIB header pointer stayed on `BITMAPFILEHEADER`); and bounded `STATIC` arrays declared inside a function now use module-level storage instead of a per-call stack slot, so a callback keeps the pointers it stored in `WM_CREATE` when `WM_PAINT` runs. Verified with the `Apollo11` sample (four 220x240 DIBs draw, `SetDIBitsToDevice` returns 240) and new `examples/batch430_static_ptr_array.bas` (`static= 77 sizeof= 14`, `=== FAILURES: 0`).
 > batch 429 (v0.2.209) - Setup/MSVC installer fix: `setup.bat` / `setup.ps1` now install Visual C++ Build Tools (MSVC) when missing, load the MSVC and Windows SDK `INCLUDE`/`LIB`/`PATH` environment, and run a `stdio.h` + `link.exe` smoke test before building. The prebuilt release package skips Rust/source rebuilds but still installs MSVC because every user program needs `link.exe`. `setup.bat` now explains each step, UAC, disk/time cost, and the manual fallback; new `SETUP.md` is the step-by-step guide. No compiler behavior change.
@@ -1120,6 +1121,10 @@ pattern (AllocConsole/WriteFile) exactly like the batch 234 examples.
 | `PRINT` | Console output flushed immediately after each line (visible under redirection / on abort). |
 
 ## Changelog
+### v0.2.213 (2026-12-02)
+
+> batch 433 (v0.2.213) - x64 automatic pointer-return promotion for legacy PBWin sources. A user function declared `AS DWORD`/`AS LONG` whose body returns a PTR-typed local (or a call to a known pointer-returning API) now gets a full 64-bit return instead of a truncated 32-bit one. This removes the source edit that v0.2.210 asked for: the original `FUNCTION DibLoadImage (...) AS DWORD` from Petzold's Apollo11 sample now works unchanged on x64. Genuine 32-bit numeric returns keep DWORD width; the rule only promotes functions whose body proves a pointer return. Verified with `examples/batch433_auto_ptr_return.bas` on x64 and x86 (`=== FAILURES: 0`), and with the exact Apollo11 `DibLoadImage` body loading and dereferencing a BMP on x64.
+
 ### v0.2.212 (2026-12-01)
 
 > batch 432 (v0.2.212) - fix `examples/hello.bas` console output reported in Discussions #11: append CRLF to every line (the sample previously wrote one run-together line) and clear `ENABLE_LINE_INPUT` while reading the key so any key exits, then restore the original console mode. Verified on both default and `--small` builds: 125-byte output, three CRLF, byte-identical. No compiler/runtime change; the `--small` linker path is unchanged.
@@ -1176,9 +1181,9 @@ This release fixes the silent exit reported in Discussion #10 for the `Apollo11`
 
 `DIM pbmfh(1) AS STATIC BITMAPFILEHEADER PTR` inside `WndProc` was emitted as an `alloca` in the current stack frame even though the array was `STATIC`. `WM_CREATE` stored the DIB pointers, but `WM_PAINT` received a fresh frame and the array contents were gone, so `SetDIBitsToDevice` failed and `@pbits(0)` crashed. Bounded `STATIC` arrays now use module-level storage, the same lifetime rule already used for undimensioned `STATIC` arrays. Unbounded `STATIC` arrays keep their existing dynamic-array path.
 
-#### Source compatibility note
+#### Source compatibility note (updated in v0.2.213)
 
-A user-defined function that returns a pointer must declare `AS QUAD` (or an equivalent 64-bit pointer type) on x64. The sample's `DibLoadImage` was declared `AS DWORD`, which truncated its return value. The compiler follows the declared type; the corrected sample declares `FUNCTION DibLoadImage (...) AS QUAD`.
+On x64, a user function declared `AS DWORD`/`AS LONG` that returns a PTR-typed local (or a known pointer-returning API) is now automatically widened to a 64-bit return. The original `DibLoadImage ... AS DWORD` source therefore works without editing. Explicit `AS QUAD` remains supported and is recommended for new code. The promotion is conservative: a function returning a plain 32-bit numeric value keeps DWORD width.
 
 #### Verification
 
