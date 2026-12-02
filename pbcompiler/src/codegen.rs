@@ -2804,7 +2804,13 @@ impl Compiler {
     /// handle spelling and widen the storage.  Only DWORD/LONG scalars are
     /// affected; byte/word arithmetic and user types keep their source width.
     fn is_win64_handle_var_name(name: &str) -> bool {
-        let n = normalize_name(name);
+        let normalized = normalize_name(name);
+        // MACROTEMP identifiers get a four-digit expansion suffix
+        // (`pProc0001`).  Strip it before the conventional-prefix checks; the
+        // suffix otherwise hid the `PROC`/`pX` spelling and left the macro's
+        // GetProcAddress result in a 32-bit slot, so `CALL DWORD pProc`
+        // jumped through the low half of the address (Erol's PBForms sample).
+        let n = normalized.trim_end_matches(|c: char| c.is_ascii_digit());
         const EXCLUDE: &[&str] = &["HEIGHT", "HOUR", "HALF", "HUE", "HAND"];
         // Function/procedure pointers are also pointer-sized.  PBWin samples
         // conventionally use dwProc/lpProc/pfn... for GetProcAddress results.
