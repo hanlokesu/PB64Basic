@@ -7,11 +7,15 @@
 
 ![demo](assets/pb64basic-demo.gif)
 
-An enhanced PowerBASIC compiler for 64-bit and 32-bit Windows targets, derived from https://github.com/benstopics/powerbasilisk .
+PB64Basic is an open-source PowerBASIC-to-LLVM compiler for 64-bit and 32-bit Windows. It is written in Rust with zero external crate dependencies.
 
-PB64Basic is an open-source compiler that translates PowerBASIC source code (.bas) into LLVM IR and then into native 64-bit and 32-bit Windows executables. The toolchain is written in Rust and has zero external crate dependencies.
+**Current coverage:** 920 official PowerBASIC keywords available — 918 implemented by this project, 2 established in the official documentation, and **0 official keywords not implemented**. The full matrix is maintained in [`docs/statement-coverage.md`](docs/statement-coverage.md).
 
-This repository is an enhanced branch that fixes an upstream bug and adds several frequently-used PowerBASIC statements/functions that were previously silently dropped during code generation.
+Prebuilt Windows binaries are on the [Releases page](https://github.com/hanlokesu/PB64Basic/releases). New users can start with [Getting Started](#getting-started-new-users); JK-IDE integration, the PB64Basic help file, and the Android build path are documented below.
+
+PB64Basic began as a fork of [benstopics/powerbasilisk](https://github.com/benstopics/powerbasilisk). Early releases fixed an upstream linker-flag bug and added statements that upstream silently dropped; the current tree has since moved far beyond that initial scope. The changelog below is the authoritative history.
+
+> The old `hanlokesu/powerbasilisk` URL resolves to this repository.
 
 ## JK-IDE Integration and PB64Basic Help
 
