@@ -1,5 +1,8 @@
 # PB64Basic
 
+[**Latest changes**](https://github.com/hanlokesu/PB64Basic/releases)  
+[**How to use**](#getting-started-new-users)
+
 [![CI](https://github.com/hanlokesu/PB64Basic/actions/workflows/ci.yml/badge.svg)](https://github.com/hanlokesu/PB64Basic/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/hanlokesu/PB64Basic)](https://github.com/hanlokesu/PB64Basic/releases)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
