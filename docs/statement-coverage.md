@@ -1,6 +1,6 @@
 # PB64Basic — Official Statement Coverage Matrix
 
-> **Last updated from batch 434 (v0.2.214)** — 2026-12-02. All statements through batch 434 are reflected in this matrix.
+> **Last updated from batch 435 (v0.2.215)** — 2026-12-04. All statements through batch 435 are reflected in this matrix.
 
 Ground truth: **PowerBASIC official documentation** (MIT license, 735 keywords / 1282 topic pages, PB/Win 10+11 / PB/CC 6+7).
 
