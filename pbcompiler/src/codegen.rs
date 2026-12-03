@@ -21,6 +21,11 @@ pub const DEFAULT_TARGET: &str = "i686-pc-windows-msvc";
 /// without this, "%BS_DEFAULT OR %WS_TABSTOP" silently lost WS_TABSTOP
 /// (unknown equates resolved to 0).
 const PB_BUILTIN_EQUATES: &[(&str, i64)] = &[
+    /* PBWin's DIR$ attribute flags.  %SubDir is a PowerBASIC built-in
+    (FILE_ATTRIBUTE_DIRECTORY); without it `DIR$(mask, ONLY %SubDir)`
+    silently filtered on attribute 0 and returned no folders at all
+    (batch7 0846/0128/0847 file browsers). */
+    ("%SUBDIR", 0x00000010),
     /* Common font-dialog flags.  Without these DISPLAY FONT's `flags&`
     argument silently became 0 (%%CF_BOTH ... warnings), so the dialog
     used the runtime default instead of the caller's PBWin flags. */
@@ -6131,6 +6136,14 @@ impl Compiler {
         );
         self.module
             .declare_function("pb_dir_next", &IrType::Ptr, &[], false);
+        self.module.declare_function(
+            "pb_dir_set_filter",
+            &IrType::Void,
+            &[IrType::I32, IrType::I32],
+            false,
+        );
+        self.module
+            .declare_function("pb_dir_next_to", &IrType::Ptr, &[IrType::Ptr], false);
         self.module
             .declare_function("pb_dir_close", &IrType::Void, &[], false);
         self.module
@@ -6625,6 +6638,8 @@ impl Compiler {
         );
         self.module
             .declare_function("pb_graphic_window_end", &IrType::I32, &[IrType::Ptr], false);
+        self.module
+            .declare_function("pb_textout_begin", &IrType::Void, &[IrType::Ptr], false);
         // batch 368 - the TXT pseudo-object runtime
         self.module.declare_function(
             "pb_txt_window",
@@ -7901,8 +7916,8 @@ impl Compiler {
                 IrType::I32,
                 IrType::I32,
                 IrType::I32,
-                IrType::I32,
-                IrType::I32,
+                IrType::Double,
+                IrType::Double,
                 IrType::I32,
             ],
             false,
@@ -7915,8 +7930,8 @@ impl Compiler {
                 IrType::I32,
                 IrType::I32,
                 IrType::I32,
-                IrType::I32,
-                IrType::I32,
+                IrType::Double,
+                IrType::Double,
                 IrType::I32,
                 IrType::I32,
                 IrType::I32,
@@ -11648,6 +11663,8 @@ impl Compiler {
             "GLOBALALLOC",
             "GLOBALLOCK",
             "GLOBALREALLOC",
+            "GETCLIPBOARDDATA",
+            "SETCLIPBOARDDATA",
             "LOCALALLOC",
             "LOCALLOCK",
             "LOCALREALLOC",
@@ -11674,6 +11691,11 @@ impl Compiler {
             "MAKEDC",
             "MAKEBITMAP",
         ];
+        // Some API names legitimately end in A (GetClipboardData); only strip
+        // the trailing letter when the unsuffixed spelling is in the table.
+        if BASES.contains(&n.as_str()) {
+            return true;
+        }
         BASES.contains(&base)
     }
 
@@ -15674,7 +15696,13 @@ impl Compiler {
                 }
             }
             Expr::FunctionCall(name, idxs) if !idxs.is_empty() => self.array_elem_pb_type(name),
-            Expr::Deref(inner) => self.expr_pb_type(inner),
+            // `@p` has the type of the pointee, not of the pointer variable.
+            // Without the unwrap `(@P * 0.299)` on a `BYTE PTR` looked like a
+            // pointer multiplication and raised Error 477 (gbSnippets 0927).
+            Expr::Deref(inner) => match self.expr_pb_type(inner) {
+                Some(PbType::Pointer(pointee)) => Some(*pointee),
+                other => other,
+            },
             _ => None,
         }
     }
@@ -17659,6 +17687,16 @@ impl Compiler {
 
     fn compile_call_stmt(&mut self, fb: &mut FunctionBuilder, call: &CallStmt) -> PbResult<()> {
         let name = normalize_name(&call.name);
+
+        // PBWin's built-in TEXTOUT statement draws transparently (1161); the
+        // raw GDI entry point inherits the DC's opaque background mode.
+        if matches!(name.as_str(), "TEXTOUT" | "TEXTOUTA" | "TEXTOUTW") {
+            if let Some(a0) = call.args.first() {
+                let dc = self.compile_expr(fb, a0)?;
+                let dc = self.convert_value(fb, &dc, &IrType::Ptr, &PbType::Dword);
+                fb.call_void("pb_textout_begin", &[dc]);
+            }
+        }
 
         // System statement-builtins
         match name.as_str() {
@@ -20410,11 +20448,21 @@ impl Compiler {
                 }
             }
             "GRAPHIC_ARC" => {
-                // args: x1,y1,x2,y2,start,end[,color]
+                // args: x1,y1,x2,y2,start,end[,color].  PBWin angles are
+                // radians and may be SINGLE/DOUBLE expressions, so they must
+                // not be truncated to integers.
                 let mut a = Vec::new();
-                for arg in call.args.iter().take(6.min(call.args.len())) {
+                for arg in call.args.iter().take(4.min(call.args.len())) {
                     let v = self.compile_expr(fb, arg)?;
                     a.push(self.convert_value(fb, &v, &IrType::I32, &PbType::Long));
+                }
+                for i in 4..6 {
+                    if i < call.args.len() {
+                        let e = self.compile_expr(fb, &call.args[i])?;
+                        a.push(self.convert_value(fb, &e, &IrType::Double, &PbType::Double));
+                    } else {
+                        a.push(fb.const_f64(0.0));
+                    }
                 }
                 let col = if call.args.len() > 6 {
                     let e = self.compile_expr(fb, &call.args[6])?;
@@ -20428,14 +20476,28 @@ impl Compiler {
             "GRAPHIC_PIE" => {
                 // args: x1,y1,x2,y2,start,end[,color[,fillcolor[,fillstyle]]]
                 let mut a = Vec::new();
-                for arg in call.args.iter().take(6.min(call.args.len())) {
+                for arg in call.args.iter().take(4.min(call.args.len())) {
                     let v = self.compile_expr(fb, arg)?;
                     a.push(self.convert_value(fb, &v, &IrType::I32, &PbType::Long));
+                }
+                for i in 4..6 {
+                    if i < call.args.len() {
+                        let e = self.compile_expr(fb, &call.args[i])?;
+                        a.push(self.convert_value(fb, &e, &IrType::Double, &PbType::Double));
+                    } else {
+                        a.push(fb.const_f64(0.0));
+                    }
                 }
                 for i in 6..9 {
                     if i < call.args.len() {
                         let e = self.compile_expr(fb, &call.args[i])?;
                         a.push(self.convert_value(fb, &e, &IrType::I32, &PbType::Long));
+                    } else if i == 8 && call.args.len() >= 8 {
+                        /* PBWin defaults the fill style to solid whenever a
+                        fill colour is supplied: 0915's 3-D pie passed
+                        colour+fill only and PBWin filled every slice,
+                        while the fork drew outline-only pies. */
+                        a.push(fb.const_i32(1));
                     } else {
                         a.push(fb.const_i32(0));
                     }
@@ -26110,18 +26172,30 @@ impl Compiler {
                 if call.args.len() >= 9 {
                     let _parent = self.compile_expr(fb, &call.args[0])?;
                     let title = self.compile_expr(fb, &call.args[1])?;
-                    let x = self.compile_expr(fb, &call.args[2])?;
-                    let y = self.compile_expr(fb, &call.args[3])?;
-                    let w = self.compile_expr(fb, &call.args[4])?;
-                    let h = self.compile_expr(fb, &call.args[5])?;
-                    let style = self.compile_expr(fb, &call.args[6])?;
-                    let exstyle = self.compile_expr(fb, &call.args[7])?;
+                    // x/y/w/h/style/exstyle may be any numeric expression
+                    // (0922 passes SINGLE `300/AspectRatio`).  The runtime
+                    // signature is all i32; without the explicit conversion
+                    // LLVM passed a double in XMM and the dialog height read
+                    // as 0.
+                    let xv = self.compile_expr(fb, &call.args[2])?;
+                    let x = self.convert_value(fb, &xv, &IrType::I32, &PbType::Long);
+                    let yv = self.compile_expr(fb, &call.args[3])?;
+                    let y = self.convert_value(fb, &yv, &IrType::I32, &PbType::Long);
+                    let wv = self.compile_expr(fb, &call.args[4])?;
+                    let w = self.convert_value(fb, &wv, &IrType::I32, &PbType::Long);
+                    let hv = self.compile_expr(fb, &call.args[5])?;
+                    let h = self.convert_value(fb, &hv, &IrType::I32, &PbType::Long);
+                    let sv = self.compile_expr(fb, &call.args[6])?;
+                    let style = self.convert_value(fb, &sv, &IrType::I32, &PbType::Long);
+                    let ev = self.compile_expr(fb, &call.args[7])?;
+                    let exstyle = self.convert_value(fb, &ev, &IrType::I32, &PbType::Long);
                     // batch 242: arg[9] = unit flag (0 UNITS/DLU default, 1 PIXELS),
                     // added by the parser for `[PIXELS, | UNITS,]`; older IR stays 9.
                     let units = if call.args.len() >= 10 {
-                        self.compile_expr(fb, &call.args[9])?
+                        let uv = self.compile_expr(fb, &call.args[9])?;
+                        self.convert_value(fb, &uv, &IrType::I32, &PbType::Long)
                     } else {
-                        fb.const_i64(0)
+                        fb.const_i32(0)
                     };
                     let hc = fb.call(
                         &IrType::Ptr,
@@ -30779,15 +30853,30 @@ impl Compiler {
                             compiled.push(ptr);
                         }
                         _ => {
-                            // Expression to BYREF: allocate temp
+                            // Expression to BYREF: allocate temp.
                             let val = self.compile_expr(fb, inner_arg)?;
-                            // Same BOOLEAN widening as the BYVAL path: store a
-                            // 4-byte slot, not a bare i1 that a LONG BYREF
-                            // parameter would over-read.
-                            let val = if val.ty == IrType::I1 {
-                                self.to_i32(fb, &val)
+                            // The temp must have the PARAMETER's storage width,
+                            // not the expression's natural type.  PB arithmetic
+                            // is carried in x86_fp80, so `Sub P(x As Single)`
+                            // called as `P(640/480)` used to store an 80-bit
+                            // value and the callee loaded its first four
+                            // mantissa bytes as a Single (-3e-13 instead of
+                            // 1.333; batch7 0943 collapsed the Graphic control
+                            // to 0x0 because every computed size was 0).
+                            let target_ir = Self::ir_type_for(&param.pb_type);
+                            let val = if (target_ir.is_int() || target_ir.is_float())
+                                && val.ty != target_ir
+                            {
+                                self.convert_value(fb, &val, &target_ir, &param.pb_type)
                             } else {
-                                val
+                                // Same BOOLEAN widening as the BYVAL path: store a
+                                // 4-byte slot, not a bare i1 that a LONG BYREF
+                                // parameter would over-read.
+                                if val.ty == IrType::I1 {
+                                    self.to_i32(fb, &val)
+                                } else {
+                                    val
+                                }
                             };
                             let tmp = fb.alloca(&val.ty);
                             fb.store(&val, &tmp);
@@ -33758,6 +33847,15 @@ impl Compiler {
                 if raw_upper == "DIR$TO" {
                     return self.compile_dir_to(fb, args);
                 }
+                if raw_upper == "DIR$NEXT_TO" {
+                    return self.compile_dir_next_to(fb, args);
+                }
+                if raw_upper == "DIR$NEXT_FILTER" {
+                    return self.compile_dir_next_filter(fb, args, false);
+                }
+                if raw_upper == "DIR$NEXT_FILTER_TO" {
+                    return self.compile_dir_next_filter(fb, args, true);
+                }
                 let name = normalize_name(name);
                 if raw_upper == "GRAPHIC_SIZE_X" || raw_upper == "GRAPHIC_SIZE_Y" {
                     let f = if raw_upper == "GRAPHIC_SIZE_X" {
@@ -33777,6 +33875,35 @@ impl Compiler {
                         x_slot
                     } else {
                         y_slot
+                    };
+                    return Ok(fb.load(&IrType::I32, &slot));
+                }
+                if raw_upper == "GRAPHIC_CLIENT_X" || raw_upper == "GRAPHIC_CLIENT_Y" {
+                    // GRAPHIC(CLIENT.X/Y): client-area extents of the current
+                    // graphic target (function form of GRAPHIC GET CLIENT).
+                    let x_slot = fb.alloca(&IrType::I32);
+                    let y_slot = fb.alloca(&IrType::I32);
+                    fb.call_void("pb_graphic_get_client", &[x_slot.clone(), y_slot.clone()]);
+                    let slot = if raw_upper == "GRAPHIC_CLIENT_X" {
+                        x_slot
+                    } else {
+                        y_slot
+                    };
+                    return Ok(fb.load(&IrType::I32, &slot));
+                }
+                if raw_upper == "GRAPHIC_CANVAS_X" || raw_upper == "GRAPHIC_CANVAS_Y" {
+                    // GRAPHIC(CANVAS.X/Y): full canvas extents.
+                    let w_slot = fb.alloca(&IrType::I32);
+                    let h_slot = fb.alloca(&IrType::I32);
+                    fb.call(
+                        &IrType::I32,
+                        "pb_graphic_get_canvas_size",
+                        &[w_slot.clone(), h_slot.clone()],
+                    );
+                    let slot = if raw_upper == "GRAPHIC_CANVAS_X" {
+                        w_slot
+                    } else {
+                        h_slot
                     };
                     return Ok(fb.load(&IrType::I32, &slot));
                 }
@@ -39481,19 +39608,62 @@ impl Compiler {
     }
 
     fn compile_dir_to(&mut self, fb: &mut FunctionBuilder, args: &[Expr]) -> PbResult<Val> {
-        /* DIR$(mask$ TO DirData): return the first matching name and fill the
-         * caller's WIN32_FIND_DATA-shaped DirData variable. */
-        if args.len() != 2 {
-            return Err(PbError::runtime("DIR$ TO: expected (mask$ TO DirData)"));
+        /* DIR$(mask$ [, [ONLY] attr] TO DirData): return the first matching
+         * name and fill the caller's WIN32_FIND_DATA-shaped DirData variable.
+         * Canonical layout from the parser: [mask, only, attr, target]. */
+        if args.len() != 4 {
+            return Err(PbError::runtime(
+                "DIR$ TO: expected (mask$ [, [ONLY] attr] TO DirData)",
+            ));
         }
         let mask = self.compile_expr(fb, &args[0])?;
         let mask_ptr = self.convert_value(fb, &mask, &IrType::Ptr, &PbType::String);
-        let (out_ptr, _out_pb) = self.compile_lvalue_ptr(fb, &args[1])?;
+        let only = self.compile_expr(fb, &args[1])?;
+        let only32 = self.to_i32(fb, &only);
+        let attr = self.compile_expr(fb, &args[2])?;
+        let attr32 = self.to_i32(fb, &attr);
+        let (out_ptr, _out_pb) = self.compile_lvalue_ptr(fb, &args[3])?;
         Ok(fb.call(
             &IrType::Ptr,
             "pb_dir_first_to",
-            &[mask_ptr, fb.const_i32(0), fb.const_i32(0), out_ptr],
+            &[mask_ptr, only32, attr32, out_ptr],
         ))
+    }
+
+    fn compile_dir_next_to(&mut self, fb: &mut FunctionBuilder, args: &[Expr]) -> PbResult<Val> {
+        /* DIR$(NEXT, TO DirData): advance the enumeration and fill DirData. */
+        if args.len() != 1 {
+            return Err(PbError::runtime("DIR$ NEXT TO: expected (NEXT TO DirData)"));
+        }
+        let (out_ptr, _out_pb) = self.compile_lvalue_ptr(fb, &args[0])?;
+        Ok(fb.call(&IrType::Ptr, "pb_dir_next_to", &[out_ptr]))
+    }
+
+    fn compile_dir_next_filter(
+        &mut self,
+        fb: &mut FunctionBuilder,
+        args: &[Expr],
+        with_to: bool,
+    ) -> PbResult<Val> {
+        /* DIR$(NEXT, [ONLY] attr [, TO DirData]): PBWin re-applies the
+        attribute filter on every NEXT call (gbSnippets 0846 / 0128). */
+        let want = if with_to { 4 } else { 3 };
+        if args.len() != want {
+            return Err(PbError::runtime(
+                "DIR$ NEXT filter: expected (NEXT, [ONLY] attr [, TO DirData])",
+            ));
+        }
+        let only = self.compile_expr(fb, &args[0])?;
+        let only32 = self.to_i32(fb, &only);
+        let attr = self.compile_expr(fb, &args[2])?;
+        let attr32 = self.to_i32(fb, &attr);
+        fb.call_void("pb_dir_set_filter", &[only32, attr32]);
+        if with_to {
+            let (out_ptr, _out_pb) = self.compile_lvalue_ptr(fb, &args[3])?;
+            Ok(fb.call(&IrType::Ptr, "pb_dir_next_to", &[out_ptr]))
+        } else {
+            Ok(fb.call(&IrType::Ptr, "pb_dir_next", &[]))
+        }
     }
 
     fn builtin_inputbox(&mut self, fb: &mut FunctionBuilder, args: &[Expr]) -> PbResult<Val> {
@@ -39628,6 +39798,27 @@ impl Compiler {
             "WORD" | "INTEGER" => 16,
             _ => 32,
         };
+        /* PBWin10 quirk (measured with probe_lo2): inside a FUNCTION whose
+        parameter is the default BYREF, `LO(BYTE, c \ 256)` returns the low
+        WORD (0xFF00 for 0xFF0000), while `LO(BYTE, c)` and the same
+        expression with BYVAL return a byte.  WIN32API's GetGValue macro is
+        exactly this shape, so 0915's DarkColor() relies on it.  Reproduce
+        the compiler's promotion only for this shape. */
+        let mut bits = bits;
+        if bits == 8 && name == "LO" {
+            if let Expr::BinaryOp(BinaryOp::IntDiv, lhs, rhs) = &args[1] {
+                let is_256 = matches!(&**rhs, Expr::IntegerLit(256));
+                let byref_var = match &**lhs {
+                    Expr::Variable(v) => self.current_fn_params.as_ref().is_some_and(|ps| {
+                        ps.iter().any(|(pn, is_byval, _, _)| pn == v && !*is_byval)
+                    }),
+                    _ => false,
+                };
+                if is_256 && byref_var {
+                    bits = 16;
+                }
+            }
+        }
         let mask = (1i64 << bits) - 1;
         let r = if name == "HI" {
             let shifted = fb.lshr(&vi, &fb.const_i64(bits));

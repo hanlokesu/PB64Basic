@@ -183,6 +183,10 @@ impl Parser {
         // pointer object reference, not an unsized user type.
         parser.interface_names.insert("IDISPATCH".to_string());
         parser.interface_names.insert("IUNKNOWN".to_string());
+        // CHW Object_Data_Types.htm: DISPATCH is the generic late-bound
+        // IDispatch object variable.  `LOCAL o AS DISPATCH` must be an
+        // 8-byte object pointer, never an unsized user type.
+        parser.interface_names.insert("DISPATCH".to_string());
         parser
     }
 
@@ -1872,7 +1876,10 @@ impl Parser {
                         self.advance();
                         Ok(PbType::CurX)
                     }
-                    "ASCIIZ" | "ASCIZ" => {
+                    // STRINGZ * N is PBWin's fixed-length NUL-terminated ANSI
+                    // string (VARCLASS 26) — same storage as ASCIIZ * N.
+                    // gbSnippets 0240 declares `desc As StringZ * 100`.
+                    "ASCIIZ" | "ASCIZ" | "STRINGZ" => {
                         self.advance();
                         // ASCIIZ * N — fixed-size null-terminated string
                         if self.peek() == &Token::Star {
@@ -17380,6 +17387,12 @@ impl Parser {
                             self.advance();
                             suspend = true;
                         }
+                        // `THREAD CREATE func(...), TO h` — PBWin accepts a
+                        // stray comma before the TO clause and before an
+                        // omitted StackSize (gbSnippets 0117).
+                        Token::Comma => {
+                            self.advance();
+                        }
                         _ => {
                             // Numeric expression: the optional StackSize.
                             stack_size = self.parse_expression()?;
@@ -20644,8 +20657,10 @@ impl Parser {
                 }
             }
             Token::Identifier(name) if name.eq_ignore_ascii_case("DIR$") => {
-                // DIR$(NEXT), DIR$(mask [, ONLY attr]), or the legacy bare
-                // `DIR$` which continues the current enumeration.
+                // DIR$(NEXT), DIR$(mask [, [ONLY] attr] [, TO DirData]) — the
+                // TO clause may follow an attribute list (gbSnippets 0847 /
+                // 0854 write `DIR$(mask, ONLY %SubDir TO tempDir)`), and
+                // `DIR$(NEXT, TO DirData)` carries the same UDT fill.
                 self.advance();
                 if self.peek() != &Token::LParen {
                     return Ok(Expr::FunctionCall("DIR$".to_string(), Vec::new()));
@@ -20654,33 +20669,112 @@ impl Parser {
                 let mut args = Vec::new();
                 if self.peek() == &Token::Next {
                     self.advance();
+                    // Optional comma before the filter or TO clause.
+                    let mut only: Option<Expr> = None;
+                    let mut attr: Option<Expr> = None;
+                    while self.peek() == &Token::Comma {
+                        self.advance();
+                        if self.peek() == &Token::To {
+                            break;
+                        }
+                        if let Token::Identifier(w) = self.peek() {
+                            if w.eq_ignore_ascii_case("ONLY") {
+                                self.advance();
+                                only = Some(self.parse_expression()?);
+                                continue;
+                            }
+                        }
+                        attr = Some(self.parse_expression()?);
+                    }
+                    // `DIR$(NEXT [, ONLY attr] TO DirData)`.
+                    if self.peek() == &Token::To {
+                        self.advance();
+                        let target = self.parse_expression()?;
+                        self.expect(&Token::RParen)?;
+                        if only.is_some() || attr.is_some() {
+                            return Ok(Expr::FunctionCall(
+                                "DIR$NEXT_FILTER_TO".to_string(),
+                                vec![
+                                    Expr::IntegerLit(if only.is_some() { 1 } else { 0 }),
+                                    only.unwrap_or(Expr::IntegerLit(0)),
+                                    attr.unwrap_or(Expr::IntegerLit(0)),
+                                    target,
+                                ],
+                            ));
+                        }
+                        return Ok(Expr::FunctionCall("DIR$NEXT_TO".to_string(), vec![target]));
+                    }
+                    // `DIR$(NEXT, ONLY %SubDir)`: PBWin re-applies the
+                    // attribute filter on each NEXT call (gbSnippets 0846 /
+                    // 0128) instead of relying on the mask call.
+                    if only.is_some() || attr.is_some() {
+                        self.expect(&Token::RParen)?;
+                        return Ok(Expr::FunctionCall(
+                            "DIR$NEXT_FILTER".to_string(),
+                            vec![
+                                Expr::IntegerLit(if only.is_some() { 1 } else { 0 }),
+                                only.unwrap_or(Expr::IntegerLit(0)),
+                                attr.unwrap_or(Expr::IntegerLit(0)),
+                            ],
+                        ));
+                    }
                     args.push(Expr::StringLit("\u{0}DIRNEXT".to_string())); // sentinel
                 } else if self.peek() != &Token::RParen {
                     // first arg: mask expression
                     args.push(self.parse_expression()?);
                     // DIR$(mask$ TO DirData) — fill the PBWin DirData UDT with
-                    // the WIN32_FIND_DATA for the returned name.  This form has
-                    // no comma/ONLY clause, so it is handled before the
-                    // ordinary attribute parser.
+                    // the WIN32_FIND_DATA for the returned name.
                     if self.peek() == &Token::To {
                         self.advance();
                         let target = self.parse_expression()?;
                         self.expect(&Token::RParen)?;
                         let mask = args.remove(0);
-                        return Ok(Expr::FunctionCall("DIR$TO".to_string(), vec![mask, target]));
+                        return Ok(Expr::FunctionCall(
+                            "DIR$TO".to_string(),
+                            vec![mask, Expr::IntegerLit(0), Expr::IntegerLit(0), target],
+                        ));
                     }
-                    // optional [ONLY] attribute (CHW DIR$ function: DIR$(mask [, [ONLY] attr]))
+                    // optional [ONLY] attribute (CHW DIR$ function:
+                    // DIR$(mask [, [ONLY] attr]))
+                    let mut only: Option<Expr> = None;
+                    let mut attr: Option<Expr> = None;
                     while self.peek() == &Token::Comma {
                         self.advance();
+                        // Allow `, TO DirData` with an omitted attribute.
+                        if self.peek() == &Token::To {
+                            break;
+                        }
                         if let Token::Identifier(w) = self.peek() {
                             if w.eq_ignore_ascii_case("ONLY") {
                                 self.advance();
-                                args.push(Expr::IntegerLit(1)); // ONLY flag
-                                args.push(self.parse_expression()?);
+                                only = Some(self.parse_expression()?);
                                 continue;
                             }
                         }
-                        args.push(self.parse_expression()?);
+                        attr = Some(self.parse_expression()?);
+                    }
+                    // TO after the attribute list: fill DirData as well.
+                    if self.peek() == &Token::To {
+                        self.advance();
+                        let target = self.parse_expression()?;
+                        self.expect(&Token::RParen)?;
+                        let mask = args.remove(0);
+                        return Ok(Expr::FunctionCall(
+                            "DIR$TO".to_string(),
+                            vec![
+                                mask,
+                                only.unwrap_or(Expr::IntegerLit(0)),
+                                attr.unwrap_or(Expr::IntegerLit(0)),
+                                target,
+                            ],
+                        ));
+                    }
+                    if let Some(o) = only {
+                        args.push(Expr::IntegerLit(1)); // ONLY flag
+                        args.push(o);
+                    }
+                    if let Some(a) = attr {
+                        args.push(a);
                     }
                 }
                 self.expect(&Token::RParen)?;
@@ -21232,6 +21326,31 @@ impl Parser {
                         self.advance(); // X / Y
                         self.expect(&Token::RParen)?;
                         Expr::FunctionCall(format!("GRAPHIC_POS_{}", axis), Vec::new())
+                    } else if name.eq_ignore_ascii_case("GRAPHIC")
+                        && matches!(self.peek(), Token::Identifier(k)
+                                    if k.eq_ignore_ascii_case("CLIENT")
+                                    || k.eq_ignore_ascii_case("CANVAS"))
+                        && matches!(self.peek_at(1), Some(Token::Dot))
+                        && matches!(self.peek_at(2), Some(Token::Identifier(k))
+                                    if k.eq_ignore_ascii_case("X") || k.eq_ignore_ascii_case("Y"))
+                        && matches!(self.peek_at(3), Some(Token::RParen))
+                    {
+                        // GRAPHIC(CLIENT.X/Y) / GRAPHIC(CANVAS.X/Y) — client
+                        // and canvas extents (function form of GRAPHIC GET
+                        // CLIENT / CANVAS, gbSnippets 1540).
+                        let area = match self.peek() {
+                            Token::Identifier(k) => k.to_uppercase(),
+                            _ => "CLIENT".to_string(),
+                        };
+                        self.advance(); // CLIENT / CANVAS
+                        self.advance(); // .
+                        let axis = match self.peek() {
+                            Token::Identifier(k) => k.to_uppercase(),
+                            _ => "X".to_string(),
+                        };
+                        self.advance(); // X / Y
+                        self.expect(&Token::RParen)?;
+                        Expr::FunctionCall(format!("GRAPHIC_{}_{}", area, axis), Vec::new())
                     } else if name.eq_ignore_ascii_case("GRAPHIC")
                         && matches!(self.peek(), Token::Identifier(k)
                                     if k.eq_ignore_ascii_case("SIZE"))

@@ -613,6 +613,15 @@ __declspec(dllimport) unsigned long __stdcall SetTextColor(void* hdc, unsigned l
 __declspec(dllimport) int __stdcall SetBkMode(void* hdc, int mode);
 __declspec(dllimport) unsigned int __stdcall SetTextAlign(void* hdc, unsigned int fmode);
 __declspec(dllimport) int __stdcall TextOutA(void* hdc, int x, int y, const char* str, int count);
+
+static void pb_listbox_auto_vscroll(void* hDlg);
+
+/* PBWin's TEXTOUT statement renders glyph cells transparently even though a
+   fresh BeginPaint DC defaults to OPAQUE (observable in 1161). */
+void pb_textout_begin(void* hdc) {
+    if (hdc) SetBkMode(hdc, 1 /* TRANSPARENT */);
+}
+
 typedef struct { int x; int y; } pb_pt;
 __declspec(dllimport) int __stdcall GetObjectA(void* hObject, int nCount, void* lpObject);
 __declspec(dllimport) int __stdcall GetDIBits(void* hdc, void* hbm, unsigned int start, unsigned int cLines, void* lpvBits, void* lpbmi, unsigned int usage);
@@ -13149,7 +13158,15 @@ static int g_dir_is_dot(void) {
 static int g_dir_match(void) {
     if (g_dir_is_dot()) return 0;
     unsigned long fa = g_dir_attrs();
-    if (g_dir_only) return (fa & g_dir_attr) == g_dir_attr;
+    if (g_dir_only) {
+        if ((fa & g_dir_attr) != g_dir_attr) return 0;
+        /* ONLY selects matching entries, but hidden/system entries are still
+           excluded unless the caller asked for those attributes.  PBWin's
+           DIR$("C:\*.*", ONLY %SubDir) omits $Recycle.Bin etc.; the fork used
+           to return them, which also made 0846's tree differ. */
+        if ((fa & (0x2UL | 0x4UL)) && !(g_dir_attr & (0x2UL | 0x4UL))) return 0;
+        return 1;
+    }
     /* non-ONLY, no attribute: normal files only (not directory/hidden/system/label) */
     if (g_dir_attr == 0) {
         if (fa & (PB_FILE_ATTRIBUTE_DIRECTORY | 0x2UL | 0x4UL | 0x8UL)) return 0;
@@ -13218,6 +13235,13 @@ char* pb_dir_first_to(char* mask, int only, unsigned long attr, void* out) {
     return name;
 }
 
+/* DIR$(NEXT, [ONLY] attr): PBWin re-applies the attribute filter on each
+   NEXT call, so the caller updates the saved filter before advancing. */
+void pb_dir_set_filter(int only, unsigned long attr) {
+    g_dir_only = only;
+    g_dir_attr = attr;
+}
+
 /* DIR$ (NEXT) -> next match; "" when exhausted */
 char* pb_dir_next(void) {
     if (g_dir_handle == PB_INVALID_HANDLE) return pb_bstr_alloc("", 0);
@@ -13229,6 +13253,14 @@ char* pb_dir_next(void) {
         }
         if (g_dir_match()) return g_dir_make_bstr();
     }
+}
+
+/* DIR$(NEXT, TO DirData) -> next match; fills the caller's DirData record */
+char* pb_dir_next_to(void* out) {
+    if (out) memset(out, 0, PB_DIRDATA_SIZE);
+    char* name = pb_dir_next();
+    if (out && name && name[0]) memcpy(out, g_dir_find_data, PB_DIRDATA_SIZE);
+    return name;
 }
 
 void pb_dir_close(void) {
@@ -13392,10 +13424,85 @@ __declspec(dllimport) long __stdcall CallWindowProcA(long, void*, unsigned int, 
 #define PB_CTL_PROC_ARG long
 #endif
 __declspec(dllimport) int __stdcall ValidateRect(void* hWnd, const void* lpRect);
+__declspec(dllimport) void* __stdcall CreateCompatibleDC(void* hdc);
+__declspec(dllimport) void* __stdcall CreateCompatibleBitmap(void* hdc, int cx, int cy);
+__declspec(dllimport) void* __stdcall SelectObject(void* hdc, void* obj);
+__declspec(dllimport) int __stdcall BitBlt(void* hdcDest, int xDest, int yDest, int w, int h, void* hdcSrc, int xSrc, int ySrc, unsigned long rop);
+__declspec(dllimport) void* __stdcall CreateSolidBrush(unsigned long color);
+__declspec(dllimport) int __stdcall FillRect(void* hdc, const void* lprc, void* hbr);
+__declspec(dllimport) unsigned long __stdcall GetSysColor(int nIndex);
+/* Re-size a GRAPHIC control's off-screen canvas when the control window is
+   resized.  The buffer used to keep the size captured at GRAPHIC ATTACH, so
+   CONTROL SET SIZE moved/resized the STATIC but the drawing surface stayed
+   smaller: 0943 resized the control to 360x270 and PB64 still painted the
+   original 300x200 canvas, leaving a white band. */
+static void pb_graphic_resize_ctl(PbGrCtlBuf* c, int nw, int nh) {
+    if (!c || nw <= 0 || nh <= 0) return;
+    if (nw == c->w && nh == c->h) return;
+    void* sdc = GetDC(0);
+    if (!sdc) return;
+    void* ndc = CreateCompatibleDC(sdc);
+    void* nbmp = CreateCompatibleBitmap(sdc, nw, nh);
+    ReleaseDC(0, sdc);
+    if (!ndc || !nbmp) {
+        if (ndc) DeleteDC(ndc);
+        if (nbmp) DeleteObject(nbmp);
+        return;
+    }
+    void* oldb = SelectObject(ndc, nbmp);
+    (void)oldb;
+    unsigned char rc[16];
+    for (int i = 0; i < 16; i++) rc[i] = 0;
+    rc[8]  = (unsigned char)(nw & 255);         rc[9]  = (unsigned char)((nw >> 8) & 255);
+    rc[10] = (unsigned char)((nw >> 16) & 255); rc[11] = (unsigned char)((nw >> 24) & 255);
+    rc[12] = (unsigned char)(nh & 255);         rc[13] = (unsigned char)((nh >> 8) & 255);
+    rc[14] = (unsigned char)((nh >> 16) & 255); rc[15] = (unsigned char)((nh >> 24) & 255);
+    void* br = CreateSolidBrush((unsigned long)GetSysColor(15 /* COLOR_3DFACE */));
+    if (br) { FillRect(ndc, (const void*)rc, br); DeleteObject(br); }
+    int cw = c->w < nw ? c->w : nw;
+    int ch = c->h < nh ? c->h : nh;
+    if (cw > 0 && ch > 0 && c->dc)
+        BitBlt(ndc, 0, 0, cw, ch, c->dc, 0, 0, 0x00CC0020);
+    /* Keep nbmp selected in ndc: the DC becomes the control's retained canvas.
+       Restoring the original 1x1 default bitmap here leaves every later draw
+       and WM_PAINT blit reading an empty surface (0943 white control, 1515
+       missing text). */
+    if (g_gr_ctl_hwnd == c->hwnd) {
+        g_gr_dc = ndc;
+        g_gr_dc_win = c->hwnd;
+        g_gr_ctl_dc = ndc;
+        g_gr_ctl_bmp = nbmp;
+        g_gr_ctl_w = nw;
+        g_gr_ctl_h = nh;
+    }
+    if (c->dc) DeleteDC(c->dc);
+    if (c->bmp) DeleteObject(c->bmp);
+    c->dc = ndc;
+    c->bmp = nbmp;
+    c->w = nw;
+    c->h = nh;
+    if (c->last_img) {
+        DeleteObject(c->last_img);
+        c->last_img = 0;
+        c->last_w = c->last_h = 0;
+    }
+}
 static PB_CTL_RET __stdcall pb_graphic_ctl_proc(void* h, unsigned int Msg,
                                                PB_CTL_WP wParam,
                                                PB_CTL_LP lParam) {
     PbGrCtlBuf* c = pb_gr_ctl_find(h);
+    if (c && Msg == 0x0005 /* WM_SIZE */) {
+        unsigned char rc[16];
+        for (int i = 0; i < 16; i++) rc[i] = 0;
+        if (GetClientRect(h, (void*)rc)) {
+            int nw = (int)(*(unsigned long*)(void*)(rc + 8));
+            int nh = (int)(*(unsigned long*)(void*)(rc + 12));
+            if (nw > 0 && nh > 0 && (nw != c->w || nh != c->h)) {
+                pb_graphic_resize_ctl(c, nw, nh);
+                InvalidateRect(h, 0, 0);
+            }
+        }
+    }
     if (c && (Msg == 0x0114 /* WM_HSCROLL */ || Msg == 0x0115 /* WM_VSCROLL */)) {
         int horizontal = (Msg == 0x0114);
         int pos = horizontal ? c->scroll_x : c->scroll_y;
@@ -14329,6 +14436,15 @@ void* pb_graphic_get_canvas(void) {
    variables zero, so SINE computed mp=0 and drew an invisible wave. */
 int pb_graphic_get_canvas_size(int* w, int* h) {
     *w = 0; *h = 0;
+    /* GRAPHIC SET VIRTUAL defines the logical canvas; PBWin reports that
+       virtual size from GRAPHIC(Canvas.X/Y), not the control client size.
+       1540 sets a 400x400 virtual canvas over a 200x200 control and reads
+       Canvas to decide its 20-pixel margin. */
+    if (g_gr_virtual_w > 0 && g_gr_virtual_h > 0) {
+        *w = (int)g_gr_virtual_w;
+        *h = (int)g_gr_virtual_h;
+        return 1;
+    }
     void* t = g_gr_dc_win;
     if (!t) t = g_gr_ctl_hwnd;
     if (!t) t = g_gr_last_ctl;
@@ -14642,15 +14758,21 @@ int pb_graphic_polyline_udt(const void* udt, unsigned long edge) {
     DeleteObject(pen);
     return rc;
 }
+__declspec(dllimport) void* __stdcall GetParent(void*);
+static int pb_dlg_info_is_pixels(void* hwnd);
 int pb_graphic_get_client(long* w, long* h) {
     if (!g_gr_dc) return 0;
     /* A control-attached canvas reports the live client rectangle; the
        backing bitmap header can lag behind the control size. */
     if (g_gr_ctl_hwnd) {
-        /* PB reports the graphic control's design-time DLU size here.  The
-           window itself is stretched to pixels by MapDialogRect, and TEXT3D
-           relies on the DLU values to centre its output. */
-        if (g_gr_ctl_dlu_w > 0 && g_gr_ctl_dlu_h > 0) {
+        /* PB reports the graphic control's design-time DLU size here only for
+           DLU dialogs.  In a PIXELS dialog PBWin reports the live client size
+           (a 200x200 borderless/bordered control reads 198x198), and 1540's
+           word wrap depends on it: returning the design 200 made the fork
+           wrap at 200 instead of 178. */
+        void* parent = GetParent((void*)g_gr_ctl_hwnd);
+        int pixels = parent && pb_dlg_info_is_pixels(parent);
+        if (!pixels && g_gr_ctl_dlu_w > 0 && g_gr_ctl_dlu_h > 0) {
             *w = g_gr_ctl_dlu_w;
             *h = g_gr_ctl_dlu_h;
             return 1;
@@ -15075,15 +15197,24 @@ int pb_graphic_ellipse(int x1, int y1, int x2, int y2, int color, int fillcolor,
     return ok ? 1 : 0;
 }
 
-/* GRAPHIC ARC / PIE / POLYLINE / PAINT (batch 60) */
-static void pb_angle_point(int cx, int cy, int rx, int ry, int deg, int* px, int* py) {
-    double rad = (double)deg * 3.141592653589793 / 180.0;
-    *px = (int)(cx + (double)rx * cos(rad));
-    *py = (int)(cy - (double)ry * sin(rad));
+/* PBWin GRAPHIC ARC/PIE angles are expressed in RADIANS (gbSnippets 0915
+ * passes 2.7/12*3.14159 for 40.5 degrees), not degrees.  The angle is the
+ * geometric polar angle of the radial line, not the ellipse's parametric
+ * angle: PBWin picks the point where the ray at that angle crosses the
+ * ellipse, so the center-to-point line really is at `rad` (verified against
+ * 0915: the wedge edge sits at 41 degrees, while the parametric formula
+ * would put it at 34.5). */
+static void pb_angle_point(double cx, double cy, double rx, double ry, double rad, int* px, int* py) {
+    double ct = cos(rad), st = sin(rad);
+    double qx = rx > 0 ? ct / rx : 0.0, qy = ry > 0 ? st / ry : 0.0;
+    double d = sqrt(qx * qx + qy * qy);
+    double r = d > 0 ? 1.0 / d : 0.0;
+    *px = (int)lround(cx + r * ct);
+    *py = (int)lround(cy - r * st);
 }
-int pb_graphic_arc(int x1, int y1, int x2, int y2, int start, int end, int color) {
+int pb_graphic_arc(int x1, int y1, int x2, int y2, double start, double end, int color) {
     if (!g_gr_dc) return 0;
-    int cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, rx = (x2 - x1) / 2, ry = (y2 - y1) / 2;
+    double cx = (x1 + x2) / 2.0, cy = (y1 + y2) / 2.0, rx = (x2 - x1) / 2.0, ry = (y2 - y1) / 2.0;
     int sx = 0, sy = 0, ex = 0, ey = 0;
     pb_angle_point(cx, cy, rx, ry, start, &sx, &sy);
     pb_angle_point(cx, cy, rx, ry, end, &ex, &ey);
@@ -15094,9 +15225,9 @@ int pb_graphic_arc(int x1, int y1, int x2, int y2, int start, int end, int color
     if (pen) DeleteObject(pen);
     return ok ? 1 : 0;
 }
-int pb_graphic_pie(int x1, int y1, int x2, int y2, int start, int end, int color, int fillcolor, int fillstyle) {
+int pb_graphic_pie(int x1, int y1, int x2, int y2, double start, double end, int color, int fillcolor, int fillstyle) {
     if (!g_gr_dc) return 0;
-    int cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, rx = (x2 - x1) / 2, ry = (y2 - y1) / 2;
+    double cx = (x1 + x2) / 2.0, cy = (y1 + y2) / 2.0, rx = (x2 - x1) / 2.0, ry = (y2 - y1) / 2.0;
     int sx = 0, sy = 0, ex = 0, ey = 0;
     pb_angle_point(cx, cy, rx, ry, start, &sx, &sy);
     pb_angle_point(cx, cy, rx, ry, end, &ex, &ey);
@@ -15154,6 +15285,7 @@ int pb_graphic_attach(long long h) {
     pb_graphic_release_current_dc();
     g_gr_bmp = (void*)(intptr_t)h;
     g_gr_ctl_redraw = 0;
+    g_gr_virtual_w = g_gr_virtual_h = 0;
     if (!g_gr_bmp) return 0;
     g_gr_dc = CreateCompatibleDC(0);
     if (!g_gr_dc) return 0;
@@ -15170,6 +15302,7 @@ int pb_graphic_attach(long long h) {
 int pb_graphic_detach(void) {
     pb_graphic_release_current_dc();
     g_gr_bmp = 0;
+    g_gr_virtual_w = g_gr_virtual_h = 0;
     g_gr_page_x = 1.0; g_gr_page_y = 1.0;
     return 1;
 }
@@ -15261,6 +15394,8 @@ int pb_graphic_attach_ctl(void* hDlg, long long id, long long redraw) {
         g_gr_ctl_h = c->h;
         g_gr_old_proc = c->old_proc;
         g_gr_ctl_redraw = redraw ? 1 : 0;
+        g_gr_virtual_w = c->vw;
+        g_gr_virtual_h = c->vh;
         g_gr_fore = c->fore;
         g_gr_back = c->back;
         g_gr_overlap = c->overlap;
@@ -15335,6 +15470,7 @@ int pb_graphic_attach_ctl(void* hDlg, long long id, long long redraw) {
     g_gr_ctl_hwnd = h;
     g_gr_ctl_w = cw;
     g_gr_ctl_h = ch;
+    g_gr_virtual_w = g_gr_virtual_h = 0;
     g_gr_bmp = 0;
     g_gr_dc = g_gr_ctl_dc;
     g_gr_dc_win = h;
@@ -15393,6 +15529,10 @@ int pb_graphic_clear(int color) {
     void* br = CreateSolidBrush((unsigned long)(unsigned int)color);
     int ok = FillRect(g_gr_dc, (const void*)rc, br);
     if (br) DeleteObject(br);
+    /* PBWin's GRAPHIC CLEAR also homes the current text/drawing position;
+       1540 called Print repeatedly after Clear and the fork kept the old
+       baseline, painting the wrapped block at the bottom of the control. */
+    MoveToEx(g_gr_dc, 0, 0, 0);
     if (ok) pb_graphic_present_ctl();
     return ok ? 1 : 0;
 }
@@ -18991,14 +19131,23 @@ char* pb_extract(long long start, const char* main_str, const char* match_str, i
     return pb_bstr_alloc(main_str + i, (unsigned int)(end - i));
 }
 
+/* PBWin converts each RGB() argument to BYTE with saturation, not wrap:
+   RGB(300,0,0)=&HFF, RGB(256,0,0)=&HFF, RGB(-1,0,0)=0,
+   RGB(0,52224,0)=&HFF00 (measured probe_rgb). */
+static long long pb_rgb_comp(long long v) {
+    if (v < 0) return 0;
+    if (v > 255) return 255;
+    return v;
+}
+
 /* RGB(r, g, b) ? pack into &H00BBGGRR (byte1 red, byte2 green, byte3 blue). */
 long long pb_rgb3(long long r, long long g, long long b) {
-    return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16);
+    return pb_rgb_comp(r) | (pb_rgb_comp(g) << 8) | (pb_rgb_comp(b) << 16);
 }
 
 /* BGR(r, g, b) ? pack into &H00RRGGBB (byte1 blue, byte2 green, byte3 red). */
 long long pb_bgr3(long long r, long long g, long long b) {
-    return (b & 0xFF) | ((g & 0xFF) << 8) | ((r & 0xFF) << 16);
+    return pb_rgb_comp(b) | (pb_rgb_comp(g) << 8) | (pb_rgb_comp(r) << 16);
 }
 
 /* RGB(bgrval) / BGR(rgbval) ? single-argument byte swap (identical op). */
@@ -19271,6 +19420,7 @@ static int cb_nm_valid = 0;
    dispatcher must therefore pass the real values, not an empty argument
    list: a zero-argument call left the prologue's pb_set_cb_state() writing
    garbage over cb_msg, so WM_INITDIALOG handlers never matched. */
+static void* pb_tv_notify_copy(void* from, void* lparam, unsigned int code);
 #if defined(_WIN64)
 typedef long long (*pb_dlg_cb_fn)(void*, unsigned long long, unsigned long long, unsigned long long);
 #else
@@ -19643,6 +19793,18 @@ intptr_t __stdcall pb_defwindowproc(void* hWnd, unsigned int Msg,
 }
 
 static void* pb_modal_initial_focus(void* hDlg);
+static void* pb_dialog_graphic(void* hDlg) {
+    void* z = GetWindow(hDlg, 5 /* GW_CHILD */);
+    while (z) {
+        char cls[64];
+        long st = GetWindowLongA(z, -16 /* GWL_STYLE */);
+        GetClassNameA(z, cls, 64);
+        if (cls[0]=='S' && cls[1]=='t' && cls[2]=='a' && cls[3]=='t' &&
+            (st & 0x0000000D) == 0x0000000D) return z;
+        z = GetWindow(z, 2 /* GW_HWNDNEXT */);
+    }
+    return 0;
+}
 
 /* DefDlgProc remembers the child that held the focus and restores it when the
    dialog is reactivated.  Our custom dialog class goes through DefWindowProc,
@@ -19756,6 +19918,8 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
             if (last) {
                 SetFocus(last);
                 pb_lastfocus_set(hWnd, last);
+            } else {
+                SetFocus(hWnd);
             }
         }
     }
@@ -19939,7 +20103,10 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
             long long notify_result = 0;
             if (pb_dialog_cb_for(hWnd)) {
                 pb_dlg_cb_fn fn = (pb_dlg_cb_fn)pb_dialog_cb_for(hWnd);
-                notify_result = fn(hWnd, Msg, wParam, lParam);
+                void* nlp = pb_tv_notify_copy(from, (void*)(size_t)lParam, code);
+                cb_lparam = (long long)(size_t)nlp;
+                notify_result = fn(hWnd, Msg, wParam, (unsigned long long)(size_t)nlp);
+                cb_lparam = lParam;
             }
             /* WM_NOTIFY is one of the messages whose LRESULT is meaningful:
                ListView/TreeView custom draw returns CDRF_* here, and a
@@ -21595,6 +21762,18 @@ static void pb_dispatch_init(void* hDlg) {
     cb_wparam = 0;
     cb_lparam = 0;
     ((pb_dlg_cb_fn)fn)(hDlg, 0x0110, 0, 0);
+    /* PBWin's dialog manager leaves the initial focus on the first tab-stop
+       control when the callback did not focus one itself (1600: the Convert
+       button carries the dotted focus rectangle).  Custom PB64 dialogs are
+       not the dialog class, so they have no default focus. */
+    {
+        void* focus = GetFocus();
+        if (!focus || (focus != hDlg && GetParent(focus) != hDlg)) {
+            void* first = GetNextDlgTabItem(hDlg, 0, 0);
+            if (first) SetFocus(first);
+        }
+    }
+    pb_listbox_auto_vscroll(hDlg);
     /* A dialog created with WS_VISIBLE never receives a spontaneous WM_SIZE
        from ShowWindow, so controls declared with a zero size stayed at 0x0.
        PBWin delivers WM_SIZE after WM_INITDIALOG; synthesize the same
@@ -21716,6 +21895,7 @@ int pb_show_modal_to(void* hDlg) {
         ShowWindow(hDlg, 5);
         SetActiveWindow(hDlg);
         UpdateWindow(hDlg);
+        pb_listbox_auto_vscroll(hDlg);
         /* DDT gives the first tab-stop control the initial focus when a modal
            dialog is shown; a plain CreateWindow dialog does not do this by
            itself, so Address/Say/HelloDDT lost the selected edit field. */
@@ -21726,6 +21906,8 @@ int pb_show_modal_to(void* hDlg) {
             if (target && (!cur || cur == hDlg || !pb_focus_is_explicit(cur))) {
                 SetFocus(target);
                 assigned = 1;
+            } else if (!target && (!cur || cur == hDlg)) {
+                SetFocus(hDlg);
             }
             if (target) {
                 pb_lastfocus_set(hDlg, target);
@@ -21752,6 +21934,10 @@ int pb_show_modal_to(void* hDlg) {
                                      (pb_lparam_t)(intptr_t)-1);
                     }
                 }
+            }
+            if (!target) {
+                void* g = pb_dialog_graphic(hDlg);
+                if (g) SetFocus(g);
             }
         }
     }
@@ -22152,13 +22338,29 @@ static void pb_listbox_fit_parent(void* parent, int y, int* h) {
     }
 }
 
+/* A ListBox only maintains a real scroll range when WS_VSCROLL exists at
+   creation.  Adding the style later with SetWindowLong keeps the "no range"
+   state, so the thumb degenerates to its 15px minimum (0848: PBWin thumb
+   54px, PB64 15px).  Default listboxes therefore start WITH WS_VSCROLL and
+   pb_listbox_auto_vscroll removes it again when the items fit (1636). */
+#define PB_LB_DEFAULT_MAX 64
+static void* pb_lb_default[PB_LB_DEFAULT_MAX];
+static int pb_lb_default_n = 0;
+static void pb_lb_mark_default(void* hw) {
+    if (hw && pb_lb_default_n < PB_LB_DEFAULT_MAX) pb_lb_default[pb_lb_default_n++] = hw;
+}
+
 void* pb_control_add_listbox(void* parent, long id, int x, int y, int w, int h) {
     /* CHW control_add_listbox.htm: default style = %LBS_SORT(0x2) OR
        %LBS_NOTIFY(0x1) OR %WS_TABSTOP(0x10000) OR %WS_VSCROLL(0x200000);
        default extended style = %WS_EX_CLIENTEDGE(0x200) OR %WS_EX_LEFT.
        PBWin snaps a listbox to integral text rows: the original SYNCLIST
        65-DLU list is 95 px high, 11 px below the raw DLU conversion. */
-    unsigned long style = 0x1 | 0x2 | 0x200000 | 0x10000 | 0x40000000 | 0x10000000;
+    /* Probe (probe_listbox): PBWin 10 default = 0x50010003, i.e. WS_CHILD |
+       WS_VISIBLE | WS_TABSTOP | LBS_NOTIFY | LBS_SORT.  The CHW page lists
+       WS_VSCROLL in the default, but the reference compiler does not add it;
+       1636's empty listbox showed a fork-only vertical scrollbar. */
+    unsigned long style = 0x1 | 0x2 | 0x10000 | 0x00200000u | 0x40000000 | 0x10000000;
     unsigned long ex = 0x200;
     int pixels = parent && pb_dlg_info_is_pixels(parent);
     pb_dlu_to_px_for(parent, &x, &y, &w, &h);
@@ -22171,6 +22373,7 @@ void* pb_control_add_listbox(void* parent, long id, int x, int y, int w, int h) 
                             x, y, w, h, parent,
                             (void*)(long long)id, GetModuleHandleA(0), 0);
     if (hw) SendMessageA(hw, 0x0030, (unsigned long long)(size_t)pb_dialog_font_for(parent), 1);
+    pb_lb_mark_default(hw);
     return hw;
 }
 
@@ -22217,7 +22420,7 @@ void* pb_control_add_listbox_ex(void* parent, long id, void* items, long long co
                                 long style, long exstyle, void* fn) {
     int pixels = parent && pb_dlg_info_is_pixels(parent);
     pb_dlu_to_px_for(parent, &x, &y, &w, &h);
-    if (!pixels) {
+    if (!pixels && !(style & 0x0100 /* LBS_NOINTEGRALHEIGHT */)) {
         h -= 11;  /* integral-row snap, measured from the original SYNCLIST */
         if (h < 1) h = 1;
     }
@@ -22226,11 +22429,12 @@ void* pb_control_add_listbox_ex(void* parent, long id, void* items, long long co
     unsigned long ex = (style == 0 && exstyle == 0) ? 0x200u
                                                     : (unsigned long)exstyle;
     unsigned long s = style ? ((unsigned long)style | 0x1u)  /* + LBS_NOTIFY */
-                            : (0x1u | 0x2u | 0x200000u | 0x10000u);
+                            : (0x1u | 0x2u | 0x10000u | 0x00200000u);
     s |= 0x40000000u | 0x10000000u; /* WS_CHILD | WS_VISIBLE */
     void* hw = CreateWindowExA(ex, "LISTBOX", "", s,
                            x, y, w, hpx, parent,
                            (void*)(long long)id, GetModuleHandleA(0), 0);
+    if (style == 0) pb_lb_mark_default(hw);
     if (hw) {
         SendMessageA(hw, 0x0030, (unsigned long long)(size_t)pb_dialog_font_for(parent), 1);
         /* CreateWindowExA auto-adds WS_CLIPSIBLINGS, and the listbox (without
@@ -22265,7 +22469,7 @@ void* pb_control_add_listbox_ex_w(void* parent, long id, void* items, long long 
                                   long style, long exstyle, void* fn) {
     int pixels = parent && pb_dlg_info_is_pixels(parent);
     pb_dlu_to_px_for(parent, &x, &y, &w, &h);
-    if (!pixels) {
+    if (!pixels && !(style & 0x0100 /* LBS_NOINTEGRALHEIGHT */)) {
         h -= 11;
         if (h < 1) h = 1;
     }
@@ -22274,7 +22478,7 @@ void* pb_control_add_listbox_ex_w(void* parent, long id, void* items, long long 
     unsigned long ex = (style == 0 && exstyle == 0) ? 0x200u
                                                     : (unsigned long)exstyle;
     unsigned long s = style ? ((unsigned long)style | 0x1u)
-                            : (0x1u | 0x2u | 0x200000u | 0x10000u);
+                            : (0x1u | 0x2u | 0x10000u | 0x00200000u);
     s |= 0x40000000u | 0x10000000u;
     void* hw = CreateWindowExA(ex, "LISTBOX", "", s,
                            x, y, w, hpx, parent,
@@ -22283,6 +22487,7 @@ void* pb_control_add_listbox_ex_w(void* parent, long id, void* items, long long 
         SendMessageA(hw, 0x0030, (unsigned long long)(size_t)pb_dialog_font_for(parent), 1);
         SetWindowPos(hw, 0, x, y, w, hpx, 0x0004u | 0x0010u);
         pb_set_winlong(hw, -16, (long long)s);
+        if (style == 0) pb_lb_mark_default(hw);
         pb_listbox_ownerdraw_height(hw, parent);
         if (count > 0 && items) {
             long long i;
@@ -22730,10 +22935,10 @@ int pb_control_set_image(void* parent, long id, const char* name,
    conclusion survived.  The corrected probe writes the values above.
    txt$ may be empty. */
 /* PBWin's DDT text box reports EM_GETMARGINS = 0x00050005 (left 5, right 5)
-   for a large font such as Tahoma 72 pt, but 0 for the 9 pt UI font used by
-   ordinary dialogs (0364).  Native Win32 computes the default margins from
-   the selected font's text metrics, so reproduce that instead of applying a
-   blanket 5 px inset. */
+   for a large font such as Tahoma 72 pt, 0x00010001 for Tahoma 12 pt
+   (probe_margin), and 0 for the 9 pt UI font used by ordinary dialogs (0364).
+   Native Win32 computes the default margins from the selected font's text
+   metrics, so reproduce that instead of applying a blanket 5 px inset. */
 typedef struct {
     long tmHeight, tmAscent, tmDescent, tmInternalLeading, tmExternalLeading;
     long tmAveCharWidth, tmMaxCharWidth, tmWeight, tmOverhang;
@@ -22752,7 +22957,7 @@ static void pb_edit_apply_pbwin_margins(void* hw) {
     if (dc) GetTextMetricsA(dc, (void*)&tm);
     if (old) SelectObject(dc, old);
     if (dc) ReleaseDC(hw, dc);
-    int m = (tm.tmHeight >= 20) ? 5 : 0;
+    int m = (tm.tmHeight >= 20) ? 5 : (tm.tmHeight > 13 ? 1 : 0);
     SendMessageA(hw, 0x00D3 /* EM_SETMARGINS */,
                 3 /* EC_LEFTMARGIN | EC_RIGHTMARGIN */,
                 (unsigned long)((m << 16) | m));
@@ -23234,6 +23439,8 @@ void pb_dialog_show(void* hDlg, int cmd) {
         void* target = pb_modal_initial_focus(hDlg);
         if (target && (!cur || cur == hDlg || !pb_focus_is_explicit(cur)))
             SetFocus(target);
+        else if (!target && (!cur || cur == hDlg))
+            SetFocus(hDlg);
         if (target) pb_lastfocus_set(hDlg, target);
     }
 }
@@ -23398,12 +23605,12 @@ static void pb_graphic_build_scrollbars(PbGrCtlBuf* c) {
     si.fMask = PB_SIF_RANGE | PB_SIF_PAGE | PB_SIF_POS;
     si.nTrackPos = 0;
     if (c->hbar) {
-        si.nMin = 0; si.nMax = c->vw - 1; si.nPage = (unsigned int)cw_vis;
+        si.nMin = 0; si.nMax = c->vw; si.nPage = (unsigned int)cw_vis;
         si.nPos = c->scroll_x;
         SetScrollInfo(c->hbar, PB_SB_CTL, &si, 1);
     }
     if (c->vbar) {
-        si.nMin = 0; si.nMax = c->vh - 1; si.nPage = (unsigned int)ch_vis;
+        si.nMin = 0; si.nMax = c->vh; si.nPage = (unsigned int)ch_vis;
         si.nPos = c->scroll_y;
         SetScrollInfo(c->vbar, PB_SB_CTL, &si, 1);
     }
@@ -23776,6 +23983,28 @@ void pb_control_set_size(void* hDlg, long long id, long long w, long long nHigh)
     if (!hc) return;
     dummy_x = 0; dummy_y = 0; px = (int)w; py = (int)nHigh;
     pb_dlu_to_px_for(hDlg, &dummy_x, &dummy_y, &px, &py);
+    /* PBWin10 sizes a bordered GRAPHIC control by its CLIENT area: a probe
+       with 120x60 request reports a 122x62 window for %WS_Border and 120x60
+       without a border.  Other classes (button, text box) keep overall-size
+       semantics, so this allowance is limited to registered GRAPHIC controls. */
+    if (pb_gr_ctl_find(hc) && (pb_get_winlong(hc, -16 /* GWL_STYLE */)
+                               & (0x00800000LL /* WS_BORDER */ | 0x00001000LL /* SS_SUNKEN */))) {
+        pb_rect_t prc;
+        prc.left = prc.top = prc.right = prc.bottom = 0;
+        GetClientRect(hDlg, &prc);
+        /* 1540 sizes the bordered graphic to the full dialog client.  PBWin
+           still creates a 202x202 child for a 200x200 request, but the parent
+           clips it and the visible 200x200 surface keeps its right/bottom
+           border; growing our child to 202 clipped that border away.  Keep a
+           full-cover request at the parent's client size. */
+        if (px >= (int)(prc.right - prc.left) && py >= (int)(prc.bottom - prc.top)) {
+            px = (int)(prc.right - prc.left);
+            py = (int)(prc.bottom - prc.top);
+        } else {
+            px += 2 * GetSystemMetrics(5 /* SM_CXBORDER */);
+            py += 2 * GetSystemMetrics(6 /* SM_CYBORDER */);
+        }
+    }
     SetWindowPos(hc, 0, 0, 0, px, py,
                  0x0002u | 0x0004u /* SWP_NOMOVE | SWP_NOZORDER */);
 }
@@ -24229,6 +24458,19 @@ typedef struct {
 #define PB_TVI_ROOT ((void*)(long long)(-0x10000))  /* -65536  */
 #define PB_TVI_LAST ((void*)(long long)(-2))        /* 0xFFFFFFFE TVI_LAST */
 
+/* PowerBASIC declares TREEVIEW item handles as DWORD (32-bit), and PBWin's
+   HTREEITEM values fit that width.  A Win32 x64 HTREEITEM is a real pointer,
+   so handing it to a DWORD variable truncates it: 0846/0128 read an empty
+   root label and inserted nothing.  Keep a per-control token table and expose
+   small 32-bit tokens to PB code; every entry point translates back. */
+#define PB_TV_TOKEN_BASE 0x00010001u
+#define PB_TV_TOKEN_MAX  4096
+typedef struct { void* real; void* tree; int used; } PbTvToken;
+static PbTvToken g_tv_tokens[PB_TV_TOKEN_MAX];
+static void* pb_tv_token_for(void* tree, void* real);
+static void* pb_tv_real_of(void* token);
+static void  pb_tv_forget_tree(void* tree);
+
 /* Convenience: a caller that passes 0 for the parent/after slot means
    "root level" / "append as last child" respectively. A caller that
    passes the documented 0xFFFF0000 / 0xFFFFFFFE literals is mapped too. */
@@ -24241,6 +24483,79 @@ static void* pb_tv_after(void* v) {
     unsigned long long u = (unsigned long long)v;
     if (u == 0ULL || u == 0xFFFFFFFEULL) return PB_TVI_LAST;
     return v;
+}
+
+static void* pb_tv_token_for(void* tree, void* real) {
+    unsigned long long u = (unsigned long long)real;
+    if (!real) return 0;
+    /* Documented sentinels pass through: converted values are outside the
+       token window and every consumer maps them back to the special value. */
+    if (u == 0xFFFFFFFFFFFF0000ULL || u == 0xFFFF0000ULL
+        || u == 0xFFFFFFFFFFFFFFFEULL || u == 0xFFFFFFFEULL) return real;
+    for (int i = 0; i < PB_TV_TOKEN_MAX; i++) {
+        if (g_tv_tokens[i].used && g_tv_tokens[i].tree == tree
+            && g_tv_tokens[i].real == real)
+            return (void*)(unsigned long long)(PB_TV_TOKEN_BASE + (unsigned)i);
+    }
+    for (int i = 0; i < PB_TV_TOKEN_MAX; i++) {
+        if (!g_tv_tokens[i].used) {
+            g_tv_tokens[i].used = 1;
+            g_tv_tokens[i].tree = tree;
+            g_tv_tokens[i].real = real;
+            return (void*)(unsigned long long)(PB_TV_TOKEN_BASE + (unsigned)i);
+        }
+    }
+    return real;   /* table exhausted: keep raw handle rather than corrupting */
+}
+static void* pb_tv_real_of(void* token) {
+    unsigned long long u = (unsigned long long)token;
+    if (u >= PB_TV_TOKEN_BASE && u < PB_TV_TOKEN_BASE + PB_TV_TOKEN_MAX) {
+        unsigned int i = (unsigned int)(u - PB_TV_TOKEN_BASE);
+        if (g_tv_tokens[i].used) return g_tv_tokens[i].real;
+    }
+    return token;
+}
+static void pb_tv_forget_tree(void* tree) {
+    for (int i = 0; i < PB_TV_TOKEN_MAX; i++)
+        if (g_tv_tokens[i].used && g_tv_tokens[i].tree == tree) {
+            g_tv_tokens[i].used = 0;
+            g_tv_tokens[i].real = 0;
+            g_tv_tokens[i].tree = 0;
+        }
+}
+
+/* A TREEVIEW notification carries raw HTREEITEM pointers.  PB code stores
+   them in DWORD fields, so hand the callback a private copy with itemOld /
+   itemNew replaced by tokens.  Only NM_TREEVIEW-shaped notifications are
+   copied; custom-draw and disp-info have different layouts. */
+#if defined(_WIN64)
+#define PB_NMTV_ITEMOLD 32
+#define PB_NMTV_ITEMNEW 40
+#else
+#define PB_NMTV_ITEMOLD 16
+#define PB_NMTV_ITEMNEW 20
+#endif
+static void* pb_tv_notify_copy(void* from, void* lparam, unsigned int code) {
+    char cls[32];
+    if (!from || !lparam) return lparam;
+    if (!(code == 0xFFFFFE6Bu /* TVN_ITEMEXPANDING */
+          || code == 0xFFFFFE6Au /* TVN_ITEMEXPANDED */
+          || code == 0xFFFFFE6Fu /* TVN_SELCHANGING */
+          || code == 0xFFFFFE6Eu /* TVN_SELCHANGED */))
+        return lparam;
+    cls[0] = 0;
+    if (GetClassNameA(from, cls, (int)sizeof(cls)) <= 0) return lparam;
+    if (strcmp(cls, "SysTreeView32") != 0) return lparam;
+    static unsigned char copy[64];
+    memset(copy, 0, sizeof(copy));
+    memcpy(copy, lparam, sizeof(copy));
+    {
+        void* old = *(void**)(void*)(copy + PB_NMTV_ITEMOLD);
+        void* newv = *(void**)(void*)(copy + PB_NMTV_ITEMNEW);
+        *(void**)(void*)(copy + PB_NMTV_ITEMOLD) = pb_tv_token_for(from, old);
+        *(void**)(void*)(copy + PB_NMTV_ITEMNEW) = pb_tv_token_for(from, newv);
+    }
+    return copy;
 }
 
 /* x64 LVCOLUMNA. Offsets: mask 0, fmt 4, cx 8, pszText 16,
@@ -25435,6 +25750,42 @@ static void pb_tab_pages_clear(void* hTab) {
     }
 }
 
+/* PBWin adds a vertical scrollbar to a default ListBox once its items no
+   longer fit the client (0848's LB_DIR fills 20+ files into a 105-DLU box),
+   but leaves an empty box without one (1636).  A default PB64 listbox has no
+   WS_VSCROLL, so reproduce that overflow test after WM_INITDIALOG. */
+static void pb_listbox_auto_vscroll(void* hDlg) {
+    int i;
+    (void)hDlg;
+    for (i = 0; i < pb_lb_default_n; i++) {
+        void* child = pb_lb_default[i];
+        long st, n, ih;
+        pb_rect_t rc;
+        int need;
+        if (!child || !IsWindow(child)) continue;
+        st = GetWindowLongA(child, -16 /* GWL_STYLE */);
+        n = (long)(intptr_t)SendMessageA(child, 0x018B /* LB_GETCOUNT */, 0, 0);
+        rc.left = rc.top = rc.right = rc.bottom = 0;
+        GetClientRect(child, &rc);
+        ih = (long)(intptr_t)SendMessageA(child, 0x01A1 /* LB_GETITEMHEIGHT */, 0, 0);
+        if (ih <= 0) ih = 13;
+        need = n > 0 && n > (long)(rc.bottom / ih);
+        if (need) {
+            if (!(st & 0x00200000L /* WS_VSCROLL */)) {
+                pb_set_winlong(child, -16, (long long)(st | 0x00200000L));
+                SetWindowPos(child, 0, 0, 0, 0, 0,
+                             0x0001u | 0x0002u | 0x0004u | 0x0020u /* NOSIZE|NOMOVE|NOZORDER|FRAMECHANGED */);
+                InvalidateRect(child, 0, 1);
+            }
+        } else if (st & 0x00200000L) {
+            pb_set_winlong(child, -16, (long long)(st & ~0x00200000L));
+            SetWindowPos(child, 0, 0, 0, 0, 0,
+                         0x0001u | 0x0002u | 0x0004u | 0x0020u);
+            InvalidateRect(child, 0, 1);
+        }
+    }
+}
+
 /* DDT's shown-dialog focus policy: keep a control that WM_INITDIALOG already
    focused (CONTROL SET FOCUS), otherwise use the first tab-stop.  When that tab-stop is the tab control, descend into the
    active page dialog: PBWin focuses the first field inside the page, not the
@@ -25473,28 +25824,19 @@ static void* pb_modal_initial_focus(void* hDlg) {
         }
     }
     if (!first) {
+        /* DDT gives the initial focus to the first control created.  In this
+           runtime that control is the first child in the dialog's z-order
+           (0633's full-window Graphic precedes its button; 0929's button
+           precedes its Graphic).  Labels are skipped; an SS_OWNERDRAW
+           Graphic is a valid target and leaves no dotted rectangle. */
         void* child = GetWindow(hDlg, 5 /* GW_CHILD */);
         while (child) {
             long st = GetWindowLongA(child, -16 /* GWL_STYLE */);
-            if ((st & 0x10000 /* WS_TABSTOP */) && (st & 0x10000000 /* WS_VISIBLE */) &&
-                IsWindowEnabled(child)) {
-                first = child;
-                break;
-            }
-            child = GetWindow(child, 2 /* GW_HWNDNEXT */);
-        }
-    }
-    if (!first) {
-        /* PBWin still gives the first visible control the focus when the
-           dialog has no WS_TABSTOP child at all: 0296's lone
-           SysDateTimePick32 carries only WS_CHILD|WS_VISIBLE, yet PBWin
-           focuses it and paints its selected day.  Restrict the fallback to
-           the no-tab-stop case so a dialog that has real tab stops keeps
-           the PBWin z-order rule. */
-        void* child = GetWindow(hDlg, 5 /* GW_CHILD */);
-        while (child) {
-            long st = GetWindowLongA(child, -16 /* GWL_STYLE */);
-            if ((st & 0x10000000 /* WS_VISIBLE */) && IsWindowEnabled(child)) {
+            char c[64];
+            GetClassNameA(child, c, 64);
+            int is_static = (c[0]=='S' && c[1]=='t' && c[2]=='a' && c[3]=='t');
+            if ((st & 0x10000000 /* WS_VISIBLE */) && IsWindowEnabled(child) &&
+                (!is_static || (st & 0x0000000D) == 0x0000000D)) {
                 first = child;
                 break;
             }
@@ -25547,6 +25889,17 @@ static void* pb_modal_initial_focus(void* hDlg) {
             }
         }
     }
+    /* An empty PBWin listbox still paints the dotted focus cell for item 0;
+       a listbox created by CreateWindow does not until its caret index is
+       set.  0846/0128 otherwise differ only by that missing rectangle. */
+    if (cls[0]=='L' && cls[1]=='i' && cls[2]=='s' && cls[3]=='t') {
+        SendMessageA(first, 0x019F /* LB_SETCARETINDEX */, 0, 0);
+    }
+    /* A GRAPHIC is a WS_CHILD STATIC with SS_OWNERDRAW and no WS_TABSTOP.
+       PBWin gives the first created control the initial focus even when it is
+       such a graphic; the dialog then shows no focus ring at all (0633 has a
+       full-window Graphic created before its Push button).  Treat that case
+       as "no visible focus target" instead of promoting the button. */
     return first;
 }
 
@@ -26688,25 +27041,65 @@ void pb_listview_sort(void* hDlg, long id, int col, int mode) {
 }
 
 /* ---------------- TREEVIEW INSERT ITEM ---------------- */
+/* The ANSI TreeView works in the system code page, while PB64 strings are
+   UTF-8.  Without this conversion a Chinese directory name is inserted as
+   mojibake (0846: "360???????") and its measured width no longer
+   matches PBWin's Unicode tree. */
+static const char* pb_tv_utf8_to_ansi(const char* s, char* buf, int cap) {
+    int w, a;
+    short* ws;
+    if (!s || cap <= 0) return s;
+    w = MultiByteToWideChar(65001, 0, s, -1, NULL, 0);
+    if (w <= 0) { int i; for (i = 0; i < cap - 1 && s[i]; i++) buf[i] = s[i]; buf[i] = 0; return buf; }
+    ws = (short*)malloc((size_t)w * 2);
+    if (!ws) return s;
+    MultiByteToWideChar(65001, 0, s, -1, ws, w);
+    a = WideCharToMultiByte(0, 0, ws, -1, NULL, 0, NULL, NULL);
+    if (a <= 0) { free(ws); return s; }
+    if (a > cap) a = cap;
+    WideCharToMultiByte(0, 0, ws, -1, buf, a, NULL, NULL);
+    buf[cap - 1] = 0;
+    free(ws);
+    return buf;
+}
+static void pb_tv_ansi_to_utf8(const char* s, char* out, int outlen) {
+    int w, u;
+    short* ws;
+    if (!out || outlen <= 0) return;
+    out[0] = 0;
+    if (!s) return;
+    w = MultiByteToWideChar(0, 0, s, -1, NULL, 0);
+    if (w <= 0) { int i; for (i = 0; i < outlen - 1 && s[i]; i++) out[i] = s[i]; out[i] = 0; return; }
+    ws = (short*)malloc((size_t)w * 2);
+    if (!ws) return;
+    MultiByteToWideChar(0, 0, s, -1, ws, w);
+    u = WideCharToMultiByte(65001, 0, ws, -1, NULL, 0, NULL, NULL);
+    if (u <= 0) { free(ws); return; }
+    if (u > outlen) u = outlen;
+    WideCharToMultiByte(65001, 0, ws, -1, out, u, NULL, NULL);
+    out[outlen - 1] = 0;
+    free(ws);
+}
 void pb_treeview_insert_item(void* hDlg, long id, void* hParent, void* hAfter,
                              int image, int simage, const char* text,
                              void** out) {
     PB_TVINSERTSTRUCT ins;
     void* h;
     void* r;
+    char ansi[1024];
     if (out) *out = 0;
     h = GetDlgItem(hDlg, (int)id);
     if (!h) return;
     memset(&ins, 0, sizeof(ins));
-    ins.hParent      = pb_tv_parent(hParent);
-    ins.hInsertAfter = pb_tv_after(hAfter);
+    ins.hParent      = pb_tv_parent(pb_tv_real_of(hParent));
+    ins.hInsertAfter = pb_tv_after(pb_tv_real_of(hAfter));
     ins.item.mask          = PB_TVIF_TEXT | PB_TVIF_IMAGE | PB_TVIF_SELECTEDIMAGE;
-    ins.item.pszText       = (const char*)text;
+    ins.item.pszText       = (const char*)pb_tv_utf8_to_ansi(text, ansi, sizeof(ansi));
     ins.item.cchTextMax    = 0;
     ins.item.iImage        = image > 0 ? image - 1 : -1;
     ins.item.iSelectedImage = simage > 0 ? simage - 1 : -1;
     r = SendMessageA(h, PB_TVM_INSERTITEMA, 0, (pb_lparam_t)&ins);
-    if (out) *out = r;
+    if (out) *out = pb_tv_token_for(h, r);
 }
 
 /* ---------------- TREEVIEW GET COUNT ---------------- */
@@ -26721,15 +27114,17 @@ void pb_treeview_get_text(void* hDlg, long id, void* hItem,
                           char* out, int outlen) {
     PB_TVITEM it;
     void* h;
+    char ansi[1024];
     if (outlen > 0) out[0] = 0;
     h = GetDlgItem(hDlg, (int)id);
     if (!h) return;
     memset(&it, 0, sizeof(it));
     it.mask       = PB_TVIF_TEXT;
-    it.hItem      = hItem;
-    it.pszText    = out;
-    it.cchTextMax = outlen;
+    it.hItem      = pb_tv_real_of(hItem);
+    it.pszText    = ansi;
+    it.cchTextMax = sizeof(ansi);
     SendMessageA(h, PB_TVM_GETITEMA, 0, (pb_lparam_t)&it);
+    pb_tv_ansi_to_utf8(ansi, out, outlen);
 }
 
 /* BSTR-returning TREEVIEW GET TEXT: TVM_GETITEM has no length query, so
@@ -26740,6 +27135,8 @@ char* pb_treeview_get_text_bstr(void* hDlg, long id, void* hItem) {
     int cap = 256;
     char* tmp = NULL;
     char* out = NULL;
+    char* u8 = NULL;
+    int u8cap;
     if (!h) return pb_bstr_alloc("", 0);
     for (;;) {
         tmp = (char*)malloc((size_t)cap);
@@ -26747,7 +27144,7 @@ char* pb_treeview_get_text_bstr(void* hDlg, long id, void* hItem) {
         tmp[0] = 0;
         memset(&it, 0, sizeof(it));
         it.mask       = PB_TVIF_TEXT;
-        it.hItem      = hItem;
+        it.hItem      = pb_tv_real_of(hItem);
         it.pszText    = tmp;
         it.cchTextMax = cap;
         SendMessageA(h, PB_TVM_GETITEMA, 0, (pb_lparam_t)&it);
@@ -26756,7 +27153,15 @@ char* pb_treeview_get_text_bstr(void* hDlg, long id, void* hItem) {
         tmp = NULL;
         cap *= 2;
     }
-    out = pb_bstr_alloc(tmp, (unsigned int)strlen(tmp));
+    u8cap = (int)strlen(tmp) * 3 + 4;
+    u8 = (char*)malloc((size_t)u8cap);
+    if (u8) {
+        pb_tv_ansi_to_utf8(tmp, u8, u8cap);
+        out = pb_bstr_alloc(u8, (unsigned int)strlen(u8));
+        free(u8);
+    } else {
+        out = pb_bstr_alloc(tmp, (unsigned int)strlen(tmp));
+    }
     free(tmp);
     return out;
 }
@@ -26765,7 +27170,7 @@ char* pb_treeview_get_text_bstr(void* hDlg, long id, void* hItem) {
 void pb_treeview_delete(void* hDlg, long id, void* hItem) {
     void* h = GetDlgItem(hDlg, (int)id);
     if (!h) return;
-    SendMessageA(h, PB_TVM_DELETEITEM, 0, (pb_lparam_t)hItem);
+    SendMessageA(h, PB_TVM_DELETEITEM, 0, (pb_lparam_t)pb_tv_real_of(hItem));
 }
 
 /* ---------------- TREEVIEW RESET ---------------- */
@@ -26775,6 +27180,7 @@ void pb_treeview_reset(void* hDlg, long id) {
     void* h = GetDlgItem(hDlg, (int)id);
     if (!h) return;
     SendMessageA(h, PB_TVM_DELETEITEM, 0, (pb_lparam_t)PB_TVI_ROOT);
+    pb_tv_forget_tree(h);
 }
 /* ---------------- TREEVIEW attribute get / set (batch 172) ----------------
    `which` is one of the PB_TV_ATTR_* selectors defined above, duplicated as
@@ -26805,14 +27211,15 @@ long long pb_treeview_get_attr(void* hDlg, long id, void* hItem, int which) {
     default:                  gn = 0xFFFFFFFFu;      break;
     }
     if (gn != 0xFFFFFFFFu) {
-        return (long long)(intptr_t)SendMessageA(
+        void* r = (void*)(size_t)SendMessageA(
             h, PB_TVM_GETNEXTITEM, gn,
             (which == PB_TV_ATTR_ROOT || which == PB_TV_ATTR_SELECT)
-                ? 0 : (pb_lparam_t)hItem);
+                ? 0 : (pb_lparam_t)pb_tv_real_of(hItem));
+        return (long long)(intptr_t)pb_tv_token_for(h, r);
     }
 
     memset(&it, 0, sizeof(it));
-    it.hItem = hItem;
+    it.hItem = pb_tv_real_of(hItem);
     switch (which) {
     case PB_TV_ATTR_BOLD:
     case PB_TV_ATTR_EXPANDED:
@@ -26847,11 +27254,12 @@ void pb_treeview_set_attr(void* hDlg, long id, void* hItem, int which,
     if (which == PB_TV_ATTR_EXPANDED) {
         /* commctrl.inc implements TreeView_Expand as TVM_EXPAND + TVE_* */
         SendMessageA(h, PB_TVM_EXPAND,
-                     flag ? PB_TVE_EXPAND : PB_TVE_COLLAPSE, (pb_lparam_t)hItem);
+                     flag ? PB_TVE_EXPAND : PB_TVE_COLLAPSE,
+                     (pb_lparam_t)pb_tv_real_of(hItem));
         return;
     }
     memset(&it, 0, sizeof(it));
-    it.hItem = hItem;
+    it.hItem = pb_tv_real_of(hItem);
     switch (which) {
     case PB_TV_ATTR_BOLD:
         it.mask      = PB_TVIF_STATE;
@@ -26878,7 +27286,8 @@ void pb_treeview_set_attr(void* hDlg, long id, void* hItem, int which,
 void pb_treeview_select(void* hDlg, long id, void* hItem) {
     void* h = GetDlgItem(hDlg, (int)id);
     if (!h) return;
-    SendMessageA(h, PB_TVM_SELECTITEM, PB_TVGN_CARET, (pb_lparam_t)hItem);
+    SendMessageA(h, PB_TVM_SELECTITEM, PB_TVGN_CARET,
+                 (pb_lparam_t)pb_tv_real_of(hItem));
 }
 
 /* PB: "All items in the TREEVIEW control are set to an unselected state."
@@ -26897,7 +27306,7 @@ void pb_treeview_set_text(void* hDlg, long id, void* hItem, const char* text) {
     if (!h) return;
     memset(&it, 0, sizeof(it));
     it.mask       = PB_TVIF_TEXT;
-    it.hItem      = hItem;
+    it.hItem      = pb_tv_real_of(hItem);
     it.pszText    = (const char*)text;
     it.cchTextMax = 0;
     SendMessageA(h, PB_TVM_SETITEMA, 0, (pb_lparam_t)&it);
