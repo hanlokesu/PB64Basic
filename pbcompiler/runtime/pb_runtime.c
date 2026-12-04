@@ -9031,6 +9031,22 @@ void pb_array_arrayix(char* base, int elem_size, long long total, int type) {
 #define CF_UNICODETEXT 13
 /* GMEM_MOVEABLE is defined once near the GLOBALMEM helpers (0x0002u). */
 
+/* Round to nearest integer, ties to even (C23 roundeven semantics).
+   Codegen calls this instead of llvm.roundeven.f64 because clang lowers
+   that intrinsic to an external roundeven() libcall on Windows MSVC. */
+double pb_roundeven(double x) {
+    double ip;
+    double frac = modf(x, &ip);
+    if (frac > 0.5) return ip + 1.0;
+    if (frac < -0.5) return ip - 1.0;
+    if (frac == 0.5 || frac == -0.5) {
+        double half = ip / 2.0;
+        if (floor(half) == half) return ip;
+        return ip + (frac > 0.0 ? 1.0 : -1.0);
+    }
+    return ip;
+}
+
 /* CCUR / CCUX ? round to fixed decimals (currency semantics, PBWin10). */
 double pb_ccur(double x) { return round(x * 10000.0) / 10000.0; }
 double pb_ccux(double x) { return round(x * 100.0) / 100.0; }

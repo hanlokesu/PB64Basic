@@ -8847,6 +8847,8 @@ impl Compiler {
         self.module
             .declare_function("pb_ccux", &IrType::Double, &[IrType::Double], false);
         self.module
+            .declare_function("pb_roundeven", &IrType::Double, &[IrType::Double], false);
+        self.module
             .declare_function("pb_input_flush", &IrType::Void, &[], false);
         self.module.declare_function(
             "pb_array_add",
@@ -16858,6 +16860,21 @@ impl Compiler {
     fn compile_dim(&mut self, fb: &mut FunctionBuilder, dim: &DimStatement) -> PbResult<()> {
         let name = normalize_name(&dim.name);
         let (scalar_ir, scalar_pb) = self.effective_var_type(&dim.name, &dim.pb_type);
+
+        // PBWin/PBCC reject a DIM/local whose TYPE is not defined in scope with
+        // Error 524.  Without this guard an undefined UDT became
+        // `alloca %NAME` with no `%NAME = type ...` definition, which clang
+        // reports only as "Cannot allocate unsized type" after codegen.
+        if let PbType::UserDefined(t) = &scalar_pb {
+            let tn = normalize_name(t);
+            if !self.type_layouts.contains_key(&tn) {
+                self.fatal_errors.push(format!(
+                    "Error 524: Undefined TYPE {} used by {} (line {})",
+                    tn, dim.name, dim.line
+                ));
+                return Ok(());
+            }
+        }
 
         // STATIC array WITH declared bounds inside a procedure: the storage
         // must live in module storage.  The ordinary array path below allocas
@@ -39232,7 +39249,7 @@ impl Compiler {
             } else {
                 v
             };
-            let r = fb.call(&IrType::Double, "llvm.roundeven.f64", &[d]);
+            let r = fb.call(&IrType::Double, "pb_roundeven", &[d]);
             self.to_i64(fb, &r)
         } else {
             self.to_i64(fb, &v)
@@ -40052,18 +40069,18 @@ impl Compiler {
         if args.len() >= 2 {
             // ROUND(x, n) -> round to n decimal places. CHW requires banker's
             // rounding (ties to even); llvm.round.f64 rounds half away from
-            // zero, so use llvm.roundeven.f64 (the same intrinsic already used
-            // by CINT/ROUND elsewhere in this file).
+            // zero. pb_roundeven implements ties-to-even in the runtime so
+            // the Windows CRT does not need a C23 roundeven libcall.
             let n = self.compile_expr(fb, &args[1])?;
             let n_f64 = self.to_f64(fb, &n);
             let ten = fb.const_f64(10.0);
             let factor = fb.call(&IrType::Double, "llvm.pow.f64", &[ten, n_f64]);
             let scaled = fb.fmul(&f64_val, &factor);
-            let rounded = fb.call(&IrType::Double, "llvm.roundeven.f64", &[scaled]);
+            let rounded = fb.call(&IrType::Double, "pb_roundeven", &[scaled]);
             Ok(fb.fdiv(&rounded, &factor))
         } else {
             // ROUND(x) -> round to nearest integer (ties to even)
-            Ok(fb.call(&IrType::Double, "llvm.roundeven.f64", &[f64_val]))
+            Ok(fb.call(&IrType::Double, "pb_roundeven", &[f64_val]))
         }
     }
 
@@ -41814,7 +41831,7 @@ impl Compiler {
         } else {
             v.clone()
         };
-        let r = fb.call(&IrType::Double, "llvm.roundeven.f64", &[d]);
+        let r = fb.call(&IrType::Double, "pb_roundeven", &[d]);
         fb.fptosi(&r, &IrType::I64)
     }
 
