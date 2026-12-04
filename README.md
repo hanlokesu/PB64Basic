@@ -1,7 +1,7 @@
 # PB64Basic
 
-[**Latest changes**](https://github.com/hanlokesu/PB64Basic/releases)  
-[**How to use**](#getting-started-new-users)
+[**Latest changes**](https://github.com/hanlokesu/PB64Basic/releases) · [**Download latest**](https://github.com/hanlokesu/PB64Basic/releases/latest)  
+[**How to use**](#getting-started-new-users) · [**Documentation map**](docs/INDEX.md) · [**JK-IDE integration**](jkide/README-jkide.md) · [**PB/CC**](docs/PBCC.md) · [**PB64Basic Android**](PB64Basic-Android/README.md) · [**PB64Basic x64**](docs/TARGETS.md#x64-target) · [**PB64Basic x86**](docs/TARGETS.md#x86-target) · [**PB64Basic CHM**](jkide/PB64Basic.chm)
 
 [![CI](https://github.com/hanlokesu/PB64Basic/actions/workflows/ci.yml/badge.svg)](https://github.com/hanlokesu/PB64Basic/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/hanlokesu/PB64Basic)](https://github.com/hanlokesu/PB64Basic/releases)
