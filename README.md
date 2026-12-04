@@ -10,6 +10,8 @@
 
 ![demo](assets/pb64basic-demo.gif)
 
+**No source changes required.** PB64Basic compiles existing PowerBASIC source code as-is. Current PowerBASIC compilers are 32-bit only; to build and run the same source as a native 64-bit Windows application, use PB64Basic.
+
 PB64Basic is an open-source PowerBASIC-to-LLVM compiler for 64-bit and 32-bit Windows. It is written in Rust with zero external crate dependencies.
 
 **Current coverage:** 920 official PowerBASIC keywords available — 918 implemented by this project, 2 established in the official documentation, and **0 official keywords not implemented**. The full matrix is maintained in [`docs/statement-coverage.md`](docs/statement-coverage.md).
