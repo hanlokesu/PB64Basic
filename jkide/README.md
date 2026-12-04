@@ -13,7 +13,7 @@ help file:
 It contains 958 topic pages plus an index, covering statements and functions,
 syntax, remarks, examples, and cross-references.
 
-![PB64Basic CHM open at the PRINT AT topic](../assets/pb64basic-chm.png)
+![PB64Basic CHM open at the PRINT AT topic](../assets/pb64basic-chm-hd.png)
 
 *The bundled help opened at the `PRINT AT` statement page: contents tree on the
 left, syntax and remarks on the right.*

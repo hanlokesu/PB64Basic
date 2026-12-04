@@ -5,7 +5,7 @@ PB64Basic Enhanced ships with a ready-made JK-IDE addon that adds a
 the active file with **PBWin 10**, **PB64Basic (64bit)**, **PB64Basic (32bit)**,
 **PBXB64**, or build an **Android APK** without leaving the IDE.
 
-![PB64Basic CHM open at the PRINT AT topic](../assets/pb64basic-chm.png)
+![PB64Basic CHM open at the PRINT AT topic](../assets/pb64basic-chm-hd.png)
 
 *The bundled `PB64Basic.chm` help opened at the `PRINT AT` statement page.*
 
