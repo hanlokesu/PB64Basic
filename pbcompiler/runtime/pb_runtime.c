@@ -24307,6 +24307,27 @@ static void pb_ctl_color_forget(void* hWnd) {
    paints on COLOR_WINDOW.  pb_ctl_default_bg_index() above keeps the two
    apart without guessing from the id. */
 
+/* Small cache so a label's WM_CTLCOLORSTATIC can hand back a solid brush of
+   the dialog face without creating (and leaking) one on every paint. */
+typedef struct { unsigned long rgb; void* br; } pb_solid_bg_t;
+static pb_solid_bg_t pb_solid_bgs[8];
+static int pb_solid_bg_n = 0;
+static void* pb_solid_bg_brush(unsigned long rgb) {
+    int i;
+    for (i = 0; i < pb_solid_bg_n; i++)
+        if (pb_solid_bgs[i].rgb == rgb) return pb_solid_bgs[i].br;
+    if (pb_solid_bg_n < 8) {
+        void* br = CreateSolidBrush(rgb);
+        if (br) {
+            pb_solid_bgs[pb_solid_bg_n].rgb = rgb;
+            pb_solid_bgs[pb_solid_bg_n].br = br;
+            pb_solid_bg_n++;
+            return br;
+        }
+    }
+    return GetSysColorBrush(15 /* COLOR_BTNFACE */);
+}
+
 static void* pb_ctlcolor_brush(void* hCtl, void* hdc) {
     int i;
     if (!hCtl || !hdc) return 0;
@@ -24367,8 +24388,21 @@ static void* pb_ctlcolor_brush(void* hCtl, void* hdc) {
                    Let DefWindowProc answer WM_CTLCOLORBTN instead. */
                 if (cls[0]=='B' && cls[1]=='U' && cls[2]=='T' && cls[3]=='T')
                     return 0;
-                SetBkMode(hdc, 1 /* TRANSPARENT */);
-                return GetStockObject(5 /* NULL_BRUSH */);
+                /* A label must erase its own cell before drawing new text.
+                   A NULL_BRUSH left every previous value on screen, and a
+                   program that rewrites a label from a timer (sample 1595,
+                   250 ms) merged the accumulating strokes into solid black
+                   blobs.  PBWin's labels look transparent only because the
+                   dialog face is uniform, so an opaque brush in the dialog's
+                   own colour is pixel-identical and erases. */
+                {
+                    unsigned long bg = 0;
+                    if (!pb_dlg_bg_lookup(GetParent(hCtl), &bg))
+                        bg = GetSysColor(15 /* COLOR_BTNFACE */);
+                    SetBkMode(hdc, 2 /* OPAQUE */);
+                    SetBkColor(hdc, bg);
+                    return pb_solid_bg_brush(bg);
+                }
             }
         }
     }
