@@ -17706,8 +17706,9 @@ impl Compiler {
         let name = normalize_name(&call.name);
 
         // PBWin's built-in TEXTOUT statement draws transparently (1161); the
-        // raw GDI entry point inherits the DC's opaque background mode.
-        if matches!(name.as_str(), "TEXTOUT" | "TEXTOUTA" | "TEXTOUTW") {
+        // raw GDI entry points (TextOutA/TextOutW) inherit the DC's opaque
+        // background mode.  Only the statement form gets the override.
+        if name.as_str() == "TEXTOUT" {
             if let Some(a0) = call.args.first() {
                 let dc = self.compile_expr(fb, a0)?;
                 let dc = self.convert_value(fb, &dc, &IrType::Ptr, &PbType::Dword);

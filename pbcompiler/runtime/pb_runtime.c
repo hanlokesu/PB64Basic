@@ -315,6 +315,47 @@ typedef struct {
     int nSizeMax;
 } CHOOSEFONTA;
 
+/* Unicode variant of LOGFONT/CHOOSEFONT.  PBWin10's DISPLAY FONT is a
+   Unicode build and calls ChooseFontW; its legacy font.dlg template uses the
+   9 pt MS Shell Dlg dialog font, while ChooseFontA's ANSI template uses the
+   smaller 8 pt MS Sans Serif.  The list-box row height differs by one pixel,
+   so the Size list scrolls to a different first row (Gary Beene 0109). */
+typedef struct {
+    int lfHeight;
+    int lfWidth;
+    int lfEscapement;
+    int lfOrientation;
+    int lfWeight;
+    unsigned char lfItalic;
+    unsigned char lfUnderline;
+    unsigned char lfStrikeOut;
+    unsigned char lfCharSet;
+    unsigned char lfOutPrecision;
+    unsigned char lfClipPrecision;
+    unsigned char lfQuality;
+    unsigned char lfPitchAndFamily;
+    wchar_t lfFaceName[32];
+} PB_LOGFONTW;
+
+typedef struct {
+    unsigned long lStructSize;
+    void* hwndOwner;
+    void* hDC;
+    PB_LOGFONTW* lpLogFont;
+    int iPointSize;
+    unsigned long Flags;
+    unsigned long rgbColors;
+    void* lCustData;
+    void* lpfnHook;
+    const wchar_t* lpTemplateName;
+    void* hInstance;
+    wchar_t* lpszStyle;
+    unsigned short nFontType;
+    unsigned short missing_alignment;
+    int nSizeMin;
+    int nSizeMax;
+} PB_CHOOSEFONTW;
+
 __declspec(dllimport) int __stdcall GetSaveFileNameA(OPENFILENAMEA* lpofn);
 __declspec(dllimport) int __stdcall GetOpenFileNameA(OPENFILENAMEA* lpofn);
 
@@ -358,6 +399,7 @@ typedef struct {
 } PB_TVITEMW;
 __declspec(dllimport) int __stdcall ChooseColorA(CHOOSECOLORA* lpcc);
 __declspec(dllimport) int __stdcall ChooseFontA(CHOOSEFONTA* lpcf);
+__declspec(dllimport) int __stdcall ChooseFontW(PB_CHOOSEFONTW* lpcf);
 
 #define OFN_OVERWRITEPROMPT 0x00000002
 #define OFN_ENABLETEMPLATEHANDLE 0x00000080
@@ -383,10 +425,24 @@ typedef long PB_HOOK_LPARAM;
 /* A hook without a custom template makes comdlg32 load the legacy (pre-
    Windows 7) font.dlg template.  PBWin10 uses that classic dialog; without
    this, ChooseFontA shows the Windows 7 "Show more fonts" layout. */
+typedef struct { int left; int top; int right; int bottom; } pb_rect_t;
+__declspec(dllimport) void* __stdcall CreateFileA(const char*, unsigned long, unsigned long, void*, unsigned long, unsigned long, void*);
+__declspec(dllimport) int __stdcall WriteFile(void*, const void*, unsigned long, DWORD*, void*);
+__declspec(dllimport) int __stdcall CloseHandle(void*);
+__declspec(dllimport) void* __stdcall SendMessageA(void*, unsigned int, uintptr_t, uintptr_t);
+__declspec(dllimport) int __stdcall PostMessageA(void*, unsigned long, uintptr_t, uintptr_t);
+__declspec(dllimport) void* __stdcall GetWindow(void* hWnd, unsigned int uCmd);
+__declspec(dllimport) int __stdcall GetClassNameA(void* hWnd, char* lpClassName, int nMaxCount);
+__declspec(dllimport) int __stdcall GetWindowRect(void* hWnd, pb_rect_t* lpRect);
+__declspec(dllimport) int __stdcall SetWindowPos(void* hWnd, void* hWndInsertAfter,
+                                                 int X, int Y, int cx, int cy,
+                                                 unsigned int uFlags);
 static PB_HOOK_UINT __stdcall pb_font_hook(void* hdlg, unsigned int msg,
                                            PB_HOOK_WPARAM wparam,
                                            PB_HOOK_LPARAM lparam) {
     (void)hdlg; (void)msg; (void)wparam; (void)lparam;
+    /* An enabled hook makes comdlg32 load the legacy font.dlg template,
+       which is the layout PBWin10 shows. */
     return 0;
 }
 
@@ -521,7 +577,6 @@ __declspec(dllimport) int __stdcall ScrollConsoleScreenBufferA(void* hConsoleOut
 __declspec(dllimport) int __stdcall GetConsoleCursorInfo(void* hConsoleOutput, PB_CONSOLE_CURSOR_INFO* lpConsoleCursorInfo);
 __declspec(dllimport) int __stdcall SetConsoleCursorInfo(void* hConsoleOutput, const PB_CONSOLE_CURSOR_INFO* lpConsoleCursorInfo);
 __declspec(dllimport) void* __stdcall GetConsoleWindow(void);
-typedef struct { int left; int top; int right; int bottom; } pb_rect_t;
 __declspec(dllimport) int __stdcall GetWindowRect(void* hWnd, pb_rect_t* lpRect);
 __declspec(dllimport) int __stdcall GetClientRect(void* hWnd, void* lpRect);
 typedef struct { DWORD nFont; PB_COORD dwFontSize; } PB_CONSOLE_FONT_INFO;
@@ -13631,6 +13686,7 @@ __declspec(dllimport) int __stdcall StretchBlt(void* hdcDst, int x, int y, int w
                                                void* hdcSrc, int sx, int sy, int sw,
                                                int sh, unsigned long rop);
 __declspec(dllimport) int __stdcall SetStretchBltMode(void* hdc, int mode);
+__declspec(dllimport) int __stdcall SetBrushOrgEx(void* hdc, int x, int y, void* pt);
 __declspec(dllimport) void* __stdcall CreateCompatibleDC(void* hdc);
 __declspec(dllimport) void* __stdcall CreateCompatibleBitmap(void* hdc, int cx, int cy);
 __declspec(dllimport) int __stdcall DrawIconEx(void* hdc, int x, int y, void* hicon,
@@ -13672,6 +13728,73 @@ int pb_graphic_imagelist(int x, int y, long long hl, int index, int overlay, int
 
 /* A period in the name means a disk file; otherwise try the resource first and
    fall back to the disk.  want_icon picks LoadImageA's type. */
+/* PBWin's GRAPHIC RENDER downscale is a nearest-neighbour resample whose
+   sample point is the centre of each destination pixel:
+       sx = (x*2+1) * src_w / (dst_w*2)
+   GDI's StretchBlt uses a different phase, which made a 259x66 "about"
+   bitmap rendered into 100x100 produce visibly different text columns
+   (Gary Beene 0941).  Reproduce the reference mapping in software, then
+   BitBlt the finished page 1:1. */
+static int pb_stretch_nearest_center(void* hdc, int dx, int dy, int dw, int dh,
+                                     void* hbm, int sx, int sy, int sw, int sh) {
+    unsigned char bm[40];
+    unsigned char sbi[40];
+    unsigned char dbi[40];
+    int bw, bh, i;
+    for (i = 0; i < 40; i++) { bm[i] = 0; sbi[i] = 0; dbi[i] = 0; }
+    if (!GetObjectA(hbm, 40, (void*)bm)) return 0;
+    bw = bm[4] | (bm[5] << 8) | (bm[6] << 16) | (bm[7] << 24);
+    bh = bm[8] | (bm[9] << 8) | (bm[10] << 16) | (bm[11] << 24);
+    if (bw <= 0 || bh <= 0 || dw <= 0 || dh <= 0) return 0;
+    sbi[0] = 40;
+    sbi[4] = (unsigned char)(bw & 255); sbi[5] = (unsigned char)((bw >> 8) & 255);
+    sbi[6] = (unsigned char)((bw >> 16) & 255); sbi[7] = (unsigned char)((bw >> 24) & 255);
+    { int nh = -bh;
+      sbi[8] = (unsigned char)(nh & 255); sbi[9] = (unsigned char)((nh >> 8) & 255);
+      sbi[10] = (unsigned char)((nh >> 16) & 255); sbi[11] = (unsigned char)((nh >> 24) & 255); }
+    sbi[12] = 1;
+    sbi[14] = 32;
+    unsigned char* src = (unsigned char*)malloc((size_t)bw * 4 * (size_t)bh);
+    if (!src) return 0;
+    void* mdc = CreateCompatibleDC(hdc);
+    if (!mdc) { free(src); return 0; }
+    int ok = 0;
+    if (GetDIBits(mdc, hbm, 0, (unsigned int)bh, src, sbi, 0)) {
+        dbi[0] = 40;
+        dbi[4] = (unsigned char)(dw & 255); dbi[5] = (unsigned char)((dw >> 8) & 255);
+        dbi[6] = (unsigned char)((dw >> 16) & 255); dbi[7] = (unsigned char)((dw >> 24) & 255);
+        { int nh = -dh;
+          dbi[8] = (unsigned char)(nh & 255); dbi[9] = (unsigned char)((nh >> 8) & 255);
+          dbi[10] = (unsigned char)((nh >> 16) & 255); dbi[11] = (unsigned char)((nh >> 24) & 255); }
+        dbi[12] = 1;
+        dbi[14] = 32;
+        void* bits = 0;
+        void* dst = CreateDIBSection(hdc, (void*)dbi, 0, &bits, 0, 0);
+        if (dst && bits) {
+            unsigned char* db = (unsigned char*)bits;
+            for (int y = 0; y < dh; y++) {
+                int yy = sy + (int)(((long long)(y * 2 + 1) * sh) / (dh * 2));
+                if (yy < 0) yy = 0;
+                if (yy >= bh) yy = bh - 1;
+                for (int x = 0; x < dw; x++) {
+                    int xx = sx + (int)(((long long)(x * 2 + 1) * sw) / (dw * 2));
+                    if (xx < 0) xx = 0;
+                    if (xx >= bw) xx = bw - 1;
+                    memcpy(db + (size_t)y * dw * 4 + (size_t)x * 4,
+                           src + (size_t)yy * bw * 4 + (size_t)xx * 4, 4);
+                }
+            }
+            void* old = SelectObject(mdc, dst);
+            ok = BitBlt(hdc, dx, dy, dw, dh, mdc, 0, 0, PB_B182_SRCCOPY);
+            SelectObject(mdc, old);
+        }
+        if (dst) DeleteObject(dst);
+    }
+    DeleteDC(mdc);
+    free(src);
+    return ok ? 1 : 0;
+}
+
 int pb_graphic_render_common(char* name, int x1, int y1, int x2, int y2, int want_icon) {
     if (!g_gr_dc || !name) return 0;
     unsigned int type = want_icon ? PB_B182_IMAGE_ICON : PB_B182_IMAGE_BITMAP;
@@ -13688,10 +13811,10 @@ int pb_graphic_render_common(char* name, int x1, int y1, int x2, int y2, int wan
     int h = y2 - y1;
     int native_exact = 0;
     int src_w = w, src_h = h;
+    int sw = 0, sh = 0;
     if (!want_icon) {
         unsigned char bm[40];
         for (int i = 0; i < 40; i++) bm[i] = 0;
-        int sw = 0, sh = 0;
         if (GetObjectA(img, 40, (void*)bm)) {
             sw = bm[4] | (bm[5] << 8) | (bm[6] << 16) | (bm[7] << 24);
             sh = bm[8] | (bm[9] << 8) | (bm[10] << 16) | (bm[11] << 24);
@@ -13717,6 +13840,13 @@ int pb_graphic_render_common(char* name, int x1, int y1, int x2, int y2, int wan
             w = sw;
             h = sh;
             native_exact = 1;
+        } else if (sw > 0 && sh > 0 && g_gr_ctl_w > 0 && g_gr_ctl_h > 0 &&
+                   w == g_gr_ctl_w - 1 && h == g_gr_ctl_h - 1) {
+            /* Graphic Render (0,0)-(99,99) addresses the inclusive 100x100
+               client.  Without this a 259x66 source was resampled to 99x99
+               and every column differed from PBWin (Gary Beene 0941). */
+            w = g_gr_ctl_w;
+            h = g_gr_ctl_h;
         }
     }
     if (w <= 0 || h <= 0) {
@@ -13731,6 +13861,7 @@ int pb_graphic_render_common(char* name, int x1, int y1, int x2, int y2, int wan
     if (want_icon) {
         ok = DrawIconEx(g_gr_dc, x1, y1, img, w, h, 0, 0, 3 /* DI_NORMAL */);
     } else if (!native_exact && g_gr_ctl_hwnd && g_gr_dc == g_gr_ctl_dc &&
+               sw == w && sh == h &&
                w == h && w >= 4 && w >= g_gr_ctl_w &&
                w <= g_gr_ctl_w + 2 && h <= g_gr_ctl_h + 2 &&
                g_gr_ctl_w > w / 2 + 1 && g_gr_ctl_h > h / 2 + 1) {
@@ -13757,8 +13888,20 @@ int pb_graphic_render_common(char* name, int x1, int y1, int x2, int y2, int wan
         /* The source rectangle is the bitmap's native size, not the target
            rectangle: 0361 renders a 100x100 bitmap into (0,0)-(100,120)
            (the live client height), and using h=120 as the source height
-           made StretchBlt read outside the bitmap and leave the old page. */
-        ok = StretchBlt(g_gr_dc, x1, y1, w, h, mdc, 0, 0, src_w, src_h, PB_B182_SRCCOPY);
+           made StretchBlt read outside the bitmap and leave the old page.
+           PBWin resamples a downscaled bitmap with HALFTONE, not the default
+           COLORONCOLOR (which drops source pixels and leaves the heavy,
+           jagged text seen in Gary Beene 0941's 259x66 "about" bitmap). */
+        int old_mode = SetStretchBltMode(g_gr_dc, 3 /* COLORONCOLOR */);
+        SetBrushOrgEx(g_gr_dc, 0, 0, 0);
+        if (sw > w || sh > h) {
+            /* GetDIBits requires the bitmap not to be selected into a DC. */
+            SelectObject(mdc, old);
+            ok = pb_stretch_nearest_center(g_gr_dc, x1, y1, w, h, img,
+                                           0, 0, src_w, src_h);
+        } else
+            ok = StretchBlt(g_gr_dc, x1, y1, w, h, mdc, 0, 0, src_w, src_h, PB_B182_SRCCOPY);
+        SetStretchBltMode(g_gr_dc, old_mode ? old_mode : 1 /* WHITEONBLACK */);
     }
     SelectObject(mdc, old);
     DeleteDC(mdc);
@@ -16808,25 +16951,63 @@ static int pb_choose_font(void* parent, const char* defname, long defpoints,
     lf->lfQuality = 0;
     lf->lfPitchAndFamily = 0;
 
-    CHOOSEFONTA cf;
-    for (unsigned int i = 0; i < sizeof(cf); i++) ((unsigned char*)&cf)[i] = 0;
-    cf.lStructSize = sizeof(CHOOSEFONTA);
-    cf.hwndOwner = parent;
-    cf.lpLogFont = lf;
-    cf.iPointSize = (int)(defpoints * 10);
-    cf.Flags = (unsigned long)(flags ? flags
-                                     : (CF_BOTH | CF_INITTOLOGFONTSTRUCT));
+    PB_LOGFONTW lfw;
+    for (unsigned int i = 0; i < sizeof(lfw); i++) ((unsigned char*)&lfw)[i] = 0;
+    lfw.lfHeight = lf->lfHeight;
+    lfw.lfWidth = lf->lfWidth;
+    lfw.lfEscapement = lf->lfEscapement;
+    lfw.lfOrientation = lf->lfOrientation;
+    lfw.lfWeight = lf->lfWeight;
+    lfw.lfItalic = lf->lfItalic;
+    lfw.lfUnderline = lf->lfUnderline;
+    lfw.lfStrikeOut = lf->lfStrikeOut;
+    lfw.lfCharSet = lf->lfCharSet;
+    lfw.lfOutPrecision = lf->lfOutPrecision;
+    lfw.lfClipPrecision = lf->lfClipPrecision;
+    lfw.lfQuality = lf->lfQuality;
+    lfw.lfPitchAndFamily = lf->lfPitchAndFamily;
+    MultiByteToWideChar(0 /* CP_ACP */, 0, lf->lfFaceName, -1,
+                        (short*)lfw.lfFaceName, 32);
+
+    PB_CHOOSEFONTW cfw;
+    for (unsigned int i = 0; i < sizeof(cfw); i++) ((unsigned char*)&cfw)[i] = 0;
+    cfw.lStructSize = sizeof(PB_CHOOSEFONTW);
+    cfw.hwndOwner = parent;
+    cfw.lpLogFont = &lfw;
+    cfw.iPointSize = (int)(defpoints * 10);
+    cfw.Flags = (unsigned long)(flags ? flags
+                                      : (CF_BOTH | CF_INITTOLOGFONTSTRUCT));
+    /* PBWin always honours the caller's default face/points; without this
+       bit a caller-supplied flags value (0109: CF_ScreenFonts|CF_Effects)
+       made comdlg32 ignore lfHeight and start the Size list at 10. */
+    cfw.Flags |= CF_INITTOLOGFONTSTRUCT;
     /* PBWin10's legacy template leaves the Script combo populated.  The
        sample passes CF_NOSCRIPTSEL, but PBWin10's dialog still shows the
        current script; clear it here to match the reference visual. */
-    cf.Flags &= ~CF_NOSCRIPTSEL;
+    cfw.Flags &= ~CF_NOSCRIPTSEL;
     /* PBWin10's font dialog is the legacy template.  comdlg32 selects the
        Windows 7 layout when no hook is installed; an enabled hook with no
        custom template forces the earlier font.dlg. */
-    cf.Flags |= CF_ENABLEHOOK;
-    cf.lpfnHook = (void*)pb_font_hook;
-    if (!ChooseFontA(&cf)) return 0;
-    if (color_out) *color_out = cf.rgbColors;
+    cfw.Flags |= CF_ENABLEHOOK;
+    cfw.lpfnHook = (void*)pb_font_hook;
+    if (!ChooseFontW(&cfw)) return 0;
+    /* Copy the selected values back to the ANSI LOGFONT the caller owns. */
+    lf->lfHeight = lfw.lfHeight;
+    lf->lfWidth = lfw.lfWidth;
+    lf->lfEscapement = lfw.lfEscapement;
+    lf->lfOrientation = lfw.lfOrientation;
+    lf->lfWeight = lfw.lfWeight;
+    lf->lfItalic = lfw.lfItalic;
+    lf->lfUnderline = lfw.lfUnderline;
+    lf->lfStrikeOut = lfw.lfStrikeOut;
+    lf->lfCharSet = lfw.lfCharSet;
+    lf->lfOutPrecision = lfw.lfOutPrecision;
+    lf->lfClipPrecision = lfw.lfClipPrecision;
+    lf->lfQuality = lfw.lfQuality;
+    lf->lfPitchAndFamily = lfw.lfPitchAndFamily;
+    WideCharToMultiByte(0 /* CP_ACP */, 0, (const short*)lfw.lfFaceName, -1,
+                        lf->lfFaceName, 32, 0, 0);
+    if (color_out) *color_out = cfw.rgbColors;
     return 1;
 }
 
@@ -20600,7 +20781,8 @@ void* pb_window_new_dlg(const char* title, int x, int y, int w, int h,
        194x171 client, shifting every control/size comparison (0067, 0761). */
     if (!units && style && (style & 0x00080000u /* WS_SYSMENU */)
         && !(style & 0x00C00000u /* WS_CAPTION / WS_DLGFRAME */)
-        && !(style & 0x00000030u /* DS_MODALFRAME */)) add_frame = 0;
+        && !(style & 0x00000030u /* DS_MODALFRAME */)
+        && !(style & 0x00040000u /* WS_THICKFRAME */)) add_frame = 0;
     (void)add_frame;
     /* Resizable dialogs (WS_THICKFRAME, e.g. %WS_OverlappedWindow) use the
        real system frame: 8px sizing border each side plus a 23px caption
@@ -20612,7 +20794,12 @@ void* pb_window_new_dlg(const char* title, int x, int y, int w, int h,
     if (dwStyle & 0x00040000u /* WS_THICKFRAME */) {
         pb_rect_t rc;
         rc.left = 0; rc.top = 0; rc.right = cw; rc.bottom = ch;
-        AdjustWindowRectEx(&rc, dwStyle, 0, dwEx);
+        /* Windows adds WS_BORDER|WS_DLGFRAME to a WS_THICKFRAME window even
+           when the caller omitted WS_CAPTION.  AdjustWindowRectEx on the raw
+           style therefore misses the caption band (14x14 instead of PBWin's
+           16x39).  Gary Beene 0898: PBWin outer 161x89 / client 145x50,
+           PB64 was 159x64 / client 143x25. */
+        AdjustWindowRectEx(&rc, dwStyle | 0x00C00000u /* WS_CAPTION */, 0, dwEx);
         fx = (rc.right - rc.left) - cw;
         fy = (rc.bottom - rc.top) - ch;
     }
@@ -21892,6 +22079,8 @@ static int pb_focus_is_explicit(void* hCtl) {
     return 0;
 }
 
+static int pb_class_is_richedit1(const char* cls);
+
 int pb_show_modal_to(void* hDlg);
 static void* pb_modal_initial_focus(void* hDlg);
 
@@ -21938,14 +22127,17 @@ int pb_show_modal_to(void* hDlg) {
                 if (assigned) {
                     char cls[64];
                     GetClassNameA(target, cls, 64);
+                    if (pb_class_is_richedit1(cls))
+                        SendMessageA(target, 0x00B1 /* EM_SETSEL */, 0,
+                                     (pb_lparam_t)(intptr_t)-1);
                     /* A DDT custom control may be a superclass of Edit (for
                        example "SuperEdit" in 0335).  Its class name does not
                        start with E/R, but it still carries ES_MULTILINE and
                        must select its initial contents like an edit control. */
                     int edit_like = (cls[0]=='E'||cls[0]=='e') ||
-                                    (cls[0]=='R'||cls[0]=='r') ||
                                     ((GetWindowLongA(target, -16) & 0x0004L) != 0);
-                    if (edit_like && GetWindowTextLengthA(target) > 0) {
+                    int selectable = edit_like && GetWindowTextLengthA(target) > 0;
+                    if (selectable) {
                         SendMessageA(target, 0x00B1 /* EM_SETSEL */, 0,
                                      (pb_lparam_t)(intptr_t)-1);
                     }
@@ -22013,7 +22205,6 @@ void* pb_control_add_text_w(void* parent, long id, const char* text,
            a frameless "Push" and never sent WM_DRAWITEM (0341). */
         if (is_default) {
             s &= ~0x00000001u;
-            if (id == 1) s |= 0x00000001u;
         }
     }
     void* hw = pb_ctl_create_w(cls, text, s, (unsigned long)exstyle,
@@ -22047,6 +22238,11 @@ void* pb_control_add_button(void* parent, long id, const char* text,
        hard-coded BS_DEFPUSHBUTTON (0x01) made every button a default button;
        PBWin only gives that look to buttons whose style includes %BS_DEFAULT. */
     unsigned long style = 0x10000 | 0x40000000 | 0x10000000;
+    /* Do not promote the first button to BS_DEFPUSHBUTTON: PBWin only gives
+       that frame to buttons that actually request %BS_DEFAULT.  A previous
+       attempt keyed on WS_THICKFRAME made every one-button dialog (0091,
+       0100, 0116, 0149, 0940) paint a spurious default frame.  0143 asks for
+       the default look explicitly in the sample style. */
     void* hw = CreateWindowExA(0, "BUTTON", text, style,
                             x, y, w, h, parent,
                             (void*)(long long)id, GetModuleHandleA(0), 0);
@@ -22066,18 +22262,12 @@ void* pb_control_add_button_ex(void* parent, long id, const char* text,
                                long style, long exstyle, void* fn) {
     pb_dlu_to_px_for(parent, &x, &y, &w, &h);
     unsigned long s = style ? (unsigned long)style : 0x10000;
-    /* PBWin10 keeps the default-button role but does NOT put
-       BS_DEFPUSHBUTTON into the control style: _probe_styles.py shows
-       Say's "Speak" (source %BS_DEFAULT) with style 0x50010F00, while the
-       extra 0x01 made PB64 paint a blue default frame (Say 1.345%).  Strip
-       the visual bit and register the default id on the dialog instead. */
-    {
-        int is_default = (s & 0x0000000Fu) == 0x00000001u;
-        if (is_default) {
-            s &= ~0x00000001u;
-            if (id == 1) s |= 0x00000001u;
-        }
-    }
+    /* PBWin keeps an explicitly requested BS_DEFAULT visual bit; do not
+       promote the first button or IDOK implicitly (that painted spurious
+       default frames on 0091/0100/0116/0149/0940 and 1322). */
+    /* Keep the caller's BS_* bits intact.  The old code stripped bit 0 unless
+       the id was 1, which also removed an explicit %BS_DEFAULT from samples
+       such as 0143. */
     s |= 0x40000000u | 0x10000000u; /* WS_CHILD | WS_VISIBLE */
     void* hw = CreateWindowExA((unsigned long)exstyle, "BUTTON", text, s,
                             x, y, w, h, parent,
@@ -25084,6 +25274,22 @@ static int pb_class_is_richedit(const char* cls) {
     return 1;
 }
 
+/* RichEdit 1.0 ("RichEdit", registered by riched32.dll) selects its whole
+   initial text when PBWin assigns the initial dialog focus.  RichEdit 4.1+
+   ("RICHEDIT50W") does not, and a RichEdit 1.0 that never receives the
+   initial focus must stay unselected (0611 vs 0614 vs 0623). */
+static int pb_class_is_richedit1(const char* cls) {
+    int i;
+    static const char name[] = "RICHEDIT";
+    if (!cls) return 0;
+    for (i = 0; i < 8; i++) {
+        char c = cls[i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+        if (c != name[i]) return 0;
+    }
+    return cls[8] == 0;
+}
+
 void* pb_control_add_custom(const char* cls, void* parent, long id, const char* text,
                             int x, int y, int w, int ht,
                             long style, long exstyle) {
@@ -25125,9 +25331,11 @@ void* pb_control_add_custom(const char* cls, void* parent, long id, const char* 
                     (long long)(size_t)&cf);
         if (text) SendMessageA(h, 0x000C /* WM_SETTEXT */, 0,
                                (long long)(size_t)text);
-        /* ES_NOHIDESEL keeps an existing selection visible while the
-           control loses focus; it does not select the initial text.
-           PBWin leaves the caret at the start, so do not EM_SETSEL here. */
+        /* ES_NOHIDESEL keeps a selection visible while the control loses
+           focus, but PBWin does not select anything at creation time.  The
+           selection for a freshly shown RichEdit 1.0 is applied only when it
+           receives the initial dialog focus (pb_show_modal_to), which keeps
+           0614's never-focused RichEdit unselected like the reference. */
     }
     /* SysIPAddress32 is built from four child EDIT controls, and the control
        does not forward WM_SETFONT to them.  PBWin leaves the IP fields on

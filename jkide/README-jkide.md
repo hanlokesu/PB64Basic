@@ -9,6 +9,8 @@ the active file with **PBWin 10**, **PB64Basic (64bit)**, **PB64Basic (32bit)**,
 
 *JK-IDE editing `Powerbasic Pong.bas`. The PB64Basic addon puts the **Compilers** menu between **Options** and **Tools**; the highlighted `GRAPHIC ATTACH` line is ordinary PowerBASIC source, built without source changes.*
 
+The screenshot above is a real JK-IDE 2.5 window, not a mock-up or a generated illustration. The **Compilers** menu is installed by this addon; the editor, project panel and output tabs are the stock JK-IDE UI.
+
 ## What is in this folder
 
 | file | purpose |

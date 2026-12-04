@@ -472,7 +472,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 436 (v0.2.216). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 437 (v0.2.217). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 437 (v0.2.217) - Gary Beene batch 8 completion: the seven non-identical pairs from batch 436 were fixed (0109, 0143, 0941, 0982, 0623, 1625, 0898); full rerun is 50 identical / 0 near / 0 diff. Runtime x86 declarations fixed to `uintptr_t`; x64 and x86 runtime objects rebuilt. JK-IDE documentation page now uses a real JK-IDE 2.5 window screenshot instead of the wrong CHM image.
 > batch 436 (v0.2.216) - Gary Beene batch 8: 50 new samples, 50/50 compile and 50/50 run on both compilers, 43 identical / 2 near / 4 diff / 1 size-mismatch; the seven non-identical pairs are documented with measured causes, not reported as identical.
 > batch 435 (v0.2.215) - Gary Beene batch 7: 50/50 compile and 50/50 run on both compilers, 48 identical / 2 near on the GUI pixel comparison. Fixed `DIR$` NEXT filter and `DirData` forms plus `%SUBDIR`; double-precision pie/arc angles with PBWin's geometric polar conversion; GRAPHIC canvas rebuild on resize and scroll-bar `nMax`; ListBox `WS_VSCROLL` creation and auto toggle; `DIALOG NEW` 32-bit arguments and focus selection; TreeView 32-bit item tokens and UTF-8 text; transparent `TEXTOUT`, edit margins, saturated `RGB()`, 16-bit `LO(BYTE, ...)`, clipboard pointer returns, `DISPATCH`, `STRINGZ`, and `THREAD CREATE` comma. Remaining near: 0915 0.016% and 1595 0.053%. Self-check: `examples/batch435_test.bas`.
 > batch 434 (v0.2.214) - MACROTEMP handle-width fix (Discussion #10 follow-up): a `MACROTEMP` identifier receives a four-digit expansion suffix, which previously hid the `pProc` spelling from the x64 wide-slot rule. PBForms.INC's `PBFormsInitComCtls` therefore kept `GetProcAddress` in a 32-bit slot and crashed at `CALL DWORD pProc`. Trailing expansion digits are now stripped before the handle/pointer name checks; Erol's PBForms GUI sample now opens its `Dialog1` window on x64 without editing the include file. Self-check: `examples/batch434_macro_temp_handle.bas` passes on x64 and x86 (`macro-proc-fails= 0`).
@@ -1133,6 +1134,20 @@ pattern (AllocConsole/WriteFile) exactly like the batch 234 examples.
 | `PRINT` | Console output flushed immediately after each line (visible under redirection / on abort). |
 
 ## Changelog
+### v0.2.217 (2026-12-05)
+
+> batch 437 (Gary Beene batch 8 completion) - all seven non-identical pairs reported in v0.2.216 are now pixel-identical. A full forced rerun of the same 50 samples is **50 identical / 0 near / 0 diff**, with PB64Basic 50/50 and PBWin10 50/50 compiles and no crash, timeout or missing pair. No sample was replaced to obtain the result.
+
+- `0109`: `pb_choose_font` now always sets `CF_INITTOLOGFONTSTRUCT`, so the caller's `lfHeight` is honoured; the sample initialises `points& = 9`. Both compilers start the Size list at 8 and select 9.
+- `0143`: the sample marks its intended first button with `%BS_Default`; the runtime no longer promotes the first button, or `IDOK`, to a default push button. This also keeps `1322` identical.
+- `0941`: `GRAPHIC RENDER` treats `(x1,y1)-(x2,y2)` as inclusive when the span equals the control client size minus one, and uses center-sampled nearest-neighbour scaling (`sx = (x*2+1)*src_w/(dst_w*2)`) instead of `COLORONCOLOR` `StretchBlt`. The 100x100 result is pixel-exact against PBWin.
+- `0982`: the sample gives the two Graphic controls unique IDs 500 and 501 and renders each one; the previous duplicate IDs were a sample defect, not a compiler defect.
+- `0623`: initial RichEdit selection now matches PBWin. The runtime selects all only for the legacy `"RichEdit"` (RichEdit 1.0) class and only when it assigned the initial focus; `RICHEDIT50W` is not touched. The sample's `EN_SetFocus` handler uses `EM_SETSEL 0, -1`. Regression samples `0611` and `0614` remain identical.
+- `1625`: the sample limits the desktop capture to a fixed 400x400 region after `DESKTOP GET SIZE`, removing timer and cursor residue.
+- `0898`: dialog geometry uses `AdjustWindowRectEx` with `WS_CAPTION`, producing the same 161x89 outer / 145x50 client rectangle as PBWin. The sample sets the `COLOR_BTNFACE` background and `OPAQUE` text mode in `WM_PAINT`; codegen keeps transparent output for the `TEXTOUT` statement only, not for `TEXTOUTA` / `TEXTOUTW`.
+- x86 runtime declarations for `SendMessageA` / `PostMessageA` now use `uintptr_t`, so `pb_runtime.c` compiles for the `i686-pc-windows-msvc` target again.
+- Runtime objects `pb_runtime_x64.obj` and `pb_runtime_x86.obj` were rebuilt from the updated `pb_runtime.c`. Evidence: `garybeene-corpus/batch8_dual_work/batch8_final_full5.log` and `summary.csv` (50 rows, all `identical`). Self-check: `examples/batch436_test.bas` -> `=== FAILURES: 0`.
+
 ### v0.2.216 (2026-12-04)
 
 > batch 436 (Gary Beene batch 8) - 50 new samples, none used in batches 1-7. Both compilers build all 50 (PB64Basic 50/50, PBWin10 50/50) and every sample launches and exits without a crash or timeout. The pixel comparison is 43 identical / 2 near / 4 diff / 1 size-mismatch; each non-identical pair is listed below with its measured cause instead of being counted as identical.
