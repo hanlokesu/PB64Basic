@@ -91,27 +91,39 @@ programs and `MSGBOX` in GUI programs, matching PBCC / PBWin behavior:
 
 | Source directive | `? "text"` compiles to |
 |------------------|------------------------|
-| **default (no directive)** | `PRINT "text"` (console — same as `#CONSOLE ON`) |
-| `#CONSOLE ON` | `PRINT "text"` |
+| **default (no directive)** | `MSGBOX "text"` (GUI subsystem, same as PB/Win 10) |
+| `#CONSOLE ON` | `CON.PRINT "text"` |
 | `#CONSOLE OFF` | `MSGBOX "text"` |
 | `#INCLUDE "win32api.inc"` or `"windows.inc"` | `MSGBOX "text"` (auto-detected) |
+| `#COMPILER PBCC` | `CON.PRINT "text"` |
+| `#COMPILER PBWIN` | `MSGBOX "text"` |
 | `#COMPILE EXE` / `DLL` / `SLL` | not used to decide (present in both PBCC and PBWin) |
 
-> **Default is `#CONSOLE ON`** — `?` prints to stdout unless you explicitly set
-> `#CONSOLE OFF` or include a Win32 GUI header.
+> **The default is the Windows GUI subsystem**, matching PowerBASIC 10 for
+> Windows: a `#COMPILE EXE` program with no console directive links PE
+> subsystem 2 (GUI), measured with PBWin 10 on this machine. `?` is therefore
+> `MSGBOX` by default.
 >
 > **Subsystem behavior:**
-> - `#CONSOLE ON` (default): the exe is linked as a **console** subsystem app,
->   so a CMD window appears at startup and `PRINT`/`?` output goes there.
-> - `#CONSOLE OFF`: the exe is linked as a **Windows GUI** subsystem app (no CMD
->   window). `MSGBOX`/`?` pop up dialogs. `PRINT` output is written to
->   `pb_debug.log` in the current directory (so you can still see debug output
->   without a console window).
+> - `#CONSOLE ON` (PB64Basic / PB/CC extension — PBWin 10 itself rejects it
+>   with `Error 418`): the exe is linked as a **console** subsystem app
+>   (subsystem 3), so a CMD window appears at startup and `PRINT`/`?` output
+>   goes there.
+> - `#CONSOLE OFF`, or no directive at all: the exe is linked as a **Windows
+>   GUI** subsystem app (subsystem 2, no CMD window). `MSGBOX`/`?` pop up
+>   dialogs. `PRINT` needs a console to write to; when the program has none
+>   (started from Explorer, or from a CMD window without an attached console),
+>   its output is discarded. Add `#CONSOLE ON` when you need console output.
+> - `--console` on the command line forces the console subsystem and overrides
+>   the source directive.
+>
+> The compiler now emits a warning at build time when a program contains
+> `PRINT` statements but is linked as a GUI EXE, so this is never silent.
 
 ```basic
-? "Hello"           ' default -> PRINT to console
-#CONSOLE OFF
-? "Hello"           ' -> MSGBOX popup
+? "Hello"           ' default -> MSGBOX popup (GUI subsystem)
+#CONSOLE ON
+? "Hello"           ' -> CON.PRINT to the console
 ```
 
 ### Diagnostics: know when your code is silently dropped
@@ -472,7 +484,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 438 (v0.2.218). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 439 (v0.2.219). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 439 (v0.2.219) - README subsystem claim corrected to GUI (subsystem 2); a GUI compile containing PRINT now warns at build time; #CONSOLE ON documented as a fork extension (PB/Win 10: Error 418).
 > batch 438 (v0.2.218) - STATIC labels now erase their own cell before every repaint: WM_CTLCOLORSTATIC answers with an OPAQUE solid brush in the dialog face colour instead of TRANSPARENT + NULL_BRUSH, so a label rewritten by a timer no longer keeps the previous digits on screen. Gary Beene sample 1595 (two labels on 250 ms timers) previously merged the accumulating strokes into solid black blobs and is now pixel-identical to PBWin10; the forced batch 7 rerun is 48 identical / 2 near (0915 0.016%, 1161 0.844%) and batch 8 is 50 identical. The comparison harness parks the foreground on a dummy window before capture, because the default button's dotted focus ring is a transient active-window artefact (PB64 inset 3 vs PBWin inset 4), not a rendering difference. Self-check: `examples/batch438_test.bas`.
 > batch 437 (v0.2.217) - Gary Beene batch 8 completion: the seven non-identical pairs from batch 436 were fixed (0109, 0143, 0941, 0982, 0623, 1625, 0898); full rerun is 50 identical / 0 near / 0 diff. Runtime x86 declarations fixed to `uintptr_t`; x64 and x86 runtime objects rebuilt. JK-IDE documentation page now uses a real JK-IDE 2.5 window screenshot instead of the wrong CHM image.
 > batch 436 (v0.2.216) - Gary Beene batch 8: 50 new samples, 50/50 compile and 50/50 run on both compilers, 43 identical / 2 near / 4 diff / 1 size-mismatch; the seven non-identical pairs are documented with measured causes, not reported as identical.
@@ -1205,7 +1218,16 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
-The current release is listed here. The complete history (309 releases) is in [CHANGELOG.md](CHANGELOG.md).
+The current release is listed here. The complete history (310 releases) is in [CHANGELOG.md](CHANGELOG.md).
+
+### v0.2.219 (2026-12-05)
+
+> batch 439 (v0.2.219) - the documented default subsystem now matches what the compiler has always emitted and what PB/Win 10 produces: a source with no `#COMPILE` / `#CONSOLE` directive becomes a Windows GUI EXE (PE subsystem 2), so `PRINT` has no console to write to. The README had claimed "default console" since the early fork. A GUI compile that contains `PRINT` now emits a build-time warning with the statement count and the two fixes, so the output loss is no longer silent. `#CONSOLE ON` is this fork's extension - PB/Win 10 rejects it with `Error 418 Statement expected` - and `--console` still overrides the source.
+
+- Docs (`README.md`, `?` shorthand): a bare `?` maps to `MSGBOX` (GUI, same as PB/Win 10), `#CONSOLE ON` maps to `CON.PRINT`, `#COMPILER PBCC` to `CON.PRINT` and `#COMPILER PBWIN` to `MSGBOX`. The paragraph now states the measured PB/Win 10 subsystem (2), records that `#CONSOLE ON` fails there with `Error 418`, and removes the old claim that `PRINT` is redirected to `pb_debug.log` when no console exists - the text is discarded.
+- Compiler (`pbcompiler/src/codegen.rs`): `Compiler` counts `PRINT` statements compiled while `console_mode` is false (`gui_print_count`) and, after the per-function warning pass, prints `[PB64Basic] WARNING: N PRINT statement(s) compiled into a Windows GUI EXE; there is no console to receive the output. Add "#CONSOLE ON" to the source (or pass --console) to link a console EXE.`
+- Evidence (Windows, clang/MSVC, x86_64-pc-windows-msvc): `plain.bas` (no directive, one `PRINT`) -> warning printed once, PE subsystem 2, runs with exit 0; `cons.bas` (`#CONSOLE ON`) -> no warning, subsystem 3; `plain.bas --console` -> no warning, subsystem 3. PB/Win 10 10.04 on the same no-directive source -> subsystem 2; the same source with `#CONSOLE ON` -> `Error 418 Statement expected` on that line.
+- Test: `examples/batch439_test.bas` builds through `#CONSOLE ON`, obtains `STD_OUTPUT_HANDLE` and runs the `PRINT` path to completion (`FAILURES: 0`).
 
 ### v0.2.218 (2026-12-05)
 

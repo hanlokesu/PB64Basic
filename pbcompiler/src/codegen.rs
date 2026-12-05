@@ -951,6 +951,16 @@ pub fn compile(
         );
     }
 
+    // PRINT inside a GUI-subsystem EXE has no console to write to.  This was
+    // the exact trap behind "the README said console, but my program printed
+    // nothing"; name it at build time instead of letting it look like a bug.
+    if compiler.gui_print_count > 0 {
+        eprintln!(
+            "[PB64Basic] WARNING: {} PRINT statement(s) compiled into a Windows GUI EXE; there is no console to receive the output. Add \"#CONSOLE ON\" to the source (or pass --console) to link a console EXE.",
+            compiler.gui_print_count
+        );
+    }
+
     let ir = compiler.module.emit();
 
     // Write .ll file
@@ -2203,6 +2213,10 @@ struct Compiler {
 
     // Unimplemented-statement warnings collected during codegen (name / line)
     warnings: Vec<String>,
+    // PRINT statements compiled while the PE subsystem is Windows GUI.  Such
+    // output has no console to reach (stdout is not connected in a GUI image),
+    // so the build reports it instead of losing it silently.
+    gui_print_count: usize,
     // Reachability queue for EXE builds: only PBMAIN and procedures it can
     // reach get their bodies compiled. Header sets such as Jose Roca's
     // WINAPI_III_107 define hundreds of unused GUI/COM wrappers; compiling
@@ -2527,6 +2541,7 @@ impl Compiler {
             pp_constants: HashMap::new(),
             enum_constants: HashMap::new(),
             warnings: Vec::new(),
+            gui_print_count: 0,
             pending_bodies: Vec::new(),
             queued_bodies: HashSet::new(),
             compiled_bodies: HashSet::new(),
@@ -31887,6 +31902,12 @@ impl Compiler {
     }
 
     fn compile_print(&mut self, fb: &mut FunctionBuilder, print_stmt: &PrintStmt) -> PbResult<()> {
+        // A GUI-subsystem image has no console attached: stdout is invalid, so
+        // PRINT output would disappear.  Count it so compile() can say so out
+        // loud instead of letting the statement look like a no-op at run time.
+        if !self.console_mode {
+            self.gui_print_count += 1;
+        }
         // PRINT AT row, col (fork extension): position the console cursor
         // before emitting the expression list.  Official PB has no PRINT AT;
         // LOCATE + PRINT is the standard equivalent.
