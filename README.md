@@ -1218,9 +1218,10 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
-### v0.2.220 (2026-12-05)
+### v0.2.221 (2026-12-06)
 
-> batch 440 (v0.2.220) - Gary Beene batch 9: 50 samples never used by batches 1-8. Both compilers compile 50/50 and 49/50 windows launch (0770 is a modal folder picker, compile-only). Pixel comparison: 42 identical, 2 near (0348 0.617%, 1130 0.745%), 2 differing (1110 animated sprites caught on different frames, 24.5%; 1218's two child-label OpenGL surfaces return blank to the grabber while a manual full-screen check shows both cubes), 1 size-mismatch (1351 reports TIX timings, so the digits differ by design) and 2 known failures kept visible rather than replaced: 0433 (Toolbar dynamic icons, exit 9) and 0556 (ListView subclass, 0xC0000005). Fixed: a literal 0 passed to a BYREF numeric parameter of a user Sub/Function was lowered to a null pointer, so OpenGL DrawScene(..., 0) crashed on first dereference; only external Win32 declarations now receive NULL. Self-check: examples/batch440_test.bas.
+> batch 441 (v0.2.221) - closes the two batch 9 leftovers without replacing samples. 0433 (Toolbar dynamic icons, originally reported as exit 9 with no window) was three stacked defects: the Cvl/CvD/CvCur runtime arguments were emitted as i32 while the runtime declares i64, so under x86 cdecl the stack slots merged (n = 0x0000000100000004) and the byte loop read an unmapped page (0xC0000005); a `Dim ... As Static` array whose upper bound is not a compile-time constant was baked to length zero, so the first `Bit Reset Mask(1)` raised Error 9; and all seven toolbar `DECLARE LIB` entries mixed I64 handles with I32 parameters instead of the C `long long` signature, shifting the x86 arguments by four bytes and turning the button text pointer into garbage. 0556 (ListView subclass) now launches without the COMCTL32 crash, shows both 100-row ListViews, and the synchronized scrolling path is verified with repeated WM_VSCROLL messages. Its mojibake column headers are a sample-side `%Unicode` + `AsciiZ` issue that PBWin 10 reproduces as well, not a PB64 regression. Verification: 0433 window with three toolbar icon colours and an icon-colour change after the Redraw click; 0452 wide toolbar rebuilt with 16 buttons; 0556 window plus synchronized-scroll screenshot. Self-check: examples/batch441_test.bas (cvl > 0 / mask = 254 / dyn = 7 / fails = 0).
+
 
 
 The current release is listed here. The complete history (310 releases) is in [CHANGELOG.md](CHANGELOG.md).

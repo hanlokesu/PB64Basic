@@ -5064,13 +5064,13 @@ impl Compiler {
             "pb_toolbar_add_button",
             &IrType::I64,
             &[
-                IrType::I64,
-                IrType::I32,
-                IrType::I32,
-                IrType::I32,
-                IrType::I32,
                 IrType::Ptr,
-                IrType::I32,
+                IrType::I64,
+                IrType::I64,
+                IrType::I64,
+                IrType::I64,
+                IrType::Ptr,
+                IrType::I64,
             ],
             false,
         );
@@ -5078,47 +5078,47 @@ impl Compiler {
             "pb_toolbar_add_separator",
             &IrType::I64,
             &[
+                IrType::Ptr,
                 IrType::I64,
-                IrType::I32,
-                IrType::I32,
-                IrType::I32,
-                IrType::I32,
+                IrType::I64,
+                IrType::I64,
+                IrType::I64,
             ],
             false,
         );
         self.module.declare_function(
             "pb_toolbar_delete_button",
             &IrType::I64,
-            &[IrType::I64, IrType::I32, IrType::I32, IrType::I32],
+            &[IrType::Ptr, IrType::I64, IrType::I64, IrType::I64],
             false,
         );
         self.module.declare_function(
             "pb_toolbar_get_state",
             &IrType::I64,
-            &[IrType::I64, IrType::I32, IrType::I32, IrType::I32],
+            &[IrType::Ptr, IrType::I64, IrType::I64, IrType::I64],
             false,
         );
         self.module.declare_function(
             "pb_toolbar_get_count",
             &IrType::I64,
-            &[IrType::I64, IrType::I32],
+            &[IrType::Ptr, IrType::I64],
             false,
         );
         self.module.declare_function(
             "pb_toolbar_set_imagelist",
             &IrType::I64,
-            &[IrType::I64, IrType::I32, IrType::I64, IrType::I32],
+            &[IrType::Ptr, IrType::I64, IrType::I64, IrType::I64],
             false,
         );
         self.module.declare_function(
             "pb_toolbar_set_state",
             &IrType::I64,
             &[
+                IrType::Ptr,
                 IrType::I64,
-                IrType::I32,
-                IrType::I32,
-                IrType::I32,
-                IrType::I32,
+                IrType::I64,
+                IrType::I64,
+                IrType::I64,
             ],
             false,
         );
@@ -16896,7 +16896,30 @@ impl Compiler {
         // it in the current frame, so every callback invocation got a fresh
         // zeroed array; a WNDPROC that loaded DIB pointers in WM_CREATE then
         // saw garbage in WM_PAINT (Apollo11, discussion #10).
-        if dim.scope == DimScope::Static && dim.is_array && !dim.bounds.is_empty() {
+        // A STATIC array whose bounds are not compile-time constants (e.g.
+        // `DIM Mask(1 TO w*h/8) AS STATIC BYTE`) cannot be laid out in module
+        // storage: eval_const_expr() would fall back to upper=0 and bake a
+        // zero-length array, so every element access raised Error 9.  Register
+        // the heap-backed descriptor used by dynamic arrays instead and let the
+        // DIM path below dimension it at run time.
+        let static_fixed = dim.scope == DimScope::Static
+            && dim.is_array
+            && !dim.bounds.is_empty()
+            && dim.bounds.iter().all(|b| {
+                Self::eval_const_expr(&b.lower).is_ok() && Self::eval_const_expr(&b.upper).is_ok()
+            });
+        if dim.scope == DimScope::Static && dim.is_array && !dim.bounds.is_empty() && !static_fixed
+        {
+            let vd = VarDecl {
+                name: dim.name.clone(),
+                pb_type: dim.pb_type.clone(),
+                is_array: true,
+                line: dim.line,
+            };
+            self.declare_static_dynamic_array(&vd);
+        }
+
+        if static_fixed {
             let global_name = match &self.current_fn_name {
                 Some(fn_name) => format!("__static_{}_{}", fn_name, name),
                 None => format!("__static_{}", name),
@@ -24722,10 +24745,19 @@ impl Compiler {
                     let style = self.compile_expr(fb, &call.args[4])?;
                     let text = self.compile_expr(fb, &call.args[5])?;
                     let at = self.compile_expr(fb, &call.args[6])?;
+                    // Match the C ABI (void* + five long long + char* + long
+                    // long).  Passing raw i32 values here shifted every later
+                    // argument by four bytes and made the text pointer garbage.
+                    let hw = fb.inttoptr(&a);
+                    let id = self.to_i64(fb, &b);
+                    let img = self.to_i64(fb, &image);
+                    let cmdid = self.to_i64(fb, &cmd);
+                    let st = self.to_i64(fb, &style);
+                    let atpos = self.to_i64(fb, &at);
                     fb.call(
                         &IrType::I64,
                         "pb_toolbar_add_button",
-                        &[a, b, image, cmd, style, text, at],
+                        &[hw, id, img, cmdid, st, text, atpos],
                     );
                     // Optional CALL callback -> register it on the toolbar
                     if let Expr::Variable(name) = &call.args[7] {
@@ -24764,10 +24796,15 @@ impl Compiler {
                     let size = self.compile_expr(fb, &call.args[2])?;
                     let cmd = self.compile_expr(fb, &call.args[3])?;
                     let at = self.compile_expr(fb, &call.args[4])?;
+                    let hw = fb.inttoptr(&a);
+                    let id = self.to_i64(fb, &b);
+                    let sz = self.to_i64(fb, &size);
+                    let cmdid = self.to_i64(fb, &cmd);
+                    let atpos = self.to_i64(fb, &at);
                     fb.call(
                         &IrType::I64,
                         "pb_toolbar_add_separator",
-                        &[a, b, size, cmd, at],
+                        &[hw, id, sz, cmdid, atpos],
                     );
                 }
                 return Ok(());
@@ -24788,11 +24825,11 @@ impl Compiler {
                     let b = self.compile_expr(fb, &call.args[1])?;
                     let item = self.compile_expr(fb, &call.args[2])?;
                     let bycmd = self.compile_expr(fb, &call.args[3])?;
-                    fb.call(
-                        &IrType::I64,
-                        "pb_toolbar_delete_button",
-                        &[a, b, item, bycmd],
-                    );
+                    let hw = fb.inttoptr(&a);
+                    let id = self.to_i64(fb, &b);
+                    let it = self.to_i64(fb, &item);
+                    let bc = self.to_i64(fb, &bycmd);
+                    fb.call(&IrType::I64, "pb_toolbar_delete_button", &[hw, id, it, bc]);
                 }
                 return Ok(());
             }
@@ -24812,7 +24849,11 @@ impl Compiler {
                     let b = self.compile_expr(fb, &call.args[1])?;
                     let item = self.compile_expr(fb, &call.args[2])?;
                     let bycmd = self.compile_expr(fb, &call.args[4])?;
-                    let val = fb.call(&IrType::I64, "pb_toolbar_get_state", &[a, b, item, bycmd]);
+                    let hw = fb.inttoptr(&a);
+                    let id = self.to_i64(fb, &b);
+                    let it = self.to_i64(fb, &item);
+                    let bc = self.to_i64(fb, &bycmd);
+                    let val = fb.call(&IrType::I64, "pb_toolbar_get_state", &[hw, id, it, bc]);
                     if let Some((ptr, ty, pty)) = self.lvalue_ptr(fb, &call.args[3]) {
                         let vv = self.convert_value(fb, &val, &ty, &pty);
                         fb.store(&vv, &ptr);
@@ -24834,7 +24875,9 @@ impl Compiler {
                 if call.args.len() >= 4 {
                     let a = self.compile_expr(fb, &call.args[0])?;
                     let b = self.compile_expr(fb, &call.args[1])?;
-                    let val = fb.call(&IrType::I64, "pb_toolbar_get_count", &[a, b]);
+                    let hw = fb.inttoptr(&a);
+                    let id = self.to_i64(fb, &b);
+                    let val = fb.call(&IrType::I64, "pb_toolbar_get_count", &[hw, id]);
                     if let Some((ptr, ty, pty)) = self.lvalue_ptr(fb, &call.args[2]) {
                         let vv = self.convert_value(fb, &val, &ty, &pty);
                         fb.store(&vv, &ptr);
@@ -24858,11 +24901,11 @@ impl Compiler {
                     let b = self.compile_expr(fb, &call.args[1])?;
                     let hlst = self.compile_expr(fb, &call.args[2])?;
                     let ltype = self.compile_expr(fb, &call.args[3])?;
-                    fb.call(
-                        &IrType::I64,
-                        "pb_toolbar_set_imagelist",
-                        &[a, b, hlst, ltype],
-                    );
+                    let hw = fb.inttoptr(&a);
+                    let id = self.to_i64(fb, &b);
+                    let hl = self.to_i64(fb, &hlst);
+                    let lt = self.to_i64(fb, &ltype);
+                    fb.call(&IrType::I64, "pb_toolbar_set_imagelist", &[hw, id, hl, lt]);
                 }
                 return Ok(());
             }
@@ -24883,11 +24926,12 @@ impl Compiler {
                     let item = self.compile_expr(fb, &call.args[2])?;
                     let state = self.compile_expr(fb, &call.args[3])?;
                     let bycmd = self.compile_expr(fb, &call.args[4])?;
-                    fb.call(
-                        &IrType::I64,
-                        "pb_toolbar_set_state",
-                        &[a, b, item, state, bycmd],
-                    );
+                    let hw = fb.inttoptr(&a);
+                    let id = self.to_i64(fb, &b);
+                    let it = self.to_i64(fb, &item);
+                    let stv = self.to_i64(fb, &state);
+                    let bc = self.to_i64(fb, &bycmd);
+                    fb.call(&IrType::I64, "pb_toolbar_set_state", &[hw, id, it, stv, bc]);
                 }
                 return Ok(());
             }
@@ -38906,12 +38950,15 @@ impl Compiler {
             let o = self.compile_expr(fb, &args[1])?;
             self.to_i64(fb, &o)
         } else {
-            fb.const_i32(1)
+            fb.const_i64(1)
         };
+        // The runtime ABI is (char*, long long, long long, long long). Passing
+        // i32 constants here corrupts the x86 cdecl stack: n and mode pack into
+        // one 8-byte slot and the loop reads past the BSTR (0xC0000005).
         Ok(fb.call(
             &IrType::I64,
             "pb_cv_int",
-            &[sval, off, fb.const_i32(n), fb.const_i32(mode)],
+            &[sval, off, fb.const_i64(n), fb.const_i64(mode)],
         ))
     }
     fn builtin_cv_dbl(
@@ -38929,9 +38976,9 @@ impl Compiler {
             let o = self.compile_expr(fb, &args[1])?;
             self.to_i64(fb, &o)
         } else {
-            fb.const_i32(1)
+            fb.const_i64(1)
         };
-        Ok(fb.call(&IrType::Double, "pb_cv_dbl", &[sval, off, fb.const_i32(n)]))
+        Ok(fb.call(&IrType::Double, "pb_cv_dbl", &[sval, off, fb.const_i64(n)]))
     }
     // Batch 283: CVCUR$ / CVCUX$ — read an 8-byte CURRENCY fixed-point int
     // back as a double (PBWin: CURRENCY scaled by 10000 / 100).
@@ -38949,13 +38996,13 @@ impl Compiler {
             let o = self.compile_expr(fb, &args[1])?;
             self.to_i64(fb, &o)
         } else {
-            fb.const_i32(1)
+            fb.const_i64(1)
         };
         let scale = if name == "CVCUR" { 10000 } else { 100 };
         Ok(fb.call(
             &IrType::Double,
             "pb_cv_cur",
-            &[sval, off, fb.const_i32(scale)],
+            &[sval, off, fb.const_i64(scale)],
         ))
     }
 
