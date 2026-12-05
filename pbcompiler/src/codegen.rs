@@ -30862,7 +30862,7 @@ impl Compiler {
                             let ptr_name = self.ensure_variable_ptr(fb, &norm, vname)?;
                             compiled.push(Val::new(ptr_name, IrType::Ptr));
                         }
-                        Expr::IntegerLit(n) if *n == 0 => {
+                        Expr::IntegerLit(n) if *n == 0 && func_info.is_external => {
                             // A BYREF pointer parameter passed a literal 0 is the
                             // Win32 NULL convention (lpOverlapped,
                             // lpSecurityAttributes, ...).  Storing the zero in a
@@ -30870,6 +30870,14 @@ impl Compiler {
                             // callee a non-NULL pointer to a zeroed struct, which
                             // it dereferences as a real structure (silent no-op or
                             // 0xC0000005).  Pass the null pointer directly instead.
+                            //
+                            // This convention is only valid for DECLARE LIB
+                            // (external Win32) prototypes.  A user procedure with
+                            // a BYREF numeric parameter must receive the address
+                            // of a real zero value: batch 9 OpenGL samples call
+                            // `DrawScene 1,1,0` where the third parameter is
+                            // `BYREF dz AS SINGLE`, and the old unconditional null
+                            // made the callee execute `anglez + *NULL` (0xC0000005).
                             compiled.push(fb.const_null_ptr());
                         }
                         Expr::ArrayAccess(n, _) | Expr::FunctionCall(n, _)

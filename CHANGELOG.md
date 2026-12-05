@@ -4,6 +4,9 @@ Complete release history for PB64Basic, newest first.
 
 The first entry is also shown in the [README](README.md#changelog).
 
+### v0.2.220 (2026-12-05)
+
+> batch 440 (v0.2.220) - Gary Beene batch 9: 50 samples never used by batches 1-8. Both compilers compile 50/50 and 49/50 windows launch (0770 is a modal folder picker, compile-only). Pixel comparison: 42 identical, 2 near (0348 0.617%, 1130 0.745%), 2 differing (1110 animated sprites caught on different frames, 24.5%; 1218's two child-label OpenGL surfaces return blank to the grabber while a manual full-screen check shows both cubes), 1 size-mismatch (1351 reports TIX timings, so the digits differ by design) and 2 known failures kept visible rather than replaced: 0433 (Toolbar dynamic icons, exit 9) and 0556 (ListView subclass, 0xC0000005). Fixed: a literal 0 passed to a BYREF numeric parameter of a user Sub/Function was lowered to a null pointer, so OpenGL DrawScene(..., 0) crashed on first dereference; only external Win32 declarations now receive NULL. Self-check: examples/batch440_test.bas.
 ### v0.2.219 (2026-12-05)
 
 > batch 439 (v0.2.219) - the documented default subsystem now matches what the compiler has always emitted and what PB/Win 10 produces: a source with no `#COMPILE` / `#CONSOLE` directive becomes a Windows GUI EXE (PE subsystem 2), so `PRINT` has no console to write to. The README had claimed "default console" since the early fork. A GUI compile that contains `PRINT` now emits a build-time warning with the statement count and the two fixes, so the output loss is no longer silent. `#CONSOLE ON` is this fork's extension - PB/Win 10 rejects it with `Error 418 Statement expected` - and `--console` still overrides the source.
