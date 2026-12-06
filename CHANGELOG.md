@@ -4,6 +4,12 @@ Complete release history for PB64Basic, newest first.
 
 The first entry is also shown in the [README](README.md#changelog).
 
+### v0.2.232 (2026-12-07)
+
+> Setup can add a second JK-IDE copy without touching an existing install (batch 450; no compiler language change). When several installs are found, the prompt now accepts `0` or `N` to download a separate copy; a single install asks `Use this JK-IDE? [Y], N = install a new copy`. Choosing a number still adds the Compilers menu to that existing install in place. Extraction refuses to overwrite a folder that already contains `jk-ide.exe`, so a working IDE is never replaced by accident.
+
+> Verification: the menu branches were exercised with `0`, `2` and `N`; `jkide\README-jkide.md` documents both paths. `VERSION$()` reports v0.2.232; `examples\batch450_test.bas`. No compiler source or coverage changed.
+
 ### v0.2.231 (2026-12-07)
 
 > Corrects the v0.2.230 setup flag (batch 449; no compiler language change). `ReloadFilesAtStartup` stays `0`: JK-IDE still restores its `[File set]` tabs, while `0` avoids forcing a reload of files changed by an external build. The non-functional addon startup timer call was removed. The compile/run fixes from v0.2.230 are unchanged: `ShellExecuteA` instead of the 255-character `SHELL`, and the empty-editor save guard.

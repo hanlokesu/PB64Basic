@@ -89,11 +89,17 @@ if "%JKIDE_COUNT%"=="0" goto :jk_not_found
 if "%JKIDE_COUNT%"=="1" goto :jk_pick_one
 
 rem Several installs: list them, best first, and let the user choose.
+rem Option 0 installs a separate JK-IDE copy instead of modifying an
+rem existing one. This is deliberate: an existing working IDE must never be
+rem overwritten just because setup was re-run.
 echo Multiple JK-IDE installations were found:
 "%SystemRoot%\System32\findstr.exe" /n "^" "%JK_TMP%"
+echo   0 = install a NEW JK-IDE copy (leave the installs above untouched)
 set "JK_PICK="
-set /p "JK_PICK=Which one should be used? [1]: "
+set /p "JK_PICK=Which one should be used? [1], 0 = new install: "
 if not defined JK_PICK set "JK_PICK=1"
+if "%JK_PICK%"=="0" goto :jk_new_install
+if /I "%JK_PICK%"=="N" goto :jk_new_install
 for /f "delims=0123456789" %%A in ("%JK_PICK%") do set "JK_PICK=1"
 set /a JK_SKIP=JK_PICK-1
 if %JK_SKIP% LSS 1 set "JK_SKIP=0"
@@ -116,6 +122,10 @@ goto :jkdir_ok
 
 :jk_pick_one
 set /p "JKIDE_DIR=" < "%JK_TMP%"
+echo Found: %JKIDE_DIR%
+set "JK_ONE="
+set /p "JK_ONE=Use this JK-IDE? [Y], N = install a new copy: "
+if /I "%JK_ONE%"=="N" goto :jk_new_install
 del "%JK_TMP%" >nul 2>nul
 if not defined JKIDE_DIR goto :jk_ask_dir
 if not exist "%JKIDE_DIR%\jk-ide.exe" goto :jk_ask_dir
@@ -132,8 +142,10 @@ if exist "%JKIDE_DIR%\jk-ide.exe" goto :jkdir_ok
 echo [WARN] jk-ide.exe not found in "%JKIDE_DIR%".
 set "JKIDE_DIR="
 goto :jk_dl
+:jk_new_install
+del "%JK_TMP%" >nul 2>nul
 :jk_dl
-set /p "JKDO2=JK-IDE not found. Auto-download it from the author official site (~43 MB)? (Y/N): "
+set /p "JKDO2=Download a new JK-IDE copy from the author official site (~43 MB)? (Y/N): "
 if /I not "%JKDO2%"=="Y" goto :jkdir_manual
 echo Downloading jkb.zip from the author official Dropbox (Juergen Kuehlwein)...
 set "JKDL=%TEMP%\jkb_download.zip"
@@ -146,6 +158,16 @@ if not exist "%JKDL%" (
 )
 set /p "JKIDE_DIR=Extract JK-IDE to which folder? (Enter = C:\JK-IDE): "
 if "%JKIDE_DIR%"=="" set "JKIDE_DIR=C:\JK-IDE"
+if not exist "%JKIDE_DIR%\jk-ide.exe" goto :jk_extract_ok
+echo [WARN] "%JKIDE_DIR%" already contains jk-ide.exe.
+echo [WARN] Refusing to overwrite an existing install. Choose a new folder.
+set /p "JKIDE_DIR=New folder for the second copy (Enter = skip): "
+if "%JKIDE_DIR%"=="" goto :skip_jk
+if exist "%JKIDE_DIR%\jk-ide.exe" (
+    echo [ERROR] That folder also contains jk-ide.exe - skipping.
+    goto :skip_jk
+)
+:jk_extract_ok
 if not exist "%JKIDE_DIR%" mkdir "%JKIDE_DIR%"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; try { Expand-Archive -LiteralPath $env:JKDL -DestinationPath $env:JKIDE_DIR -Force } catch { exit 1 }"
 set "JKFOUND="

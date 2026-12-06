@@ -36,10 +36,16 @@ Then one of two things happens:
 * **JK-IDE already installed** (typical `C:\PBWin10\JK-IDE` or
   `%ProgramFiles(x86)%\JK-IDE`): it is detected automatically and the addon
   is installed into it.
-* **JK-IDE not found**: the setup asks *"Auto-download it from the author
-  official site (~43 MB)? (Y/N)"*.
+* **Several JK-IDE installs found**: setup lists every folder that contains
+  `jk-ide.exe`, best first, and asks which one to use. Enter a number to add
+  the Compilers menu to that existing install. Enter `0` (or `N`) to leave all
+  existing installs untouched and download a separate copy instead.
+* **JK-IDE not found**: the setup asks *"Download a new JK-IDE copy from the
+  author official site (~43 MB)? (Y/N)"*.
   * `Y` - downloads `jkb.zip` from the author's official Dropbox, asks where
     to unpack it (Enter = `C:\JK-IDE`), extracts and installs the addon.
+    An existing folder that already contains `jk-ide.exe` is refused; enter a
+    new empty folder for the second copy.
   * `N` - you are asked for the folder that contains `jk-ide.exe`
     (Enter alone = skip the integration).
 
