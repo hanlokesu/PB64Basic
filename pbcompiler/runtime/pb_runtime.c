@@ -21972,8 +21972,19 @@ static void pb_dispatch_init(void* hDlg) {
     {
         void* focus = GetFocus();
         if (!focus || (focus != hDlg && GetParent(focus) != hDlg)) {
-            void* first = GetNextDlgTabItem(hDlg, 0, 0);
-            if (first) SetFocus(first);
+            /* A CONTROL SET FOCUS issued inside WM_INITDIALOG (0348's third
+               ComboBox) must win over the automatic first-tab-stop choice.
+               Giving the first control focus first and then moving it to the
+               remembered one made the first ComboBox lose its selected-text
+               highlight, while PBWin never focuses it at all. */
+            void* remembered = pb_lastfocus_get(hDlg);
+            if (remembered && IsWindow(remembered) &&
+                GetParent(remembered) == hDlg) {
+                SetFocus(remembered);
+            } else {
+                void* first = GetNextDlgTabItem(hDlg, 0, 0);
+                if (first) SetFocus(first);
+            }
         }
     }
     pb_listbox_auto_vscroll(hDlg);

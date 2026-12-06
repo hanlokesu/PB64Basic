@@ -2899,6 +2899,11 @@ impl Compiler {
             // custom-draw colours were written past the structure.
             "DWITEMSPEC",
             "LITEMLPARAM",
+            // WinGDI.inc declares BITMAP.bmBits AS DWORD with a `' LPVOID`
+            // comment.  On x64 the SDK BITMAP is 32 bytes with bmBits at +24;
+            // leaving it 4 bytes made SIZEOF(BITMAP)=24 so GetObjectA returned
+            // 0 and 1130 showed "00" instead of the 1x1 default bitmap "11".
+            "BMBITS",
         ];
         if EXACT.contains(&n.as_str()) {
             return true;
@@ -2955,9 +2960,24 @@ impl Compiler {
     /// alignment: PBWin's `TYPE` default is byte packing for the 32-bit ABI,
     /// but user32/comctl32 read the x64 layout with natural 8-byte boundaries.
     fn type_needs_win64_native(&self, td: &TypeDecl) -> bool {
+        fn needs(pb: &PbType, name: &str) -> bool {
+            // WinAPI structures routinely spell pointer members as PB strings
+            // (`WSTRINGZ PTR pszText`) rather than LONG/DWORD.  In x64 those
+            // occupy 8 bytes and must land on an 8-byte boundary; byte-packed
+            // PBWin layout put LVCOLUMN.pszText at +12, so comctl32 read a
+            // misaligned pointer and faulted in LVM_INSERTCOLUMN (0556).
+            let n = normalize_name(name);
+            match pb {
+                PbType::Pointer(_) | PbType::Interface(_) => true,
+                PbType::WString | PbType::String => {
+                    n.starts_with("PSZ") || n.starts_with("LP") || n.ends_with("TEXT")
+                }
+                PbType::Long | PbType::Dword => Compiler::is_win64_pointer_field_name(name),
+                _ => false,
+            }
+        }
         fn field_needs(f: &TypeField) -> bool {
-            matches!(f.pb_type, PbType::Long | PbType::Dword)
-                && Compiler::is_win64_pointer_field_name(&f.name)
+            needs(&f.pb_type, &f.name)
         }
         for f in &td.fields {
             if field_needs(f) {
@@ -2965,10 +2985,7 @@ impl Compiler {
             }
             if let Some(nested) = &f.nested {
                 if let Some(layout) = self.type_layouts.get(&normalize_name(nested)) {
-                    if layout.fields.iter().any(|m| {
-                        matches!(m.pb_type, PbType::Long | PbType::Dword)
-                            && Self::is_win64_pointer_field_name(&m.name)
-                    }) {
+                    if layout.fields.iter().any(|m| needs(&m.pb_type, &m.name)) {
                         return true;
                     }
                 }
@@ -18126,9 +18143,27 @@ impl Compiler {
                 let hv = self.compile_expr(fb, &call.args[0])?;
                 let hh = self.convert_value(fb, &hv, &IrType::I64, &PbType::Quad);
                 let iv = self.compile_expr(fb, &call.args[1])?;
-                let ii = self.convert_value(fb, &iv, &IrType::I64, &PbType::Quad);
-                let idx = fb.call(&IrType::I32, "pb_imagelist_add_icon", &[hh, ii]);
-                self.store_imagelist_add_result(fb, call, &idx, 2)?;
+                // The documented ICON form accepts an icon *name* as well as
+                // an HICON (`IMAGELIST ADD ICON hLst, "mos001"`).  Gary Beene's
+                // sprite sample builds the name at run time ("mos" + Format$),
+                // so the parser cannot rewrite it to _FILE; passing the char
+                // pointer as HICON made ReplaceIcon fail and the sprites drew
+                // as black squares (1110).
+                let is_string = matches!(
+                    self.expr_pb_type(&call.args[1]),
+                    Some(PbType::String)
+                        | Some(PbType::WString)
+                        | Some(PbType::FixedString(_))
+                        | Some(PbType::FixedWString(_, _))
+                ) || matches!(iv.ty, IrType::Ptr);
+                if is_string {
+                    let idx = fb.call(&IrType::I32, "pb_imagelist_add_icon_file", &[hh, iv]);
+                    self.store_imagelist_add_result(fb, call, &idx, 2)?;
+                } else {
+                    let ii = self.convert_value(fb, &iv, &IrType::I64, &PbType::Quad);
+                    let idx = fb.call(&IrType::I32, "pb_imagelist_add_icon", &[hh, ii]);
+                    self.store_imagelist_add_result(fb, call, &idx, 2)?;
+                }
             }
             "IMAGELIST_ADD_ICON_FILE" => {
                 // args: hLst, Icn$, has_to [, to]

@@ -845,12 +845,27 @@ fn compile_file(
             let has_strings = !preprocessor.string_resources().is_empty();
             let has_manifest = !preprocessor.manifests().is_empty();
             let has_version = !preprocessor.version_info().strings.is_empty();
-            let has_res_files = !preprocessor.res_files().is_empty();
+            let mut res_files = preprocessor.res_files().to_vec();
+            // PBWin automatically uses the snippet library that sits next to
+            // the .bas (Gary Beene's samples ship gbsnippets.pbr and load
+            // icons by name, e.g. ImageList Add Icon "mos001").  PB64 only
+            // embedded explicitly listed #RESOURCE PBR files, so those icons
+            // were missing and GRAPHIC IMAGELIST painted black squares (1110).
+            if let Some(parent) = path.parent() {
+                let snippet = parent.join("gbsnippets.pbr");
+                if snippet.is_file() && !res_files.iter().any(|e| e.path == snippet) {
+                    res_files.push(pb::preprocessor::ResFileEntry {
+                        path: snippet,
+                        is_pbr: true,
+                    });
+                }
+            }
+            let has_res_files = !res_files.is_empty();
             if has_icons {
                 embed_resources(&exe_path, preprocessor.resources());
             }
             if has_res_files {
-                embed_res_files(&exe_path, preprocessor.res_files());
+                embed_res_files(&exe_path, &res_files);
             }
             if has_raw {
                 embed_raw_resources(&exe_path, preprocessor.raw_resources());
