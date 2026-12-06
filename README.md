@@ -525,7 +525,7 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 447 (v0.2.229). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 448 (v0.2.230). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
 > batch 447 (v0.2.229) - setup.bat now copies User_Exit.bas and sets ReloadFilesAtStartup=0 in JK-IDE.ini; the v0.2.228 session restore and the port-first addon are installed by setup, not by hand.
 > batch 446 (v0.2.228) - JK-IDE 2.5 addon: saves every open editor tab to `%LOCALAPPDATA%\JK-IDE\session.txt` on main-window close and restores them on the next start; native `ReloadFilesAtStartup` stays disabled, so `File modified externally` is not used. JK-IDE 2.5 still shows its stock `Error #70` before the addon loads; click OK once.
 > batch 445 (v0.2.226) - command-line port tool is now a stand-alone pbabi64.exe built with PyInstaller; compile.bat and build_mydll.bat prefer it and fall back to Python only in source checkouts; the package includes both exe and .py.
@@ -1283,6 +1283,11 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
+### v0.2.230 (2026-12-07)
+
+> JK-IDE 2.5 compile/run and setup fix (batch 448; no compiler language change) - `JK_RunCompiledExe` now uses `ShellExecuteA` instead of `SHELL`, so the 255-character command limit no longer truncates long sample paths (the `...\0127_File_Fold` error). `JK_CompileAndRun` checks the active editor length and refuses to save an empty editor over a non-empty source file. `setup.bat` copies `User_Setup.bas`, `User_Code.bas` and `User_Exit.bas`, keeps `Pb64PortEnabled=1`, and sets `ReloadFilesAtStartup=1` so JK-IDE restores its own file set at startup. A file changed by an external build can still raise `File modified externally`; answer No once.
+
+> Verification: the addon `Userdll.dll` builds with PBWin10 and was deployed; `0127_File_Folder_Browser_I.bas` compiles to `_x64.exe` and the exe starts; the old `SHELL` truncation is gone. `VERSION$()` reports v0.2.230; `examples\batch448_test.bas` is the self-check. No compiler source or statement coverage changed.
 ### v0.2.229 (2026-12-07)
 
 > JK-IDE setup now installs the complete addon (batch 447; no compiler language change) - `setup.bat` copies `User_Exit.bas` with the other addon sources and sets `ReloadFilesAtStartup=0` in `JK-IDE.ini` automatically. A fresh install gets the same session save/restore and port-first build behaviour as the tested machine, with no manual file edits or INI changes.

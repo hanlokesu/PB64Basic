@@ -11,7 +11,7 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
         continue
     }
     if ($section -ieq 'Editor options' -and $lines[$i] -match '^\s*ReloadFilesAtStartup\s*=') {
-        $lines[$i] = 'ReloadFilesAtStartup=0'
+        $lines[$i] = 'ReloadFilesAtStartup=1'
         $found = $true
         break
     }
@@ -19,7 +19,7 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
 if (-not $found) {
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match '^\s*\[Editor options\]\s*$') {
-            $lines.Insert($i + 1, 'ReloadFilesAtStartup=0')
+            $lines.Insert($i + 1, 'ReloadFilesAtStartup=1')
             $found = $true
             break
         }

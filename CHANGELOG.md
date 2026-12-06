@@ -4,6 +4,11 @@ Complete release history for PB64Basic, newest first.
 
 The first entry is also shown in the [README](README.md#changelog).
 
+### v0.2.230 (2026-12-07)
+
+> JK-IDE 2.5 compile/run and setup fix (batch 448; no compiler language change) - `JK_RunCompiledExe` now uses `ShellExecuteA` instead of `SHELL`, so the 255-character command limit no longer truncates long sample paths (the `...\0127_File_Fold` error). `JK_CompileAndRun` checks the active editor length and refuses to save an empty editor over a non-empty source file. `setup.bat` copies `User_Setup.bas`, `User_Code.bas` and `User_Exit.bas`, keeps `Pb64PortEnabled=1`, and sets `ReloadFilesAtStartup=1` so JK-IDE restores its own file set at startup. A file changed by an external build can still raise `File modified externally`; answer No once.
+
+> Verification: the addon `Userdll.dll` builds with PBWin10 and was deployed; `0127_File_Folder_Browser_I.bas` compiles to `_x64.exe` and the exe starts; the old `SHELL` truncation is gone. `VERSION$()` reports v0.2.230; `examples\batch448_test.bas` is the self-check. No compiler source or statement coverage changed.
 ### v0.2.229 (2026-12-07)
 
 > JK-IDE setup now installs the complete addon (batch 447; no compiler language change) - `setup.bat` copies `User_Exit.bas` with the other addon sources and sets `ReloadFilesAtStartup=0` in `JK-IDE.ini` automatically. A fresh install gets the same session save/restore and port-first build behaviour as the tested machine, with no manual file edits or INI changes.

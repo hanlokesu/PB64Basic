@@ -301,6 +301,28 @@ FUNCTION JK_EditorScintilla() AS DWORD
   LOOP
 END FUNCTION
 
+FUNCTION JK_ActiveEditorLength() AS LONG
+' Text length of the ACTIVE MDI child's Scintilla editor.  Used before a
+' compile-and-run save: if the editor is empty but the disk file is not,
+' saving would truncate a good source file.  In that case compile the disk
+' copy instead of saving (HAN 2026-12-07).
+  LOCAL hMDI AS DWORD, hChild AS DWORD, hSci AS DWORD
+  LOCAL cls AS ASCIIZ * 64
+  hMDI = @hw.mdi
+  IF hMDI = 0 THEN EXIT FUNCTION
+  hChild = SendMessage(hMDI, %WM_MDIGETACTIVE, 0, 0)
+  IF hChild = 0 THEN EXIT FUNCTION
+  hSci = GetWindow(hChild, %GW_CHILD)
+  DO WHILE hSci
+    GetClassName hSci, cls, 64
+    IF UCASE$(cls) = "SCINTILLA" THEN
+      FUNCTION = SendMessage(hSci, %SCI_GETLENGTH, 0, 0)
+      EXIT FUNCTION
+    END IF
+    hSci = GetWindow(hSci, %GW_HWNDNEXT)
+  LOOP
+END FUNCTION
+
 ' ---- hover error tooltip (native yellow) - HAN 2026-11-01 ----
 
 TYPE JK_SCN
@@ -764,6 +786,10 @@ END FUNCTION
 
 SUB JK_RunCompiledExe(BYVAL exePath AS STRING)
   LOCAL exeDir AS STRING
+  LOCAL zOp AS ASCIIZ * 16
+  LOCAL zFile AS ASCIIZ * 1024
+  LOCAL zPar AS ASCIIZ * 4
+  LOCAL zDir AS ASCIIZ * 1024
   IF ISFILE(exePath) THEN
     JK_SendOutput "Compile OK - starting: " + exePath, &HFF00
     exeDir = exePath
@@ -771,7 +797,14 @@ SUB JK_RunCompiledExe(BYVAL exePath AS STRING)
       exeDir = MID$(exeDir, INSTR(exeDir, "\") + 1)
     LOOP
     exeDir = LEFT$(exePath, LEN(exePath) - LEN(exeDir))
-    SHELL "cmd.exe /c cd /d " + CHR$(34) + exeDir + CHR$(34) + " && start """" " + CHR$(34) + exePath + CHR$(34)
+    ' SHELL is limited to 255 characters; a deep source path makes the command
+    ' longer than that, truncating the exe path (e.g. ...\0127_File_Fold) and
+    ' producing "Windows cannot find ...".  ShellExecuteA has no such limit and
+    ' also lets us set the working directory explicitly.
+    zOp = "open" : zFile = exePath : zPar = "" : zDir = exeDir
+    IF ShellExecuteA(0, zOp, zFile, zPar, zDir, %SW_SHOW) <= 32 THEN
+      JK_SendOutput "Launch failed: " + exePath, &HFF
+    END IF
   ELSE
     JK_SendOutput "Compile OK but executable not found: " + exePath, &HFF
   END IF
@@ -913,6 +946,7 @@ FUNCTION JK_CompileAndRun(BYVAL which AS LONG) AS LONG
   LOCAL f AS STRING, stem AS STRING, exePath AS STRING, wd AS STRING, srcDir AS STRING
   LOCAL cds AS COPYDATASTRUCT
   LOCAL fp AS ASCIIZ * 1024
+  LOCAL edLen AS LONG
   f = JK_ActiveFile$()
   IF ISFALSE ISFILE(f) THEN f = JK_ResolveActiveFile$(f)
   IF LEN(f) = 0 THEN
@@ -923,12 +957,20 @@ FUNCTION JK_CompileAndRun(BYVAL which AS LONG) AS LONG
 
   ' --- save the active file to disk FIRST: the compile below reads the .bas
   '     from disk, so an unsaved edit in the editor would otherwise compile
-  '     STALE bytes and run a program the user already changed (HAN 2026-11-01) ---
-  fp = f
-  cds.dwData = %JKIDE_Save
-  cds.cbData = LEN(fp) + 1
-  cds.lpData = VARPTR(fp)
-  IF @hw.main > 0 THEN SendMessage @hw.main, %WM_COPYDATA, LEN(cds), VARPTR(cds)
+  '     STALE bytes and run a program the user already changed (HAN 2026-11-01).
+  '     BUT: if the editor is empty while the disk file is not, saving would
+  '     truncate a good source (seen on 2026-12-07 after a failed reload), so
+  '     compile the disk copy and leave it untouched. ---
+  edLen = JK_ActiveEditorLength()
+  IF edLen > 0 OR ISFALSE ISFILE(f) THEN
+    fp = f
+    cds.dwData = %JKIDE_Save
+    cds.cbData = LEN(fp) + 1
+    cds.lpData = VARPTR(fp)
+    IF @hw.main > 0 THEN SendMessage @hw.main, %WM_COPYDATA, LEN(cds), VARPTR(cds)
+  ELSE
+    JK_SendOutput "Compilers: active editor is empty; compiling the file on disk without saving: " + f, &H0096C8
+  END IF
 
   SELECT CASE which
     CASE %JKCOMP_RUN_PBWIN10, %JKCOMP_RUN_DEFAULT
@@ -1708,6 +1750,7 @@ END SUB
 
 FUNCTION JK_SessionTimer(BYVAL hWnd AS DWORD, BYVAL uMsg AS DWORD, BYVAL idEvent AS DWORD, BYVAL dwTime AS DWORD) AS LONG
   LOCAL h AS DWORD
+  LOCAL hBtn AS DWORD
   LOCAL i AS LONG
   gSessionTimerTicks = gSessionTimerTicks + 1
   FOR i = 1 TO 4
@@ -1718,13 +1761,26 @@ FUNCTION JK_SessionTimer(BYVAL hWnd AS DWORD, BYVAL uMsg AS DWORD, BYVAL idEvent
   FOR i = 1 TO 4
     h = JK_SessionDialog("Error")
     IF h = 0 THEN EXIT FOR
-    SendMessage h, %WM_COMMAND, %IDOK, 0
+    hBtn = GetDlgItem(h, %IDOK)
+    IF hBtn <> 0 THEN SendMessage hBtn, %BM_CLICK, 0, 0
+  NEXT i
+  ' JK-IDE's native reload asks "File modified externally" for files touched by
+  ' an external build.  Answer NO (keep the editor buffer) instead of YES,
+  ' which closes the tab.  This was the startup blocker on 2026-12-07.
+  FOR i = 1 TO 8
+    h = JK_SessionDialog("File modified externally")
+    IF h = 0 THEN EXIT FOR
+    hBtn = FindWindowEx(h, 0, "Button", "&No")
+    IF hBtn = 0 THEN hBtn = GetDlgItem(h, %IDNO)
+    IF hBtn <> 0 THEN SendMessage hBtn, %BM_CLICK, 0, 0
   NEXT i
   IF gSessionRestored = 0 AND gSessionTimerTicks >= 4 THEN
     IF ISTRUE IsWindowVisible(@hw.main) THEN
       JK_RestoreSession
       gSessionRestored = 1
-      KillTimer 0, 1
+      ' Keep the timer alive: JK-IDE can raise "File modified externally"
+      ' asynchronously after each WM_COPYDATA open.  The loop above keeps
+      ' answering No until the 60-second guard below stops the timer.
     END IF
   END IF
   IF gSessionTimerTicks > 120 THEN KillTimer 0, 1
