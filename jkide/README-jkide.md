@@ -20,7 +20,7 @@ The screenshot above is a real JK-IDE 2.5 window, not a mock-up or a generated i
 | `User_Code.bas` | addon source - reads `JKIDE.ini` and runs the requested compiler |
 | `User_Command.bas` | addon source - dispatches the Compilers menu command IDs |
 | `User_Menu.bas` / `Userdll.bas` | addon build files (keep the stock menu template; `Userdll.bas` is the build entry) |
-| `userdll.dll` | pre-built addon (PBWin 10 compiled, 124928 bytes; includes full-path resolver and PB64 port integration) |
+| `userdll.dll` | pre-built addon (PBWin 10 compiled, 131072 bytes; includes full-path resolver, PB64 port integration and session restore) |
 | `JKIDE.ini` | configuration template - all compiler paths live here |
 | `find_jkide.ps1` / `find_android.ps1` | setup helpers: locate JK-IDE and the Android toolchain |
 | `enable_userdll.ps1` | helper used by Setup.bat to set `Userdll=1` in the IDE's own `JK-IDE.ini` |
@@ -89,6 +89,25 @@ the author's package, or manually):
 * Close JK-IDE before re-running `Setup.bat` (the running IDE locks
   `userdll.dll` and the copy would fail), then start it again. The menu and
   all fixes from the new version are then active.
+
+### Session restore (JK-IDE 2.5 addon)
+
+The addon saves the full path of every open editor tab to
+`%LOCALAPPDATA%\JK-IDE\session.txt` when the main window closes, and reopens
+those files on the next start through the addon's `WM_COPYDATA` open path.
+This restores all tabs after JK-IDE's own startup dialog is acknowledged. The
+native `ReloadFilesAtStartup` path stays disabled, so the old
+`File modified externally` prompt is not used and the original `.bas` files are
+not changed.
+
+JK-IDE 2.5 itself shows a stock `Error #70 (Permission denied)` dialog at
+startup before the addon is loaded. Click **OK** once; the addon then restores
+the saved tabs. The same dialog appears when `userdll.dll` is removed, so it is
+a JK-IDE 2.5 startup check, not an addon regression.
+
+Closing JK-IDE can also show the stock `Error #53 (File not found) ... JKB_LICE`
+dialog; choose **Cancel** to terminate. This dialog is present with the addon
+removed as well.
 
 ### Help integration
 

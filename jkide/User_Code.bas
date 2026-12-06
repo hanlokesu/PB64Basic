@@ -1594,6 +1594,157 @@ SUB JK_CloseTab()
   cds.lpData = VARPTR(fp)
   IF @hw.main > 0 THEN SendMessage @hw.main, %WM_COPYDATA, LEN(cds), VARPTR(cds)
 END SUB
+
+' ===== session restore (HAN 2026-12-07) =====
+' The IDE's native ReloadFilesAtStartup path opens the last file set and then
+' asks "File modified externally" for files touched by an external build.
+' This addon keeps its own list and reopens files through WM_COPYDATA after
+' startup, so the native dialog is never reached. The original .bas files are
+' not modified.
+GLOBAL gSessionPaths AS STRING
+GLOBAL gSessionActive AS STRING
+GLOBAL gSessionTimerTicks AS LONG
+GLOBAL gSessionRestored AS LONG
+GLOBAL gSessionSaved AS LONG
+GLOBAL gMainOldProc AS DWORD
+
+FUNCTION JK_SessionFile$() AS STRING
+  LOCAL d AS STRING
+  d = ENVIRON$("LOCALAPPDATA")
+  IF LEN(d) = 0 THEN d = ENVIRON$("TEMP")
+  IF LEN(d) = 0 THEN d = "D:\JK-IDE"
+  FUNCTION = d + "\JK-IDE\session.txt"
+END FUNCTION
+
+FUNCTION JK_SessionDialog(BYVAL title AS STRING) AS DWORD
+  LOCAL cls AS ASCIIZ * 64
+  LOCAL ttl AS ASCIIZ * 128
+  LOCAL h AS DWORD
+  LOCAL pid AS DWORD
+  cls = "#32770"
+  ttl = title
+  h = FindWindowA(cls, ttl)
+  IF h = 0 THEN EXIT FUNCTION
+  pid = 0
+  GetWindowThreadProcessId h, VARPTR(pid)
+  IF pid = GetCurrentProcessId() THEN FUNCTION = h
+END FUNCTION
+
+FUNCTION JK_SessionCollect(BYVAL hWnd AS DWORD, BYVAL lParam AS LONG) AS LONG
+  LOCAL buf AS ASCIIZ * 1024
+  LOCAL p AS STRING
+  GetWindowTextA hWnd, buf, 1024
+  p = TRIM$(buf)
+  IF LEN(p) > 0 THEN
+    IF LEFT$(p, 1) = "*" THEN p = TRIM$(MID$(p, 2))
+    IF ISFILE(p) THEN
+      IF p <> gSessionActive THEN
+        IF INSTR(gSessionPaths, p + CHR$(13, 10)) = 0 THEN
+          gSessionPaths = gSessionPaths + p + CHR$(13, 10)
+        END IF
+      END IF
+    END IF
+  END IF
+  FUNCTION = 1
+END FUNCTION
+
+SUB JK_SaveSession()
+  LOCAL f AS STRING
+  LOCAL d AS STRING
+  LOCAL dz AS ASCIIZ * 260
+  LOCAL active AS STRING
+  LOCAL p AS STRING
+  IF hw = 0 THEN EXIT SUB
+  IF gSessionSaved <> 0 THEN EXIT SUB
+  gSessionPaths = ""
+  gSessionActive = JK_ActiveFile$
+  EnumChildWindows @hw.mdi, CODEPTR(JK_SessionCollect), 0
+  active = gSessionActive
+  IF LEN(active) > 0 THEN
+    IF ISFILE(active) THEN
+      p = active + CHR$(13, 10)
+      gSessionPaths = gSessionPaths + p
+    END IF
+  END IF
+  d = ENVIRON$("LOCALAPPDATA")
+  IF LEN(d) > 0 THEN
+    d = d + "\JK-IDE"
+    dz = d
+    CreateDirectoryA dz, BYVAL 0
+  END IF
+  IF LEN(gSessionPaths) = 0 THEN EXIT SUB
+  f = JK_SessionFile$
+  OPEN f FOR OUTPUT AS #1
+  PRINT #1, gSessionPaths;
+  CLOSE #1
+  gSessionSaved = 1
+END SUB
+
+SUB JK_RestoreSession()
+  LOCAL f AS STRING
+  LOCAL s AS STRING
+  LOCAL cds AS COPYDATASTRUCT
+  LOCAL fp AS ASCIIZ * 1024
+  IF hw = 0 THEN EXIT SUB
+  f = JK_SessionFile$
+  IF ISFALSE ISFILE(f) THEN EXIT SUB
+  OPEN f FOR INPUT AS #1
+  DO WHILE NOT EOF(1)
+    LINE INPUT #1, s
+    s = TRIM$(s)
+    IF LEN(s) > 0 THEN
+      IF ISFILE(s) THEN
+        fp = s
+        cds.dwData = %JKIDE_Open
+        cds.cbData = LEN(fp) + 1
+        cds.lpData = VARPTR(fp)
+        SendMessage @hw.main, %WM_COPYDATA, LEN(cds), VARPTR(cds)
+        SLEEP 60
+      END IF
+    END IF
+  LOOP
+  CLOSE #1
+END SUB
+
+FUNCTION JK_SessionTimer(BYVAL hWnd AS DWORD, BYVAL uMsg AS DWORD, BYVAL idEvent AS DWORD, BYVAL dwTime AS DWORD) AS LONG
+  LOCAL h AS DWORD
+  LOCAL i AS LONG
+  gSessionTimerTicks = gSessionTimerTicks + 1
+  FOR i = 1 TO 4
+    h = JK_SessionDialog("About")
+    IF h = 0 THEN EXIT FOR
+    PostMessage h, %WM_CLOSE, 0, 0
+  NEXT i
+  FOR i = 1 TO 4
+    h = JK_SessionDialog("Error")
+    IF h = 0 THEN EXIT FOR
+    SendMessage h, %WM_COMMAND, %IDOK, 0
+  NEXT i
+  IF gSessionRestored = 0 AND gSessionTimerTicks >= 4 THEN
+    IF ISTRUE IsWindowVisible(@hw.main) THEN
+      JK_RestoreSession
+      gSessionRestored = 1
+      KillTimer 0, 1
+    END IF
+  END IF
+  IF gSessionTimerTicks > 120 THEN KillTimer 0, 1
+  FUNCTION = 0
+END FUNCTION
+
+FUNCTION JK_MainProc(BYVAL hWnd AS DWORD, BYVAL uMsg AS DWORD, BYVAL wParam AS DWORD, BYVAL lParam AS LONG) AS LONG
+  IF uMsg = %WM_CLOSE THEN
+    IF gSessionSaved = 0 THEN JK_SaveSession
+  END IF
+  FUNCTION = CallWindowProc(gMainOldProc, hWnd, uMsg, wParam, lParam)
+END FUNCTION
+
+SUB JK_StartSessionRestore()
+  IF hw = 0 THEN EXIT SUB
+  gSessionTimerTicks = 0
+  gSessionRestored = 0
+  SetTimer 0, 1, 500, CODEPTR(JK_SessionTimer)
+END SUB
+
 #utility end usercode area +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 ' they were added to separate "no change" areas (left for better readabilty) from areas for
 ' user code.

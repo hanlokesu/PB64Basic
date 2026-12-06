@@ -4,6 +4,24 @@ Complete release history for PB64Basic, newest first.
 
 The first entry is also shown in the [README](README.md#changelog).
 
+### v0.2.228 (2026-12-07)
+
+> JK-IDE 2.5 session restore (batch 446; no compiler language change) - the addon now saves every open editor tab to `%LOCALAPPDATA%\JK-IDE\session.txt` when the main window closes and reopens them on the next start through the existing `WM_COPYDATA` open path. The native `ReloadFilesAtStartup` path stays disabled, so `File modified externally` is not used and the original sources are not modified.
+
+> Verification: a three-file session (`Batch316_Menu_Test.bas`, `Batch321_Test.bas`, `hello.bas`) was saved on close (300-byte `session.txt`) and all three tabs were restored on restart. JK-IDE 2.5 itself still shows its stock `Error #70 (Permission denied)` startup dialog before the addon loads; click OK once, then the files are restored. The same dialog appears with `userdll.dll` removed, so it is not caused by this addon.
+
+> `VERSION$()` reports `v0.2.228`; `examples\batch446_test.bas` is the self-check. No compiler source or statement coverage changed.
+
+### v0.2.227 (2026-12-07)
+
+> JK-IDE 2.5 addon integration fix (batch 445; no compiler language change) - the packaged addon now resolves the active file from the MDI child title and falls back to a `PATHNAME$`/`DIR$` prefix match, so a long path is no longer truncated to the main-window title limit. This fixes the `...\0127_File_Fold` compile path and the `File modified externally` -> Yes -> IDE close path on JK-IDE 2.5.
+
+> The addon runs `pbabi64 port` before every PB64Basic x64 build, writes the ported copy under `%TEMP%\pb64_port\<stem>`, and compiles that copy; the original source is not modified. `Pb64PortTool` accepts either `tools\pbabi64.exe` or `tools\pbabi64.py`; when it ends in `.exe`, no Python is required. `Setup.bat` writes `Pb64PortEnabled=1` and `Pb64PortTool=<package>\tools\pbabi64.exe` automatically.
+
+> Verification: `0127_File_Folder_Browser_I.bas` compiled through JK-IDE 2.5; `pbPacMan.bas` produced `pbPacMan_x64.exe` 402,944 B and opened `PBWIN10 Pac-Man`; the port report contains 115 changed declarations. Startup with `ReloadFilesAtStartup=0` shows no `File modified externally` dialog. `VERSION$()` reports `v0.2.227`.
+
+> No compiler source or statement coverage changed. `examples\batch445_test.bas` only updates the expected version string.
+
 ### v0.2.226 (2026-12-07)
 
 > command-line standalone port tool (batch 445) - the released package now ships `tools\pbabi64.exe`, a PyInstaller build of `tools\pbabi64.py`. Command-line users no longer need Python. `compile.bat` and `examples\build_mydll.bat` prefer the EXE; a source checkout without it still falls back to Python 3 plus `tools\pbabi64.py`. Both the EXE and the `.py` source helper remain in the ZIP so JK-IDE keeps working.

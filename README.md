@@ -525,7 +525,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 445 (v0.2.227). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 446 (v0.2.228). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 446 (v0.2.228) - JK-IDE 2.5 addon: saves every open editor tab to `%LOCALAPPDATA%\JK-IDE\session.txt` on main-window close and restores them on the next start; native `ReloadFilesAtStartup` stays disabled, so `File modified externally` is not used. JK-IDE 2.5 still shows its stock `Error #70` before the addon loads; click OK once.
 > batch 445 (v0.2.226) - command-line port tool is now a stand-alone pbabi64.exe built with PyInstaller; compile.bat and build_mydll.bat prefer it and fall back to Python only in source checkouts; the package includes both exe and .py.
 > batch 445 (v0.2.227) - JK-IDE 2.5 addon: full active-file path from the MDI child title plus PATHNAME$/DIR$ fallback; automatic pbabi64 port before x64 builds; setup writes Pb64PortEnabled=1 and Pb64PortTool. Verified 0127 and pbPacMan; no compiler language semantics changed.
 > batch 444 (v0.2.225) - command-line port-first: compile.bat ports before build; README/SETUP document the two-step x64 flow; compiler promotes TOKEN/CALLBACK; setup keeps Pb64HelpFile/Pb64Cwd.
@@ -1281,14 +1282,12 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
-### v0.2.227 (2026-12-07)
+### v0.2.228 (2026-12-07)
 
-> JK-IDE 2.5 addon integration fix (batch 445; no compiler language change) - the packaged addon now resolves the active file from the MDI child title and falls back to a `PATHNAME$`/`DIR$` prefix match, so a long path is no longer truncated to the main-window title limit. This fixes the `...\0127_File_Fold` compile path and the `File modified externally` -> Yes -> IDE close path on JK-IDE 2.5.
+> JK-IDE 2.5 session restore (batch 446; no compiler language change) - the addon now saves every open editor tab to `%LOCALAPPDATA%\JK-IDE\session.txt` when the main window closes and reopens them on the next start through the existing `WM_COPYDATA` open path. The native `ReloadFilesAtStartup` path stays disabled, so `File modified externally` is not used and the original sources are not modified.
 
-> The addon runs `pbabi64 port` before every PB64Basic x64 build, writes the ported copy under `%TEMP%\pb64_port\<stem>`, and compiles that copy; the original source is not modified. `Pb64PortTool` accepts either `tools\pbabi64.exe` or `tools\pbabi64.py`; when it ends in `.exe`, no Python is required. `Setup.bat` writes `Pb64PortEnabled=1` and `Pb64PortTool=<package>\tools\pbabi64.exe` automatically.
+> Verification: a three-file session (`Batch316_Menu_Test.bas`, `Batch321_Test.bas`, `hello.bas`) was saved on close (300-byte `session.txt`) and all three tabs were restored on restart. JK-IDE 2.5 itself still shows its stock `Error #70 (Permission denied)` startup dialog before the addon loads; click OK once, then the files are restored. The same dialog appears with `userdll.dll` removed, so it is not caused by this addon.
 
-> Verification: `0127_File_Folder_Browser_I.bas` compiled through JK-IDE 2.5; `pbPacMan.bas` produced `pbPacMan_x64.exe` 402,944 B and opened `PBWIN10 Pac-Man`; the port report contains 115 changed declarations. Startup with `ReloadFilesAtStartup=0` shows no `File modified externally` dialog. `VERSION$()` reports `v0.2.227`.
-
-> No compiler source or statement coverage changed. `examples\batch445_test.bas` only updates the expected version string.
+> `VERSION$()` reports `v0.2.228`; `examples\batch446_test.bas` is the self-check. No compiler source or statement coverage changed.
 
 The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).

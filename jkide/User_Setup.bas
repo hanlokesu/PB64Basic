@@ -12,6 +12,8 @@
 
   ' Subclass the file tab bar so right-click shows our 7-item menu.
   JK_SubclassTab
+  JK_StartSessionRestore
+  IF gMainOldProc = 0 THEN gMainOldProc = SetWindowLong(@hw.main, %GWL_WNDPROC, CODEPTR(JK_MainProc))
 
   ' ===== Compilers submenu (HAN 2026-10-27, startup install) =====
   ' Each compiler entry is now a popup submenu holding "Compile" and "Run"
