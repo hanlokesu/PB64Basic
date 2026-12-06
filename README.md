@@ -1242,6 +1242,6 @@ endorsed by the PowerBASIC company.
 
 > Full batch-10 rerun: 50/50 compiled by both compilers, 47/50 windows launched, **41 identical / 0 near / 6 diff / 3 run_skipped**. The 6 known differences remain: 1012 62.957%, 1104 20.533%, 0435 4.608%, 0668 1.128%, 1215 5.590%, 1238 66.786%. 1221 is identical only under the stated phase and notification/DWM-mask capture; the raw sequential capture still differs (6.617%), and the report records that boundary. The 3 skips are 1128 Set Wallpaper, 0889 Wipe Drive and 1171 Write Directly to Desktop (safety). No replacement sample was used to obtain these results. Self-check: `examples/batch443_test.bas` (COLOR assignment, QUAD size, fails=0).
 
-> Release assets: the x64 zip plus `pb64basic-vs-pbwin10-batch10.mp4` (61.0 s, 1920x1080, 915 frames, H.264). The video shows 0867, 1108, 1221, 1051, 0566, 0386 and the remaining 1104 difference, with the 1128 safety skip stated explicitly.
+> Release assets: the x64 zip plus two comparison videos. `pb64basic-vs-pbwin10-batch10.mp4` (61.0 s, 1920x1080, 915 frames, H.264) shows 0867, 1108, 1221, 1051, 0566, 0386 and the remaining 1104 difference, with the 1128 safety skip stated explicitly. `pb64basic-vs-pbwin10-batch1-8.mp4` (63.0 s, 1920x1080, 945 frames, H.264) is the eight-batch retrospective covering batches 1-8 and 401 selected sources. All comparison videos are indexed in README > Comparison videos.
 
 The current release is listed here. The complete history (315 releases) is in [CHANGELOG.md](CHANGELOG.md).
