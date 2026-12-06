@@ -525,7 +525,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 446 (v0.2.228). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 447 (v0.2.229). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 447 (v0.2.229) - setup.bat now copies User_Exit.bas and sets ReloadFilesAtStartup=0 in JK-IDE.ini; the v0.2.228 session restore and the port-first addon are installed by setup, not by hand.
 > batch 446 (v0.2.228) - JK-IDE 2.5 addon: saves every open editor tab to `%LOCALAPPDATA%\JK-IDE\session.txt` on main-window close and restores them on the next start; native `ReloadFilesAtStartup` stays disabled, so `File modified externally` is not used. JK-IDE 2.5 still shows its stock `Error #70` before the addon loads; click OK once.
 > batch 445 (v0.2.226) - command-line port tool is now a stand-alone pbabi64.exe built with PyInstaller; compile.bat and build_mydll.bat prefer it and fall back to Python only in source checkouts; the package includes both exe and .py.
 > batch 445 (v0.2.227) - JK-IDE 2.5 addon: full active-file path from the MDI child title plus PATHNAME$/DIR$ fallback; automatic pbabi64 port before x64 builds; setup writes Pb64PortEnabled=1 and Pb64PortTool. Verified 0127 and pbPacMan; no compiler language semantics changed.
@@ -1282,12 +1283,12 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
-### v0.2.228 (2026-12-07)
+### v0.2.229 (2026-12-07)
 
-> JK-IDE 2.5 session restore (batch 446; no compiler language change) - the addon now saves every open editor tab to `%LOCALAPPDATA%\JK-IDE\session.txt` when the main window closes and reopens them on the next start through the existing `WM_COPYDATA` open path. The native `ReloadFilesAtStartup` path stays disabled, so `File modified externally` is not used and the original sources are not modified.
+> JK-IDE setup now installs the complete addon (batch 447; no compiler language change) - `setup.bat` copies `User_Exit.bas` with the other addon sources and sets `ReloadFilesAtStartup=0` in `JK-IDE.ini` automatically. A fresh install gets the same session save/restore and port-first build behaviour as the tested machine, with no manual file edits or INI changes.
 
-> Verification: a three-file session (`Batch316_Menu_Test.bas`, `Batch321_Test.bas`, `hello.bas`) was saved on close (300-byte `session.txt`) and all three tabs were restored on restart. JK-IDE 2.5 itself still shows its stock `Error #70 (Permission denied)` startup dialog before the addon loads; click OK once, then the files are restored. The same dialog appears with `userdll.dll` removed, so it is not caused by this addon.
+> Why: the v0.2.228 addon worked on the development machine because `JK-IDE.ini` had been edited by hand and `User_Exit.bas` already existed. A package-only install could still leave the native reload enabled or miss the exit fallback source; `setup.bat` is the only supported install path.
 
-> `VERSION$()` reports `v0.2.228`; `examples\batch446_test.bas` is the self-check. No compiler source or statement coverage changed.
+> Verification: `setup.bat` copies all six addon sources including `User_Exit.bas`; `jkide\set_editor_session.ps1` changes `ReloadFilesAtStartup=1` to `0` and inserts the key when absent. `setup.bat` still writes `Pb64PortEnabled=1` and `Pb64PortTool=<package>\tools\pbabi64.exe`. `VERSION$()` reports `v0.2.229`; `examples\batch447_test.bas` is the self-check. No compiler source or statement coverage changed.
 
 The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).

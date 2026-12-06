@@ -100,6 +100,8 @@ native `ReloadFilesAtStartup` path stays disabled, so the old
 `File modified externally` prompt is not used and the original `.bas` files are
 not changed.
 
+`Setup.bat` copies the complete source set (including `User_Exit.bas`) and sets `ReloadFilesAtStartup=0` in `JK-IDE.ini`, so a fresh package install needs no manual edit.
+
 JK-IDE 2.5 itself shows a stock `Error #70 (Permission denied)` dialog at
 startup before the addon is loaded. Click **OK** once; the addon then restores
 the saved tabs. The same dialog appears when `userdll.dll` is removed, so it is

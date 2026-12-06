@@ -4,6 +4,14 @@ Complete release history for PB64Basic, newest first.
 
 The first entry is also shown in the [README](README.md#changelog).
 
+### v0.2.229 (2026-12-07)
+
+> JK-IDE setup now installs the complete addon (batch 447; no compiler language change) - `setup.bat` copies `User_Exit.bas` with the other addon sources and sets `ReloadFilesAtStartup=0` in `JK-IDE.ini` automatically. A fresh install gets the same session save/restore and port-first build behaviour as the tested machine, with no manual file edits or INI changes.
+
+> Why: the v0.2.228 addon worked on the development machine because `JK-IDE.ini` had been edited by hand and `User_Exit.bas` already existed. A package-only install could still leave the native reload enabled or miss the exit fallback source; `setup.bat` is the only supported install path.
+
+> Verification: `setup.bat` copies all six addon sources including `User_Exit.bas`; `jkide\set_editor_session.ps1` changes `ReloadFilesAtStartup=1` to `0` and inserts the key when absent. `setup.bat` still writes `Pb64PortEnabled=1` and `Pb64PortTool=<package>\tools\pbabi64.exe`. `VERSION$()` reports `v0.2.229`; `examples\batch447_test.bas` is the self-check. No compiler source or statement coverage changed.
+
 ### v0.2.228 (2026-12-07)
 
 > JK-IDE 2.5 session restore (batch 446; no compiler language change) - the addon now saves every open editor tab to `%LOCALAPPDATA%\JK-IDE\session.txt` when the main window closes and reopens them on the next start through the existing `WM_COPYDATA` open path. The native `ReloadFilesAtStartup` path stays disabled, so `File modified externally` is not used and the original sources are not modified.

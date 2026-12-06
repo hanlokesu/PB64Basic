@@ -192,10 +192,19 @@ copy /Y "%~dp0jkide\User_Setup.bas"  "%ADDON%\" >nul
 copy /Y "%~dp0jkide\User_Code.bas"   "%ADDON%\" >nul
 copy /Y "%~dp0jkide\User_Command.bas" "%ADDON%\" >nul
 copy /Y "%~dp0jkide\User_Menu.bas"   "%ADDON%\" >nul
+copy /Y "%~dp0jkide\User_Exit.bas"   "%ADDON%\" >nul
 copy /Y "%~dp0jkide\Userdll.bas"     "%ADDON%\" >nul
 copy /Y "%~dp0jkide\userdll.dll"     "%JKIDE_DIR%\" >nul
 echo [OK] addon sources copied to %ADDON%
 echo [OK] addon files updated to the latest version (userdll.dll replaced)
+rem The addon owns session save/restore. Disable JK-IDE native reload so
+rem the old "File modified externally" prompt is never reached. This is
+rem done by setup, not by hand, so a fresh install behaves the same.
+if exist "%JKIDE_DIR%\JK-IDE.ini" (
+    "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0jkide\set_editor_session.ps1" -IniPath "%JKIDE_DIR%\JK-IDE.ini"
+    if errorlevel 1 echo [WARN] Could not set ReloadFilesAtStartup=0 in JK-IDE.ini.
+    if not errorlevel 1 echo [OK] JK-IDE.ini: ReloadFilesAtStartup=0
+)
 set "PBWIN="
 if exist "C:\PBWin10\bin\PBWin.exe" set "PBWIN=C:\PBWin10\bin\PBWin.exe"
 if defined PBWIN goto :pbwin_set
