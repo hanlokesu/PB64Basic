@@ -174,10 +174,21 @@ END SUB
 
 FUNCTION JK_ActiveFile$() AS STRING
   LOCAL buf AS ASCIIZ * 1024
+  LOCAL mtext AS ASCIIZ * %MAX_PATH
+  LOCAL hmdi AS DWORD
   LOCAL s AS STRING
   LOCAL i AS LONG
   LOCAL j AS LONG
   LOCAL hm AS DWORD
+  ' Preferred: the MDI child title holds the complete file name; the main
+  ' window title is capped at ~128 chars and truncates deep paths.
+  IF hw <> 0 THEN
+    hmdi = SendMessage(@hw.mdi, %WM_MDIGETACTIVE, 0, 0)
+    IF hmdi <> 0 THEN
+      GetWindowTextA hmdi, mtext, %MAX_PATH
+      IF LEN(mtext) > 0 THEN FUNCTION = mtext: EXIT FUNCTION
+    END IF
+  END IF
   hm = FindWindow("PBWindowClass:0", "")
   IF ISTRUE IsWindow(hm) THEN
     GetWindowText hm, buf, 1024
@@ -191,6 +202,37 @@ FUNCTION JK_ActiveFile$() AS STRING
     END IF
   END IF
 END FUNCTION
+
+' JK-IDE truncates its window title to ~128 chars, so JK_ActiveFile$ returns a
+' cut-off path for deep folders.  Recover the real file by matching the truncated
+' stem inside its (complete) directory.
+FUNCTION JK_ResolveActiveFile$(BYVAL path AS STRING) AS STRING
+  LOCAL d AS STRING, p AS STRING, nm AS STRING
+  LOCAL res AS STRING
+  IF ISFILE(path) THEN res = path
+  IF LEN(res) = 0 THEN
+    d = PATHNAME$(PATH, path)
+    p = path
+    DO WHILE INSTR(p, "\")
+      p = MID$(p, INSTR(p, "\") + 1)
+    LOOP
+    IF LEN(d) > 0 AND LEN(p) > 0 THEN
+      IF RIGHT$(d, 1) <> "\" THEN d = d + "\"
+      nm = DIR$(d + p + "*")
+      DO WHILE LEN(nm)
+        IF UCASE$(RIGHT$(nm, 4)) = ".BAS" THEN
+          res = d + nm
+          EXIT DO
+        END IF
+        nm = DIR$(NEXT)
+      LOOP
+      DIR$ CLOSE
+    END IF
+  END IF
+  IF LEN(res) = 0 THEN res = path
+  FUNCTION = res
+END FUNCTION
+
 
 FUNCTION JK_SendOutput(BYVAL txt AS STRING, BYVAL rgbVal AS LONG) AS LONG
 ' write one text line to the JK-IDE Output window, using the official
@@ -367,11 +409,16 @@ FUNCTION JK_RunCompiler(BYVAL which AS LONG) AS LONG
   LOCAL cnt_err AS LONG
   LOCAL last_ln AS LONG
   LOCAL prepath AS STRING
+  LOCAL portEnabled AS LONG
+  LOCAL portTool AS STRING, pyExe AS STRING
+  LOCAL portOut AS STRING, portSrc AS STRING, srcDir AS STRING
+  LOCAL srcStem AS STRING, srcExt AS STRING, exeOut AS STRING
   LOCAL isAndroid AS LONG
   LOCAL abi AS STRING, androidScript AS STRING
   LOCAL androidSdk AS STRING, androidNdk AS STRING, androidJdk AS STRING
   LOCAL androidGradle AS STRING, androidBaseline AS STRING, androidPb64 AS STRING
   f = JK_ActiveFile$()
+  IF ISFALSE ISFILE(f) THEN f = JK_ResolveActiveFile$(f)
   IF LEN(f) = 0 THEN
     JK_SendOutput "Compilers: no active file with a full path. Save the file first, then retry.", &H00C040
     FUNCTION = 0
@@ -400,7 +447,44 @@ FUNCTION JK_RunCompiler(BYVAL which AS LONG) AS LONG
       END IF
       IF LEN(runtime) = 0 THEN runtime = "pb_runtime_x64.obj"
       prepath = "set PATH=C:\Program Files\LLVM\bin;%PATH%" + $CRLF   ' clang must be findable by the LLVM backend
-      args = "build " + CHR$(34) + f + CHR$(34) + " --exe --target x86_64-pc-windows-msvc --runtime-lib " + runtime
+      portEnabled = 1
+      IF JK_IniValue$("Compilers", "Pb64PortEnabled") = "0" THEN portEnabled = 0
+      IF portEnabled THEN
+        portTool = JK_IniValue$("Compilers", "Pb64PortTool")
+        pyExe = JK_IniValue$("Compilers", "Pb64Python")
+        IF LEN(portTool) = 0 OR ISFALSE ISFILE(portTool) THEN
+          JK_SendOutput "[PORT] disabled: Pb64PortTool missing or not found; compiling the original source.", &H0096C8
+          portEnabled = 0
+        ELSEIF UCASE$(RIGHT$(portTool, 4)) = ".EXE" THEN
+          pyExe = ""
+        ELSEIF LEN(pyExe) = 0 THEN
+          pyExe = "python"
+        ELSEIF pyExe <> "python" AND ISFALSE ISFILE(pyExe) THEN
+          JK_SendOutput "[PORT] disabled: Pb64Python not found: " + pyExe + "; compiling the original source.", &H0096C8
+          portEnabled = 0
+        END IF
+      END IF
+      IF portEnabled THEN
+        srcExt = RIGHT$(f, 4)
+        srcStem = PATHNAME$(NAMEX, f)
+        ' PATHNAME$(NAMEX) includes the extension in JK-IDE; strip it so the
+        ' ported copy is <stem>.pb64.bas rather than <stem>.bas.pb64.bas.
+        IF LEN(srcStem) > LEN(srcExt) THEN
+          IF UCASE$(RIGHT$(srcStem, LEN(srcExt))) = UCASE$(srcExt) THEN
+            srcStem = LEFT$(srcStem, LEN(srcStem) - LEN(srcExt))
+          END IF
+        END IF
+        srcDir = PATHNAME$(PATH, f)
+        IF RIGHT$(srcDir, 1) = "\" THEN srcDir = LEFT$(srcDir, LEN(srcDir) - 1)
+        portOut = ENVIRON$("TEMP") + "\pb64_port\" + srcStem
+        portSrc = portOut + "\" + srcStem + ".pb64" + srcExt
+        exeOut = LEFT$(f, LEN(f) - 4) + "_x64.exe"
+        args = "build " + CHR$(34) + portSrc + CHR$(34) + " -o " + CHR$(34) + exeOut + CHR$(34) + " --exe --target x86_64-pc-windows-msvc --runtime-lib " + runtime
+        args = args + " --include-dir " + CHR$(34) + portOut + CHR$(34)
+        args = args + " --include-dir " + CHR$(34) + srcDir + CHR$(34)
+      ELSE
+        args = "build " + CHR$(34) + f + CHR$(34) + " --exe --target x86_64-pc-windows-msvc --runtime-lib " + runtime
+      END IF
     CASE %JKCOMP_PB64X86
       compname = "PB64Basic (32bit)"
       exe = JK_IniValue$("Compilers", "Pb64Exe")
@@ -475,7 +559,23 @@ FUNCTION JK_RunCompiler(BYVAL which AS LONG) AS LONG
   END SELECT
   jbat = ENVIRON$("TEMP") + "\jk_comp.bat"
   jlog = ENVIRON$("TEMP") + "\jk_comp.log"
-  jcmd = "@echo off" + $CRLF + prepath + "cd /d " + CHR$(34) + wd + CHR$(34) + $CRLF + CHR$(34) + exe + CHR$(34) + " " + args + " > " + CHR$(34) + jlog + CHR$(34) + " 2>&1" + $CRLF + "echo EXITCODE=%errorlevel% >> " + CHR$(34) + jlog + CHR$(34)
+  IF portEnabled THEN
+    jcmd = "@echo off" + $CRLF + prepath + "cd /d " + CHR$(34) + wd + CHR$(34) + $CRLF
+    IF LEN(pyExe) > 0 THEN
+      jcmd = jcmd + CHR$(34) + pyExe + CHR$(34) + " " + CHR$(34) + portTool + CHR$(34) + " port " + CHR$(34) + f + CHR$(34) + " --out-dir " + CHR$(34) + portOut + CHR$(34) + " > " + CHR$(34) + jlog + CHR$(34) + " 2>&1" + $CRLF
+    ELSE
+      jcmd = jcmd + CHR$(34) + portTool + CHR$(34) + " port " + CHR$(34) + f + CHR$(34) + " --out-dir " + CHR$(34) + portOut + CHR$(34) + " > " + CHR$(34) + jlog + CHR$(34) + " 2>&1" + $CRLF
+    END IF
+    jcmd = jcmd + "if errorlevel 1 goto :port_failed" + $CRLF
+    jcmd = jcmd + CHR$(34) + exe + CHR$(34) + " " + args + " >> " + CHR$(34) + jlog + CHR$(34) + " 2>&1" + $CRLF
+    jcmd = jcmd + "echo EXITCODE=%errorlevel% >> " + CHR$(34) + jlog + CHR$(34) + $CRLF
+    jcmd = jcmd + "goto :eof" + $CRLF
+    jcmd = jcmd + ":port_failed" + $CRLF
+    jcmd = jcmd + "echo [PORT] port failed, exit=%errorlevel% >> " + CHR$(34) + jlog + CHR$(34) + $CRLF
+    jcmd = jcmd + "echo EXITCODE=%errorlevel% >> " + CHR$(34) + jlog + CHR$(34)
+  ELSE
+    jcmd = "@echo off" + $CRLF + prepath + "cd /d " + CHR$(34) + wd + CHR$(34) + $CRLF + CHR$(34) + exe + CHR$(34) + " " + args + " > " + CHR$(34) + jlog + CHR$(34) + " 2>&1" + $CRLF + "echo EXITCODE=%errorlevel% >> " + CHR$(34) + jlog + CHR$(34)
+  END IF
   ff = FREEFILE
   OPEN jbat FOR OUTPUT AS #ff
   PRINT #ff, jcmd
@@ -689,6 +789,7 @@ FUNCTION JK_CompilePBWinSync() AS LONG
   LOCAL stem AS STRING, pblog AS STRING, pbdet AS STRING
   LOCAL srcDir AS STRING, errMain AS STRING
   f = JK_ActiveFile$()
+  IF ISFALSE ISFILE(f) THEN f = JK_ResolveActiveFile$(f)
   IF LEN(f) = 0 THEN
     JK_SendOutput "Compilers: no active file with a full path. Save the file first, then retry.", &H00C040
     FUNCTION = -1
@@ -813,6 +914,7 @@ FUNCTION JK_CompileAndRun(BYVAL which AS LONG) AS LONG
   LOCAL cds AS COPYDATASTRUCT
   LOCAL fp AS ASCIIZ * 1024
   f = JK_ActiveFile$()
+  IF ISFALSE ISFILE(f) THEN f = JK_ResolveActiveFile$(f)
   IF LEN(f) = 0 THEN
     JK_SendOutput "Compilers: no active file with a full path. Save the file first, then retry.", &H00C040
     FUNCTION = 0
@@ -1251,6 +1353,7 @@ SUB JK_OpenWith()
   zReal = "Open With"
   zDummy = "Open With Dummy Window Class For Interim Dialog"
   f = JK_ActiveFile$()
+  IF ISFALSE ISFILE(f) THEN f = JK_ResolveActiveFile$(f)
   IF LEN(f) = 0 THEN
     JK_SendOutput "Open with: no active file with a full path.", &HFF
     EXIT SUB
@@ -1291,6 +1394,7 @@ SUB JK_OpenInExplorer()
   LOCAL f AS STRING, folder AS STRING
   LOCAL zVerb AS ASCIIZ * 16, zDir AS ASCIIZ * 1024
   f = JK_ActiveFile$()
+  IF ISFALSE ISFILE(f) THEN f = JK_ResolveActiveFile$(f)
   IF LEN(f) = 0 THEN
     JK_SendOutput "Open in Explorer: no active file.", &HFF
     EXIT SUB
@@ -1415,6 +1519,7 @@ SUB JK_DoRenameImpl()
   DIM buf(0 TO 2047) AS BYTE
   LOCAL n AS LONG, hInst AS DWORD
   f = JK_ActiveFile$()
+  IF ISFALSE ISFILE(f) THEN f = JK_ResolveActiveFile$(f)
   IF LEN(f) = 0 THEN
     JK_SendOutput "Rename: no active file with a full path.", &HFF
     EXIT SUB
@@ -1478,6 +1583,7 @@ SUB JK_CloseTab()
   LOCAL f AS STRING
   LOCAL cds AS COPYDATASTRUCT, fp AS ASCIIZ * 1024
   f = JK_ActiveFile$()
+  IF ISFALSE ISFILE(f) THEN f = JK_ResolveActiveFile$(f)
   IF LEN(f) = 0 THEN
     JK_SendOutput "Close Tab: no active file.", &HFF
     EXIT SUB

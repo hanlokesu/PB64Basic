@@ -20,7 +20,7 @@ The screenshot above is a real JK-IDE 2.5 window, not a mock-up or a generated i
 | `User_Code.bas` | addon source - reads `JKIDE.ini` and runs the requested compiler |
 | `User_Command.bas` | addon source - dispatches the Compilers menu command IDs |
 | `User_Menu.bas` / `Userdll.bas` | addon build files (keep the stock menu template; `Userdll.bas` is the build entry) |
-| `userdll.dll` | pre-built addon (PBWin 10 compiled, 120832 bytes) |
+| `userdll.dll` | pre-built addon (PBWin 10 compiled, 124928 bytes; includes full-path resolver and PB64 port integration) |
 | `JKIDE.ini` | configuration template - all compiler paths live here |
 | `find_jkide.ps1` / `find_android.ps1` | setup helpers: locate JK-IDE and the Android toolchain |
 | `enable_userdll.ps1` | helper used by Setup.bat to set `Userdll=1` in the IDE's own `JK-IDE.ini` |
@@ -44,6 +44,8 @@ Then one of two things happens:
     (Enter alone = skip the integration).
 
 4. Restart JK-IDE.
+
+`Setup.bat` also writes `Pb64PortEnabled=1` and `Pb64PortTool=<package>\tools\pbabi64.exe`. The addon runs `pbabi64 port` before every PB64Basic x64 build and compiles the generated copy in `%TEMP%\pb64_port\<stem>`; the original source is not modified. This is required because PB/Win headers declare GDI+ handles and tokens as `DWORD`; without the port step an x64 build can succeed and crash at run time. If `tools\pbabi64.exe` is absent, Setup writes `tools\pbabi64.py` and the addon uses Python.
 
 The `Compilers` menu appears between `Options` and `Tools`. Its items:
 
@@ -176,7 +178,7 @@ executable and working-dir keys; the PBWin include dir must stay space-free
 
 ## Requirements
 
-* JK-IDE 2.4.x (free, closed source) - installed automatically by
+* JK-IDE 2.4.x / 2.5.x (free, closed source) - installed automatically by
   `Setup.bat` if missing, or get it from the PowerBASIC forums
   (http://pump.richheimer.de/showthread.php?tid=120).
 * At least one of the compilers above. PBWin 10 and PBXB64 are commercial

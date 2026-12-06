@@ -4,6 +4,14 @@ Complete release history for PB64Basic, newest first.
 
 The first entry is also shown in the [README](README.md#changelog).
 
+### v0.2.226 (2026-12-07)
+
+> command-line standalone port tool (batch 445) - the released package now ships `tools\pbabi64.exe`, a PyInstaller build of `tools\pbabi64.py`. Command-line users no longer need Python. `compile.bat` and `examples\build_mydll.bat` prefer the EXE; a source checkout without it still falls back to Python 3 plus `tools\pbabi64.py`. Both the EXE and the `.py` source helper remain in the ZIP so JK-IDE keeps working.
+
+> Packaging and verification: `build-release-v2.ps1` copies the ignored `tools\pbabi64.exe` into the package explicitly (robocopy excludes `*.exe`), and `verify_release_zip.py` now requires `tools/pbabi64.exe`, `tools/pbabi64.py` and a `compile.bat` that invokes `pbabi64.exe`. The port command and its `.abi64-report.txt` output are unchanged.
+
+> Self-check: `examples\batch445_test.bas` asserts `VERSION$() = "v0.2.226"`. Verification includes `pbabi64.exe --help`, a port of `examples\hello.bas`, `compile.bat` with the bundled EXE, and the Python fallback after temporarily removing the EXE. No compiler language semantics changed in this release.
+
 ### v0.2.225 (2026-12-07)
 
 > command-line port-first release (batch 444) - the supported x64 command-line workflow is now two steps. `compile.bat` runs `tools\pbabi64.py port` on the selected `.bas`, then builds the generated `.pb64.bas` copy; the original source is never modified. The same rule is in the packaged `compile.bat`, README, SETUP.md, and `examples\build_mydll.bat`. `audit` remains read-only; `port` writes the copy plus `<stem>.abi64-report.txt`.

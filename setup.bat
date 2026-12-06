@@ -311,6 +311,14 @@ if defined ANDROID_BUILD (
 ) else (
     echo [WARN] Android APK builder not found - install PB64Basic-Android or set AndroidBuildScript in JKIDE.ini.
 )
+rem JK-IDE must run the ABI port step before every x64 build: PB/Win
+rem headers type GDI+ handles and tokens as DWORD, and a direct x64 build
+rem truncates them at run time. setup writes the tool path so the addon
+rem enables port automatically; if the file is missing the addon falls
+rem back to a direct build and prints [PORT] disabled.
+set "PB64_PORT_TOOL="
+if exist "%~dp0tools\pbabi64.exe" set "PB64_PORT_TOOL=%~dp0tools\pbabi64.exe"
+if not defined PB64_PORT_TOOL if exist "%~dp0tools\pbabi64.py" set "PB64_PORT_TOOL=%~dp0tools\pbabi64.py"
 if not defined PB64 echo [WARN] Pb64Exe was not found - JKIDE.ini Pb64Exe will be empty.
 > "%JKIDE_DIR%\JKIDE.ini" (
     echo [Compilers]
@@ -325,6 +333,8 @@ if not defined PB64 echo [WARN] Pb64Exe was not found - JKIDE.ini Pb64Exe will b
     echo ; Pb64Runtime: 64-bit runtime; Pb64RuntimeX86: 32-bit runtime for PB64Basic 32bit.
     echo Pb64Runtime=pb_runtime_x64.obj
     echo Pb64RuntimeX86=pb_runtime_x86.obj
+    echo Pb64PortEnabled=1
+    if defined PB64_PORT_TOOL echo Pb64PortTool=%PB64_PORT_TOOL%
     if exist "%JKIDE_DIR%\PB64Basic.chm" echo Pb64HelpFile=%JKIDE_DIR%\PB64Basic.chm
     if not exist "%JKIDE_DIR%\PB64Basic.chm" if defined OLD_PB64HELP echo Pb64HelpFile=%OLD_PB64HELP%
     echo Pbxb64Exe=%PBXB64%
