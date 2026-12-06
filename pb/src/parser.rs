@@ -9394,7 +9394,11 @@ impl Parser {
                 // (PB/CC, batch 49).  PB/CC's optional Count applies the
                 // attribute to Count cells at the current caret without
                 // moving the caret; it is forwarded to pb_color_count.
-                if name_upper == "COLOR" {
+                // A GUI sample may legitimately use `Color` as a variable
+                // (`If split Then Color = %Gray Else Color = %Red`).
+                // Only treat COLOR as the console statement when it is not
+                // followed by `=`, so the generic assignment path below wins.
+                if name_upper == "COLOR" && self.peek_at(1) != Some(&Token::Eq) {
                     self.advance(); // consume COLOR
                     let mut args = Vec::new();
                     if self.peek() == &Token::Comma {

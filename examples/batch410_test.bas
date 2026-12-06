@@ -22,11 +22,11 @@ FUNCTION PBMAIN() AS LONG
     DIALOG NEW PIXELS, 0, "b410b", 0, 0, 200, 100, , %WS_EX_ToolWindow TO hDlg
     DIALOG END hDlg
 
-    ' PB64 creates ANSI common controls; the unsuffixed owner-data alias is A.
+    ' ListView is a Unicode (W) control; the unsuffixed alias is W.
     IF %RGB_PALETURQUOISE <> &H00EEEEAF THEN fails = fails + 1
     IF %RGB_GREEN <> &H00008000 THEN fails = fails + 1
     IF %RGB_LIGHTBLUE <> &H00E6D8AD THEN fails = fails + 1
-    IF %LVN_GETDISPINFO <> -150 THEN fails = fails + 1
+    IF %LVN_GETDISPINFO <> -177 THEN fails = fails + 1
     IF %LVN_GETDISPINFOW <> -177 THEN fails = fails + 1
 
     PRINT "FAILURES="; fails

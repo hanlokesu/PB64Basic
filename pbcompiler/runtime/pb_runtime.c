@@ -20092,6 +20092,15 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
         fflush(pb_debug_log);
     }
 #endif
+    if (Msg == 0x0055 /* WM_NOTIFYFORMAT */) {
+        /* A Unicode child control asks its parent whether to send ANSI or
+           Unicode notifications.  PB64 dialogs are Unicode-first; answering
+           the default (DefWindowProcA -> NF_ANSI) forced every owner-data
+           ListView to send LVN_GETDISPINFOA even when the control itself was
+           created with CreateWindowExW, so a WStringZ title reached ANSI
+           code as "R".  Return NF_UNICODE (2) for NF_QUERY and NF_REQUERY. */
+        return 2;
+    }
     if (Msg == 0x0030) /* WM_SETFONT */ {
         pb_font_store(hWnd, (void*)(size_t)wParam);
         return 0;
@@ -25058,15 +25067,15 @@ void* pb_control_add_listview(void* parent, long id, int x, int y, int w, int ht
     void* h;
     pb_icc(PB_ICC_LISTVIEW_CLASSES);
     pb_dlu_to_px_for(parent, &x, &y, &w, &ht);
-    h = CreateWindowExA(user_exstyle, "SysListView32", "",
-                        style, x, y, w, ht, parent,
+    h = CreateWindowExW(user_exstyle, (const short*)L"SysListView32",
+                        (const short*)L"", style, x, y, w, ht, parent,
                         (void*)(long long)id, GetModuleHandleA(0), 0);
     if (h) {
         void* df = pb_dialog_font_for(parent);
-        SendMessageA(h, 0x0030 /* WM_SETFONT */, (unsigned long long)(size_t)df, 1);
+        SendMessageW(h, 0x0030 /* WM_SETFONT */, (unsigned long long)(size_t)df, 1);
         void* hdr = (void*)(size_t)SendMessageA(h, PB_LVM_GETHEADER, 0, 0);
         if (hdr) {
-            SendMessageA(hdr, 0x0030 /* WM_SETFONT */, (unsigned long long)(size_t)df, 1);
+            SendMessageW(hdr, 0x0030 /* WM_SETFONT */, (unsigned long long)(size_t)df, 1);
             pb_listview_header_fix(h, hdr);
         }
         for (int i = 0; i < 16; i++)

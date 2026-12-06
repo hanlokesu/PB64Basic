@@ -11724,6 +11724,15 @@ impl Compiler {
             "MAKEFONT",
             "MAKEDC",
             "MAKEBITMAP",
+            // OpenGL / GLU contexts are pointer-sized on x64 even though the
+            // PBWin 32-bit headers spell them AS DWORD.
+            "WGLCREATECONTEXT",
+            "WGLGETPROCADDRESS",
+            "WGLGETCURRENTCONTEXT",
+            "WGLGETCURRENTDC",
+            "GLUNEWQUADRIC",
+            "GLUNEWTESS",
+            "GLUNEWNURBSRENDERER",
         ];
         // Some API names legitimately end in A (GetClipboardData); only strip
         // the trailing letter when the unsuffixed spelling is in the table.
@@ -12654,13 +12663,27 @@ impl Compiler {
             // and indirect-calls it.
             let (lib_const, _) = self.module.add_string_constant(&dll);
             let (proc_const, _) = self.module.add_string_constant(&proc_name);
+            let is32 = self.module.is_32bit();
             let params: Vec<(String, IrType)> = decl
                 .params
                 .iter()
                 .enumerate()
-                .map(|(i, ty)| (format!("a{}", i), ty.clone()))
+                .map(|(i, ty)| {
+                    // x64 passes every integer argument in a full 64-bit
+                    // register/stack slot.  The PBWin 32-bit headers spell
+                    // DWORD/LONG as i32, and the call site already widens
+                    // those to pointer-sized values.  The dynamic thunk must
+                    // accept the same width; truncating the incoming 64-bit
+                    // pointer to i32 (gluQuadricNormals' GLUquadric*) then
+                    // forwarding it to GLU32.dll crashed at 0xC0000005.
+                    let t = if !is32 && ty == &IrType::I32 {
+                        IrType::I64
+                    } else {
+                        ty.clone()
+                    };
+                    (format!("a{}", i), t)
+                })
                 .collect();
-            let is32 = self.module.is_32bit();
             let mut fb = self.module.create_function_builder_ex_cc(
                 ir_name,
                 &decl.ret_type,
