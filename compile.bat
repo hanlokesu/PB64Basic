@@ -2,9 +2,11 @@
 rem compile.bat - one-click x64 build with the required ABI port step.
 rem Usage: compile.bat [source.bas] [extra include dir]
 rem
-rem Every build runs tools\pbabi64.py port first.  The tool writes a .pb64.bas
-rem copy plus a .abi64-report.txt; the original .bas is never modified.
-setlocal EnableExtensions
+rem Every build runs the ABI port step first.  The released package ships
+rem tools\pbabi64.exe so users do not need Python; source checkouts without the
+rem exe fall back to tools\pbabi64.py plus Python 3.  The tool writes a
+rem .pb64.bas copy plus a .abi64-report.txt; the original .bas is never modified.
+setlocal EnableExtensions EnableDelayedExpansion
 set "BAS=%~1"
 if "%BAS%"=="" set "BAS=examples\hello.bas"
 if not exist "%BAS%" (
@@ -20,15 +22,24 @@ set "PORTDIR=%TEMP%\pb64_port\%STEM%"
 set "PORTED=%PORTDIR%\%STEM%.pb64.bas"
 set "OUTEXE=%SRCDIR%\%STEM%_x64.exe"
 
-rem Locate Python 3.  The py launcher is preferred; python.exe is the fallback.
-set "PY="
-where py >nul 2>nul && set "PY=py -3"
-if not defined PY where python >nul 2>nul && set "PY=python"
-if not defined PY (
-    echo [ERROR] Python 3 is required for the x64 ABI port step.
-    echo         Install Python 3, or run tools\pbabi64.py manually.
-    call :maybe_pause
-    exit /b 2
+rem Prefer the bundled pbabi64.exe so command-line users do not need Python.
+rem Source checkouts without the exe fall back to Python 3.
+set "PORT_EXE=%~dp0tools\pbabi64.exe"
+if not exist "%PORT_EXE%" set "PORT_EXE=%~dp0pbabi64.exe"
+set "PORT_CMD="
+if exist "%PORT_EXE%" (
+    set "PORT_CMD="%PORT_EXE%""
+) else (
+    set "PY="
+    where py >nul 2>nul && set "PY=py -3"
+    if not defined PY where python >nul 2>nul && set "PY=python"
+    if not defined PY (
+        echo [ERROR] pbabi64.exe not found and Python 3 is unavailable.
+        echo         Rebuild tools\pbabi64.exe or install Python 3.
+        call :maybe_pause
+        exit /b 2
+    )
+    set "PORT_CMD=!PY! "%~dp0tools\pbabi64.py""
 )
 
 set "PB64=%~dp0PB64Basic.exe"
@@ -38,7 +49,7 @@ set "RUNTIME=%~dp0pb_runtime_x64.obj"
 if not exist "%RUNTIME%" set "RUNTIME=pb_runtime_x64.obj"
 
 if exist "%PORTDIR%" rd /s /q "%PORTDIR%"
-%PY% "%~dp0tools\pbabi64.py" port "%BAS%" --out-dir "%PORTDIR%"
+%PORT_CMD% port "%BAS%" --out-dir "%PORTDIR%"
 if errorlevel 1 (
     echo.
     echo [ERROR] ABI port failed; the original source was not changed.

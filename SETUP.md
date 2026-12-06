@@ -17,9 +17,10 @@ You need:
 - Permission to install software. If you use a company computer and an
   administrator blocks installations, ask your administrator to run
   `setup.bat` once.
-- **Python 3** for the x64 ABI port step (`tools\pbabi64.py`). If it is
-  missing, `compile.bat` stops and tells you to install it; no third-party
-  Python packages are needed.
+
+**Python is not required for the normal prebuilt package.** The ZIP contains
+`tools\pbabi64.exe`, a stand-alone x64 ABI port helper. Source checkouts without
+that EXE fall back to the Python helper `tools\pbabi64.py`.
 
 The first setup can take **10-30 minutes**. Most of that is the Microsoft
 installer downloading and unpacking Visual C++ Build Tools.
@@ -130,8 +131,9 @@ If you see **`SETUP FINISHED WITH ERRORS`**, one item is still missing. The red
    `Hello from PB64Basic 64-bit!`, and console text in the black window.
    Press a key to close it.
 
-The port step needs Python 3. If `compile.bat` says Python is missing, install
-Python 3, then run `compile.bat` again.
+The port step uses the bundled `tools\pbabi64.exe`; you do not need Python for
+the prebuilt package. If `compile.bat` says `tools\pbabi64.exe` is missing,
+re-extract the ZIP (do not run from inside it).
 
 If this works, the compiler and linker are installed correctly.
 

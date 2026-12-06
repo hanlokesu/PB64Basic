@@ -171,7 +171,8 @@ latest `PB64Basic-Enhanced-vX.Y.Z-x64.zip` from
 Replace `X.Y.Z` with the version you downloaded. The ZIP already contains the
 compiled `PB64Basic.exe`, the 64-bit and 32-bit runtime objects
 (`pb_runtime_x64.obj`, `pb_runtime_x86.obj`), sample programs, the
-`tools\pbabi64.py` x64 ABI port helper, and a one-click `compile.bat`.
+`tools\pbabi64.exe` x64 ABI port helper (no Python needed), and a one-click
+`compile.bat`. The source helper `tools\pbabi64.py` is included too for JK-IDE.
 
 1. **Unzip the package to a normal folder**, for example
    `C:\PB64Basic`. Do not run it from inside the ZIP file.
@@ -190,9 +191,8 @@ compiled `PB64Basic.exe`, the 64-bit and 32-bit runtime objects
 3. **Double-click `compile.bat`.** It runs the x64 ABI port step on
    `examples\hello.bas` and builds `examples\hello_x64.exe`. The demo is
    interactive (it shows a message box and waits for a key), so run
-   `examples\hello_x64.exe` yourself when you want to see it. The port step
-   needs Python 3; if `compile.bat` reports that Python is missing, install
-   Python 3 and run it again.
+   `examples\hello_x64.exe` yourself when you want to see it. The package
+   contains `tools\pbabi64.exe`; **you do not need to install Python.**
 
 > **Which download should I use?** The green **Code → Download ZIP** button
 > (named `PB64Basic-main.zip` by GitHub) is the **raw source tree only** —
@@ -238,7 +238,7 @@ compiled `PB64Basic.exe`, the 64-bit and 32-bit runtime objects
    does both for you.
 
    ```bat
-   python tools\pbabi64.py port your_program.bas --out-dir "%TEMP%\pb64_port\your_program"
+   tools\pbabi64.exe port your_program.bas --out-dir "%TEMP%\pb64_port\your_program"
    PB64Basic build "%TEMP%\pb64_port\your_program\your_program.pb64.bas" ^
      -o your_program_x64.exe --exe --target x86_64-pc-windows-msvc ^
      --runtime-lib pb_runtime_x64.obj ^
@@ -247,16 +247,18 @@ compiled `PB64Basic.exe`, the 64-bit and 32-bit runtime objects
 
    The original `your_program.bas` is not modified. `port` writes the
    `.pb64.bas` copy and a `.abi64-report.txt` listing every declaration it
-   changed.
+   changed. `compile.bat` prefers `tools\pbabi64.exe` when present; a source
+   checkout without the EXE falls back to `python tools\pbabi64.py`.
 
-> **Command-line workflow changed in v0.2.225.** The old one-step
+> **Command-line workflow changed in v0.2.225 and v0.2.226.** The old one-step
 > `PB64Basic build your_program.bas` is no longer the supported x64 path for
 > GDI+ or handle-heavy code. It still compiles, but PB/Win 10 headers spell
 > many x64 handles as `DWORD`; the resulting EXE can truncate them at run time.
-> Run `python tools\pbabi64.py port ...` first, or use `compile.bat`, which
-> does it automatically. `audit` is read-only; `port` writes only the
-> `.pb64.bas` copy and report. The port step is x64-only: do not feed a
-> `.pb64.bas` to the i686 target.
+> Run the ABI `port` step first, or use `compile.bat`, which does it
+> automatically. **As of v0.2.226 the released package ships
+> `tools\pbabi64.exe`, so command-line users do not need Python.** `audit` is
+> read-only; `port` writes only the `.pb64.bas` copy and report. The port step
+> is x64-only: do not feed a `.pb64.bas` to the i686 target.
 
 That is all a new user needs to know. The sections below explain the build
 in detail for contributors.
@@ -266,13 +268,23 @@ in detail for contributors.
 ## Build
 
 Prerequisites: a Rust toolchain (`rustup`) and, for linking, LLVM/Clang.
-The x64 ABI port helper (`tools/pbabi64.py`) also needs Python 3; it has no
-third-party dependencies.
+The released package already contains `tools/pbabi64.exe`, so command-line users
+do not need Python. Source contributors can either build the EXE with
+PyInstaller or run the Python helper directly; it has no third-party
+dependencies.
 
 ```bash
 # inside the workspace root (pbsrc/)
 cargo build --release -p pbcompiler
 # binary: target/release/PB64Basic.exe
+```
+
+Optional: rebuild the stand-alone port tool for the release package on Windows.
+
+```bat
+python -m PyInstaller --onefile --console --name pbabi64 ^
+  --distpath tools --workpath "%TEMP%\pb64-pyi-build" ^
+  --specpath "%TEMP%\pb64-pyi-build" tools\pbabi64.py
 ```
 
 ## Usage
@@ -281,7 +293,7 @@ Compile a PB program to a 64-bit exe. The supported path ports a copy first;
 `compile.bat` wraps both commands:
 
 ```bat
-python tools\pbabi64.py port program.bas --out-dir "%TEMP%\pb64_port\program"
+tools\pbabi64.exe port program.bas --out-dir "%TEMP%\pb64_port\program"
 PB64Basic build "%TEMP%\pb64_port\program\program.pb64.bas" ^
   -o program_x64.exe --exe --target x86_64-pc-windows-msvc ^
   --runtime-lib pb_runtime_x64.obj ^
@@ -513,7 +525,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 444 (v0.2.225). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 445 (v0.2.226). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 445 (v0.2.226) - command-line port tool is now a stand-alone pbabi64.exe built with PyInstaller; compile.bat and build_mydll.bat prefer it and fall back to Python only in source checkouts; the package includes both exe and .py.
 > batch 444 (v0.2.225) - command-line port-first: compile.bat ports before build; README/SETUP document the two-step x64 flow; compiler promotes TOKEN/CALLBACK; setup keeps Pb64HelpFile/Pb64Cwd.
 > batch 443 (v0.2.224) - Gary Beene batch 10 close-out: 0867 / 1108 / 1221 now identical; full rerun 41 identical / 0 near / 6 diff / 3 run_skipped.
 > batch 442 (v0.2.222) - batch 9 closure: 0348/1130 identical, 1110 icons, 1218 capture, 0556 no crash, 1351 documented; full rerun 40 identical / 4 near / 5 diff / 1 skipped.
@@ -1266,26 +1279,13 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
-### v0.2.225 (2026-12-07)
 
-> command-line port-first release (batch 444) - the supported x64 command-line workflow is now two steps. `compile.bat` runs `tools\pbabi64.py port` on the selected `.bas`, then builds the generated `.pb64.bas` copy; the original source is never modified. The same rule is in the packaged `compile.bat`, README, SETUP.md, and `examples\build_mydll.bat`. `audit` remains read-only; `port` writes the copy plus `<stem>.abi64-report.txt`.
+### v0.2.226 (2026-12-07)
 
-> Why the one-step command changed: PB/Win 10 headers declare GDI+ object handles, HWND/HDC, tokens and callback fields as `DWORD`. A direct x64 build can succeed and then truncate the high half at run time (`Unable to start GDI+` or `0xC0000005`). The port step changes only declarations it can justify and leaves the original file untouched. `PB64Basic.exe build source.bas` still runs for compatibility, but it is no longer the supported x64 path for handle-heavy code.
+> command-line standalone port tool (batch 445) - the released package now ships `tools\pbabi64.exe`, a PyInstaller build of `tools\pbabi64.py`. Command-line users no longer need Python. `compile.bat` and `examples\build_mydll.bat` prefer the EXE; a source checkout without it still falls back to Python 3 plus `tools\pbabi64.py`. Both the EXE and the `.py` source helper remain in the ZIP so JK-IDE keeps working.
 
-> Compiler: `TOKEN` / `*TOKEN` and `*CALLBACK` fields are native-width on x64. `GdiplusStartupInput` is 24 bytes (version + pad + callback + two BOOLs), and a `GLOBAL token AS DWORD` becomes an 8-byte slot.
+> Packaging and verification: `build-release-v2.ps1` copies the ignored `tools\pbabi64.exe` into the package explicitly (robocopy excludes `*.exe`), and `verify_release_zip.py` now requires `tools/pbabi64.exe`, `tools/pbabi64.py` and a `compile.bat` that invokes `pbabi64.exe`. The port command and its `.abi64-report.txt` output are unchanged.
 
-> Setup: `setup.bat` preserves an existing `Pb64HelpFile` and points `Pb64Cwd` at the directory that actually contains both runtime objects, so a source checkout does not pick a stale target runtime or fail the 32-bit menu.
+> Self-check: `examples\batch445_test.bas` asserts `VERSION$() = "v0.2.226"`. Verification includes `pbabi64.exe --help`, a port of `examples\hello.bas`, `compile.bat` with the bundled EXE, and the Python fallback after temporarily removing the EXE. No compiler language semantics changed in this release.
 
-> Verification: `compile.bat examples\hello.bas` -> port change=0, build OK. `compile.bat ...\pbPacMan.bas` -> port change=115, build OK, 402,944-byte x64 EXE. `build_mydll.bat` -> port change=1, DLL + import library + host EXE all built. `examples\batch444_test.bas` -> `SIZEOF(GDIINPUT)=24`, `SIZEOF(gToken)=8`, exit 0. The release zip includes `tools\pbabi64.py` and the port-first batch.
-
-> Docs: the README maintainer byline now uses the GitHub handle `HANLOKESU`.
-
-### v0.2.224 (2026-12-06)
-
-> batch 443 close-out (v0.2.224) - the three batch-10 near pairs are now identical; no sample was replaced. 0867: PB/Win 10 clears the low 4 style bits of a `BUTTON` carrying `WS_BORDER`, turning `0x50800001` into `0x50800000`; PB64Basic now performs the same normalisation. 1108: PB/Win 10 loads the 100x100 `COWGIRL` bitmap natively and resizes it through a 16bpp 565 DIB with `BLACKONWHITE`; PB64Basic now uses that same path, and the harness captures both sides at timer tick 30. 1221: the raw 34-pixel difference was a DWM-corner capture artefact; both windows are now positioned and activated, animation is phase-aligned by starting both and taking 60 frame pairs, and the OS notification rectangle plus the DWM corner are masked on both sides. 0670: the Scintilla caret is hidden with `SCI_SETCARETSTYLE(2)`; `WM_KILLFOCUS` had produced a false blank identical.
-
-> Full batch-10 rerun: 50/50 compiled by both compilers, 47/50 windows launched, **41 identical / 0 near / 6 diff / 3 run_skipped**. The 6 known differences remain: 1012 62.957%, 1104 20.533%, 0435 4.608%, 0668 1.128%, 1215 5.590%, 1238 66.786%. 1221 is identical only under the stated phase and notification/DWM-mask capture; the raw sequential capture still differs (6.617%), and the report records that boundary. The 3 skips are 1128 Set Wallpaper, 0889 Wipe Drive and 1171 Write Directly to Desktop (safety). No replacement sample was used to obtain these results. Self-check: `examples/batch443_test.bas` (COLOR assignment, QUAD size, fails=0).
-
-> Release assets: the x64 zip plus two comparison videos. `pb64basic-vs-pbwin10-batch10.mp4` (61.0 s, 1920x1080, 915 frames, H.264) shows 0867, 1108, 1221, 1051, 0566, 0386 and the remaining 1104 difference, with the 1128 safety skip stated explicitly. `pb64basic-vs-pbwin10-batch1-8.mp4` (63.0 s, 1920x1080, 945 frames, H.264) is the eight-batch retrospective covering batches 1-8 and 401 selected sources. All comparison videos are indexed in README > Comparison videos.
-
-The current release is listed here. The complete history (315 releases) is in [CHANGELOG.md](CHANGELOG.md).
+The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).
