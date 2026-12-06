@@ -1,7 +1,7 @@
 # PB64Basic
 
 [**Latest changes**](https://github.com/hanlokesu/PB64Basic/releases) · [**Download latest**](https://github.com/hanlokesu/PB64Basic/releases/latest)  
-[**How to use**](#getting-started-new-users) · [**Documentation map**](docs/INDEX.md) · [**JK-IDE integration**](jkide/README-jkide.md) · [**PB/CC**](docs/PBCC.md) · [**PB64Basic Android**](PB64Basic-Android/README.md) · [**PB64Basic x64**](docs/TARGETS.md#x64-target) · [**PB64Basic x86**](docs/TARGETS.md#x86-target) · [**PB64Basic CHM**](jkide/README.md#pb64basic-chm)
+[**How to use**](#getting-started-new-users) · [**Documentation map**](docs/INDEX.md) · [**JK-IDE integration**](jkide/README-jkide.md) · [**PB/CC**](docs/PBCC.md) · [**PB64Basic Android**](PB64Basic-Android/README.md) · [**PB64Basic x64**](docs/TARGETS.md#x64-target) · [**PB64Basic x86**](docs/TARGETS.md#x86-target) · [**PB64Basic CHM**](jkide/README.md#pb64basic-chm) · [**Comparison videos**](#comparison-videos)
 
 [![CI](https://github.com/hanlokesu/PB64Basic/actions/workflows/ci.yml/badge.svg)](https://github.com/hanlokesu/PB64Basic/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/hanlokesu/PB64Basic)](https://github.com/hanlokesu/PB64Basic/releases)
@@ -1195,6 +1195,21 @@ statements:
   corrupt the heap); it is not a data-corruption path.
 - **Debug APKs**: the Android demo suite is debug-signed for local testing.
   Distribution requires a release keystore.
+
+---
+
+## Comparison videos
+
+The same PowerBASIC source, compiled twice: PB/Win 10 on the left and PB64Basic on the right. Direct MP4 downloads from GitHub Releases.
+
+| Video | Covers | Captures | Length |
+|---|---|---|---|
+| [Batches 1-8 retrospective](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.224/pb64basic-vs-pbwin10-batch1-8.mp4) | First eight Gary Beene batches; 401 selected sources. Batches 1-2 are the source-only foundation; batches 3-7 are each batch's recorded close-out; batch 8 is the v0.2.221 re-run. | 8 batches | 63 s |
+| [Batch 8 re-run](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.221/pb64basic-vs-pbwin10-batch8upg.mp4) | 50 samples on v0.2.221. | 50/50 identical | 52 s |
+| [Batch 9](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.220/pb64basic-vs-pbwin10-batch9.mp4) | 50 fresh samples on v0.2.220. | 40 identical / 4 near / 5 diff / 1 skipped | 83 s |
+| [Batch 10](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.224/pb64basic-vs-pbwin10-batch10.mp4) | 50 fresh samples on v0.2.224. | 41 identical / 6 diff / 3 skipped | 61 s |
+
+All videos are 1920x1080 H.264 MP4. Batch 9's skipped sample is documented in its release notes; batch 10's three skipped samples and six diff pairs are documented in `CHANGELOG.md` and the release notes. Batches 1-2 are not claimed as pixel-proven because no standalone pixel-pair set is stored in this repository.
 
 ---
 
