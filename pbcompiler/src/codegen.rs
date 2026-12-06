@@ -2837,6 +2837,16 @@ impl Compiler {
         if n.ends_with("PROC") || n.ends_with("PFN") || n.ends_with("FNPTR") {
             return true;
         }
+        // Opaque tokens are pointer-sized handles in Win32: the GDI+ startup /
+        // shutdown token is ULONG_PTR, and impersonation / access tokens are
+        // HANDLE.  The PB/Win 10 GDI+ header spells it DWORD, so on x64 a
+        // 4-byte slot keeps only the low half of the value, GdiplusStartup
+        // writes past the slot, and GdiplusShutdown receives a truncated
+        // token.  Recognise the conventional spelling instead of forcing the
+        // user to hand-port every GDI+ sample.
+        if n == "TOKEN" || n.ends_with("TOKEN") {
+            return true;
+        }
         // `IMPORT ADDR ... TO gaddr, ghndl` stores a 64-bit function address
         // and module handle.  The classic PBWin spelling is a LONG/DWORD; on
         // x64 that truncates the address and a later `CALL DWORD gaddr` jumps
@@ -2906,6 +2916,14 @@ impl Compiler {
             "BMBITS",
         ];
         if EXACT.contains(&n.as_str()) {
+            return true;
+        }
+        // A callback member is a function pointer even when the 32-bit header
+        // spells it DWORD.  GdiplusStartupInput.DebugEventCallback is the
+        // concrete case: leaving it 4 bytes makes the TYPE 16 bytes and puts
+        // the two BOOLs at +8, where gdiplus.dll reads a callback pointer; the
+        // native x64 layout is 24 bytes (version + pad + callback + 2 BOOLs).
+        if n.ends_with("CALLBACK") && !n.starts_with("DW") {
             return true;
         }
         // Win32 structure members spelled hItem / hTree / hNode are HTREEITEM

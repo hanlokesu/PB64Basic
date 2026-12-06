@@ -17,6 +17,9 @@ You need:
 - Permission to install software. If you use a company computer and an
   administrator blocks installations, ask your administrator to run
   `setup.bat` once.
+- **Python 3** for the x64 ABI port step (`tools\pbabi64.py`). If it is
+  missing, `compile.bat` stops and tells you to install it; no third-party
+  Python packages are needed.
 
 The first setup can take **10-30 minutes**. Most of that is the Microsoft
 installer downloading and unpacking Visual C++ Build Tools.
@@ -118,11 +121,17 @@ If you see **`SETUP FINISHED WITH ERRORS`**, one item is still missing. The red
 ## Step 6 - Test that it works
 
 1. In the same folder, double-click **`compile.bat`**.
-2. A black window compiles `examples\hello.bas` and runs
+2. A black window runs the x64 ABI port step on `examples\hello.bas` and
+   builds `examples\hello_x64.exe`. The original `.bas` is not modified;
+   the ported copy and its report are under `%TEMP%\pb64_port\hello`.
+3. When the window says **COMPILE OK**, close it, then double-click
    `examples\hello_x64.exe`.
-3. You should see a small **PB64Basic** message box with
+4. You should see a small **PB64Basic** message box with
    `Hello from PB64Basic 64-bit!`, and console text in the black window.
-4. Press a key to close the console window.
+   Press a key to close it.
+
+The port step needs Python 3. If `compile.bat` says Python is missing, install
+Python 3, then run `compile.bat` again.
 
 If this works, the compiler and linker are installed correctly.
 

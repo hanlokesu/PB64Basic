@@ -4,6 +4,20 @@ Complete release history for PB64Basic, newest first.
 
 The first entry is also shown in the [README](README.md#changelog).
 
+### v0.2.225 (2026-12-07)
+
+> command-line port-first release (batch 444) - the supported x64 command-line workflow is now two steps. `compile.bat` runs `tools\pbabi64.py port` on the selected `.bas`, then builds the generated `.pb64.bas` copy; the original source is never modified. The same rule is in the packaged `compile.bat`, README, SETUP.md, and `examples\build_mydll.bat`. `audit` remains read-only; `port` writes the copy plus `<stem>.abi64-report.txt`.
+
+> Why the one-step command changed: PB/Win 10 headers declare GDI+ object handles, HWND/HDC, tokens and callback fields as `DWORD`. A direct x64 build can succeed and then truncate the high half at run time (`Unable to start GDI+` or `0xC0000005`). The port step changes only declarations it can justify and leaves the original file untouched. `PB64Basic.exe build source.bas` still runs for compatibility, but it is no longer the supported x64 path for handle-heavy code.
+
+> Compiler: `TOKEN` / `*TOKEN` and `*CALLBACK` fields are native-width on x64. `GdiplusStartupInput` is 24 bytes (version + pad + callback + two BOOLs), and a `GLOBAL token AS DWORD` becomes an 8-byte slot.
+
+> Setup: `setup.bat` preserves an existing `Pb64HelpFile` and points `Pb64Cwd` at the directory that actually contains both runtime objects, so a source checkout does not pick a stale target runtime or fail the 32-bit menu.
+
+> Verification: `compile.bat examples\hello.bas` -> port change=0, build OK. `compile.bat ...\pbPacMan.bas` -> port change=115, build OK, 402,944-byte x64 EXE. `build_mydll.bat` -> port change=1, DLL + import library + host EXE all built. `examples\batch444_test.bas` -> `SIZEOF(GDIINPUT)=24`, `SIZEOF(gToken)=8`, exit 0. The release zip includes `tools\pbabi64.py` and the port-first batch.
+
+> Docs: the README maintainer byline now uses the GitHub handle `HANLOKESU`.
+
 ### v0.2.224 (2026-12-06)
 
 > batch 443 close-out (v0.2.224) - the three batch-10 near pairs are now identical; no sample was replaced. 0867: PB/Win 10 clears the low 4 style bits of a `BUTTON` carrying `WS_BORDER`, turning `0x50800001` into `0x50800000`; PB64Basic now performs the same normalisation. 1108: PB/Win 10 loads the 100x100 `COWGIRL` bitmap natively and resizes it through a 16bpp 565 DIB with `BLACKONWHITE`; PB64Basic now uses that same path, and the harness captures both sides at timer tick 30. 1221: the raw 34-pixel difference was a DWM-corner capture artefact; both windows are now positioned and activated, animation is phase-aligned by starting both and taking 60 frame pairs, and the OS notification rectangle plus the DWM corner are masked on both sides. 0670: the Scintilla caret is hidden with `SCI_SETCARETSTYLE(2)`; `WM_KILLFOCUS` had produced a false blank identical.

@@ -174,13 +174,15 @@ rem Compilers > PBXB64 menu. Read the previous values first and reuse them.
 set "OLD_PBWIN="
 set "OLD_PB64="
 set "OLD_PBX="
+set "OLD_PB64HELP="
 if not exist "%JKIDE_DIR%\JKIDE.ini" goto :old_ini_done
-"%SystemRoot%\System32\findstr.exe" /b /i "PbwinExe= Pb64Exe= Pbxb64Exe=" "%JKIDE_DIR%\JKIDE.ini" > "%TEMP%\pb64_old_ini.txt" 2>nul
+"%SystemRoot%\System32\findstr.exe" /b /i "PbwinExe= Pb64Exe= Pbxb64Exe= Pb64HelpFile=" "%JKIDE_DIR%\JKIDE.ini" > "%TEMP%\pb64_old_ini.txt" 2>nul
 if not exist "%TEMP%\pb64_old_ini.txt" goto :old_ini_done
 for /f "usebackq tokens=1,* delims==" %%A in ("%TEMP%\pb64_old_ini.txt") do (
     if /i "%%A"=="PbwinExe" set "OLD_PBWIN=%%B"
     if /i "%%A"=="Pb64Exe" set "OLD_PB64=%%B"
     if /i "%%A"=="Pbxb64Exe" set "OLD_PBX=%%B"
+    if /i "%%A"=="Pb64HelpFile" set "OLD_PB64HELP=%%B"
 )
 del "%TEMP%\pb64_old_ini.txt" >nul 2>nul
 :old_ini_done
@@ -246,6 +248,14 @@ echo [WARN] The file "%PBX_INPUT%" does not exist - skipping PBXB64.
 if defined PBXB64 for %%F in ("%PBXB64%") do set "PBXB64DIR=%%~dpF"
 set "PB64DIR="
 if defined PB64 for %%F in ("%PB64%") do set "PB64DIR=%%~dpF"
+rem The compiler may live in target\release while the current runtime objects
+rem are in the repo root.  Pb64Cwd is the working directory JK-IDE uses before
+rem invoking the compiler, so point it at whichever directory actually has BOTH
+rem runtimes; otherwise a source checkout can pick up a stale target\release
+rem runtime or fail the 32-bit menu because pb_runtime_x86.obj is missing.
+set "PB64_WD=%PB64DIR%"
+if not exist "%PB64DIR%pb_runtime_x64.obj" if exist "%PB64_REPO%\pb_runtime_x64.obj" set "PB64_WD=%PB64_REPO%"
+if not exist "%PB64DIR%pb_runtime_x86.obj" if exist "%PB64_REPO%\pb_runtime_x86.obj" if exist "%PB64_REPO%\pb_runtime_x64.obj" set "PB64_WD=%PB64_REPO%"
 set "PBWIN_BIN="
 if defined PBWIN for %%F in ("%PBWIN%") do set "PBWIN_BIN=%%~dpF"
 set "PBWIN_CWD="
@@ -301,6 +311,7 @@ if defined ANDROID_BUILD (
 ) else (
     echo [WARN] Android APK builder not found - install PB64Basic-Android or set AndroidBuildScript in JKIDE.ini.
 )
+if not defined PB64 echo [WARN] Pb64Exe was not found - JKIDE.ini Pb64Exe will be empty.
 > "%JKIDE_DIR%\JKIDE.ini" (
     echo [Compilers]
     echo ; JK-IDE Compilers menu configuration.
@@ -310,9 +321,12 @@ if defined ANDROID_BUILD (
     if defined PBWIN echo PbwinCwd=%PBWIN_CWD%
     if defined PBWIN echo PbwinInc=%PBWIN_INC%
     echo Pb64Exe=%PB64%
-    echo Pb64Cwd=%PB64DIR%
+    echo Pb64Cwd=%PB64_WD%
+    echo ; Pb64Runtime: 64-bit runtime; Pb64RuntimeX86: 32-bit runtime for PB64Basic 32bit.
     echo Pb64Runtime=pb_runtime_x64.obj
     echo Pb64RuntimeX86=pb_runtime_x86.obj
+    if exist "%JKIDE_DIR%\PB64Basic.chm" echo Pb64HelpFile=%JKIDE_DIR%\PB64Basic.chm
+    if not exist "%JKIDE_DIR%\PB64Basic.chm" if defined OLD_PB64HELP echo Pb64HelpFile=%OLD_PB64HELP%
     echo Pbxb64Exe=%PBXB64%
     if defined PBXB64 echo Pbxb64Cwd=%PBXB64DIR%
     if not defined PBXB64 echo Pbxb64Cwd=
@@ -321,11 +335,8 @@ if defined ANDROID_BUILD (
     rem rewrites PbHelpFile only after a successful copy; if a locked file blocks
     rem the copy, the previous usable value stays instead of pointing at a file
     rem that was never created.
-    if exist "%JKIDE_DIR%\PBWin.chm" (
-        echo PbHelpFile=%JKIDE_DIR%\PBWin.chm
-    ) else (
-        echo PbHelpFile=%JKIDE_DIR%\PB.chm
-    )
+    if exist "%JKIDE_DIR%\PBWin.chm" echo PbHelpFile=%JKIDE_DIR%\PBWin.chm
+    if not exist "%JKIDE_DIR%\PBWin.chm" echo PbHelpFile=%JKIDE_DIR%\PB.chm
 )
 echo [OK] wrote JKIDE.ini
 if exist "%~dp0jkide\PB64Basic.chm" (
