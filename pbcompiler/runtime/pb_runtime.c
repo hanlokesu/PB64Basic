@@ -14641,6 +14641,89 @@ void* pb_graphic_bitmap_load(char* fname) {
 /* GRAPHIC BITMAP LOAD BmpName$, nWidth, nHeight TO hBmp
    A leading '#' selects a resource id (DIGITAL/HITGAME); otherwise the
    period rule is the same as GRAPHIC RENDER (file vs resource). */
+/* PBWin10's GRAPHIC BITMAP LOAD with explicit width/height converts the
+   native bitmap through a 16bpp 565 DIB and StretchBlt BLACKONWHITE, then
+   expands each 5/6-bit component by a left shift (no bit replication).
+   1108's 100x100 COWGIRL resource therefore appears quantized to
+   0xRRGGBB values whose low bits are clear, while a plain LoadImageA
+   resize keeps full 24-bit colour.  Reproduce that path so a scaled
+   GRAPHIC BITMAP LOAD matches PBWin10 pixel-for-pixel. */
+static void* pb_graphic_bitmap_scale_565(void* hsrc, int nw, int nh) {
+    unsigned char bm[40];
+    unsigned char bi16[52];
+    unsigned char bi32[40];
+    int bw, bh;
+    if (!hsrc || nw <= 0 || nh <= 0) return 0;
+    memset(bm, 0, sizeof(bm));
+    if (!GetObjectA(hsrc, sizeof(bm), (void*)bm)) return 0;
+    bw = bm[4] | (bm[5] << 8) | (bm[6] << 16) | (bm[7] << 24);
+    bh = bm[8] | (bm[9] << 8) | (bm[10] << 16) | (bm[11] << 24);
+    if (bw <= 0 || bh <= 0) return 0;
+    void* src = CreateCompatibleDC(0);
+    if (!src) return 0;
+    void* oldsrc = SelectObject(src, hsrc);
+    memset(bi16, 0, sizeof(bi16));
+    bi16[0] = 52;                       /* sizeof(BITMAPINFOHEADER) + 12 */
+    bi16[4] = (unsigned char)(nw & 255); bi16[5] = (unsigned char)((nw >> 8) & 255);
+    bi16[6] = (unsigned char)((nw >> 16) & 255); bi16[7] = (unsigned char)((nw >> 24) & 255);
+    { int nhh = -nh;
+      bi16[8] = (unsigned char)(nhh & 255); bi16[9] = (unsigned char)((nhh >> 8) & 255);
+      bi16[10] = (unsigned char)((nhh >> 16) & 255); bi16[11] = (unsigned char)((nhh >> 24) & 255); }
+    bi16[12] = 1;                       /* planes */
+    bi16[14] = 16;                      /* bit count */
+    bi16[16] = 3;                       /* BI_BITFIELDS */
+    bi16[40] = 0x00; bi16[41] = 0xF8;   /* red mask   0x0000F800 */
+    bi16[44] = 0xE0; bi16[45] = 0x07;   /* green mask 0x000007E0 */
+    bi16[48] = 0x1F; bi16[49] = 0x00;   /* blue mask  0x0000001F */
+    void* bits16 = 0;
+    void* h16 = CreateDIBSection(src, (void*)bi16, 0, &bits16, 0, 0);
+    if (!h16) { SelectObject(src, oldsrc); DeleteDC(src); return 0; }
+    void* d16 = CreateCompatibleDC(src);
+    void* old16 = SelectObject(d16, h16);
+    SetStretchBltMode(d16, 1 /* BLACKONWHITE */);
+    int ok = StretchBlt(d16, 0, 0, nw, nh, src, 0, 0, bw, bh, 0x00CC0020 /* SRCCOPY */);
+    if (!ok) {
+        SelectObject(d16, old16); DeleteObject(h16); DeleteDC(d16);
+        SelectObject(src, oldsrc); DeleteDC(src); return 0;
+    }
+    memset(bi32, 0, sizeof(bi32));
+    bi32[0] = 40;
+    bi32[4] = (unsigned char)(nw & 255); bi32[5] = (unsigned char)((nw >> 8) & 255);
+    bi32[6] = (unsigned char)((nw >> 16) & 255); bi32[7] = (unsigned char)((nw >> 24) & 255);
+    { int nhh = -nh;
+      bi32[8] = (unsigned char)(nhh & 255); bi32[9] = (unsigned char)((nhh >> 8) & 255);
+      bi32[10] = (unsigned char)((nhh >> 16) & 255); bi32[11] = (unsigned char)((nhh >> 24) & 255); }
+    bi32[12] = 1;
+    bi32[14] = 32;
+    void* bits32 = 0;
+    void* h32 = CreateDIBSection(src, (void*)bi32, 0, &bits32, 0, 0);
+    if (!h32) {
+        SelectObject(d16, old16); DeleteObject(h16); DeleteDC(d16);
+        SelectObject(src, oldsrc); DeleteDC(src); return 0;
+    }
+    void* d32 = CreateCompatibleDC(src);
+    void* old32 = SelectObject(d32, h32);
+    int ok2 = BitBlt(d32, 0, 0, nw, nh, d16, 0, 0, 0x00CC0020);
+    if (ok2 && bits32) {
+        unsigned char* p = (unsigned char*)bits32;
+        int n = nw * nh;
+        for (int i = 0; i < n; i++) {
+            p[0] &= 0xF8; /* blue 5-bit << 3 */
+            p[1] &= 0xFC; /* green 6-bit << 2 */
+            p[2] &= 0xF8; /* red 5-bit << 3 */
+            p[3] = 0xFF;
+            p += 4;
+        }
+    }
+    SelectObject(d32, old32);
+    SelectObject(d16, old16);
+    DeleteObject(h16);
+    DeleteDC(d32); DeleteDC(d16);
+    SelectObject(src, oldsrc); DeleteDC(src);
+    if (!ok2) { DeleteObject(h32); return 0; }
+    return h32;
+}
+
 void* pb_graphic_bitmap_load_ex(char* fname, int nw, int nh) {
     if (!fname) return 0;
     unsigned int flags = 0;
@@ -14660,8 +14743,16 @@ void* pb_graphic_bitmap_load_ex(char* fname, int nw, int nh) {
     } else {
         inst = GetModuleHandleA(0);
     }
-    void* h = LoadImageA(inst, name, 0 /* IMAGE_BITMAP */, nw, nh, flags);
-    if (!h && inst) h = LoadImageA(0, fname, 0, nw, nh, 0x10);
+    void* h = LoadImageA(inst, name, 0 /* IMAGE_BITMAP */, 0, 0, flags);
+    if (!h && inst) h = LoadImageA(0, fname, 0, 0, 0, 0x10);
+    if (h && nw > 0 && nh > 0) {
+        void* scaled = pb_graphic_bitmap_scale_565(h, nw, nh);
+        DeleteObject(h);
+        if (scaled) return scaled;
+        /* fall through to the old LoadImageA resize only if GDI failed */
+        h = LoadImageA(inst, name, 0, nw, nh, flags);
+        if (!h && inst) h = LoadImageA(0, fname, 0, nw, nh, 0x10);
+    }
     return h;
 }
 
@@ -22287,7 +22378,11 @@ void* pb_control_add_button_ex(void* parent, long id, const char* text,
        default frames on 0091/0100/0116/0149/0940 and 1322). */
     /* Keep the caller's BS_* bits intact.  The old code stripped bit 0 unless
        the id was 1, which also removed an explicit %BS_DEFAULT from samples
-       such as 0143. */
+       such as 0143.  PBWin10, however, clears the low four BS bits whenever
+       WS_BORDER is present: a BUTTON style of %WS_BORDER Or %SS_CENTER
+       (0x00800001) is created as 0x00800000, while the same BS bit without
+       WS_BORDER stays visible.  0867 depends on that normalization. */
+    if (s & 0x00800000u) s &= ~0x0000000Fu;
     s |= 0x40000000u | 0x10000000u; /* WS_CHILD | WS_VISIBLE */
     void* hw = CreateWindowExA((unsigned long)exstyle, "BUTTON", text, s,
                             x, y, w, h, parent,
@@ -22314,6 +22409,7 @@ void* pb_control_add_button_ex_w(void* parent, long id, const char* text,
                                  int x, int y, int w, int h,
                                  long style, long exstyle, void* fn) {
     long s = style ? style : 0x10000;
+    if (s & 0x00800000L) s &= ~0x0000000FL; /* match PBWin WS_BORDER BS-bit strip */
     return pb_control_add_text_w(parent, id, text, x, y, w, h,
                                  "BUTTON", s, exstyle, fn);
 }

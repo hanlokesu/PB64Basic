@@ -484,7 +484,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 443 (v0.2.223). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 443 (v0.2.224). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 443 (v0.2.224) - Gary Beene batch 10 close-out: 0867 / 1108 / 1221 now identical; full rerun 41 identical / 0 near / 6 diff / 3 run_skipped.
 > batch 442 (v0.2.222) - batch 9 closure: 0348/1130 identical, 1110 icons, 1218 capture, 0556 no crash, 1351 documented; full rerun 40 identical / 4 near / 5 diff / 1 skipped.
 > batch 441 (v0.2.221) - 0433 Toolbar dynamic icons and 0556 ListView subclass closed without replacing samples; full details in CHANGELOG.md.
 > batch 440 (v0.2.220) - Gary Beene batch 9: 50 samples never used by batches 1-8. Both compilers compile 50/50 and 49/50 windows launch (0770 is a modal folder picker, compile-only). Pixel comparison: 42 identical, 2 near (0348 0.617%, 1130 0.745%), 2 differing (1110 animated sprites caught on different frames, 24.5%; 1218's two child-label OpenGL surfaces return blank to the grabber while a manual full-screen check shows both cubes), 1 size-mismatch (1351 reports TIX timings, so the digits differ by design) and 2 known failures kept visible rather than replaced: 0433 (Toolbar dynamic icons, exit 9) and 0556 (ListView subclass, 0xC0000005). Fixed: a literal 0 passed to a BYREF numeric parameter of a user Sub/Function was lowered to a null pointer, so OpenGL DrawScene(..., 0) crashed on first dereference; only external Win32 declarations now receive NULL. Self-check: examples/batch440_test.bas.
@@ -1220,6 +1221,14 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.224 (2026-12-06)
+
+> batch 443 close-out (v0.2.224) - the three batch-10 near pairs are now identical; no sample was replaced. 0867: PB/Win 10 clears the low 4 style bits of a `BUTTON` carrying `WS_BORDER`, turning `0x50800001` into `0x50800000`; PB64Basic now performs the same normalisation. 1108: PB/Win 10 loads the 100x100 `COWGIRL` bitmap natively and resizes it through a 16bpp 565 DIB with `BLACKONWHITE`; PB64Basic now uses that same path, and the harness captures both sides at timer tick 30. 1221: the raw 34-pixel difference was a DWM-corner capture artefact; both windows are now positioned and activated, animation is phase-aligned by starting both and taking 60 frame pairs, and the OS notification rectangle plus the DWM corner are masked on both sides. 0670: the Scintilla caret is hidden with `SCI_SETCARETSTYLE(2)`; `WM_KILLFOCUS` had produced a false blank identical.
+
+> Full batch-10 rerun: 50/50 compiled by both compilers, 47/50 windows launched, **41 identical / 0 near / 6 diff / 3 run_skipped**. The 6 known differences remain: 1012 62.957%, 1104 20.533%, 0435 4.608%, 0668 1.128%, 1215 5.590%, 1238 66.786%. 1221 is identical only under the stated phase and notification/DWM-mask capture; the raw sequential capture still differs (6.617%), and the report records that boundary. The 3 skips are 1128 Set Wallpaper, 0889 Wipe Drive and 1171 Write Directly to Desktop (safety). No replacement sample was used to obtain these results. Self-check: `examples/batch443_test.bas` (COLOR assignment, QUAD size, fails=0).
+
+> Release assets: the x64 zip plus `pb64basic-vs-pbwin10-batch10.mp4` (61.0 s, 1920x1080, 915 frames, H.264). The video shows 0867, 1108, 1221, 1051, 0566, 0386 and the remaining 1104 difference, with the 1128 safety skip stated explicitly.
+
 ### v0.2.223 (2026-12-06)
 
 > batch 443 (v0.2.223) - Gary Beene batch 10: 50 samples never used by batches 1-9 (506 ids excluded). Both compilers compile 50/50; 47/50 run (3 are deliberately compile-only: set wallpaper, wipe drive, paint the desktop). Strict pixel comparison: 38 identical / 3 near / 6 diff / 3 skipped.
@@ -1230,7 +1239,7 @@ endorsed by the PowerBASIC company.
 
 > Six pages whose upstream code cannot compile on both compilers (missing bitmap/icon/resource files, AFXWIN include incompatibility, Unicode/ANSI signature clashes) were replaced; the originals are archived in `batch10_replaced` and the replacement ids are recorded in the selection and index files, so this is disclosed rather than silently dropped.
 
-> Remaining non-identical pairs are sample-owned animation, randomness or font rasterisation: 1012 Fire 62.957%, 1104 screensaver 19.351%, 0435 random-colour icons 4.608%, 1215 Display List 5.046%, 1238 World 17.348%, 0668 Arial Black anti-aliasing 1.128%; near: 0867 MS Sans Serif button metrics 0.336%, 1108 FPS digits 0.592%, 1221 OpenGL rounding 0.009%. Self-check: `examples/batch443_test.bas` (Color assignment, QUAD size, fails=0).
+> Remaining non-identical pairs are sample-owned animation, randomness or font rasterisation: 1012 Fire 62.957%, 1104 screensaver 19.351%, 0435 random-colour icons 4.608%, 1215 Display List 5.046%, 1238 World 17.348%, 0668 Arial Black anti-aliasing 1.128%; near: 0867 MS Sans Serif button metrics 0.336%, 1108 FPS digits 0.592%, 1221 OpenGL rounding 0.009%. **Superseded by v0.2.224: 0867 / 1108 / 1221 are now identical, and the full rerun is 41 identical / 0 near / 6 diff / 3 skipped.** Self-check: `examples/batch443_test.bas` (Color assignment, QUAD size, fails=0).
 
 ### v0.2.222 (2026-12-06)
 
