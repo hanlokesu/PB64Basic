@@ -4,6 +4,12 @@ Complete release history for PB64Basic, newest first.
 
 The first entry is also shown in the [README](README.md#changelog).
 
+### v0.2.233 (2026-12-07)
+
+> JK-IDE now restores the previous session automatically on every start (batch 451; no compiler language change). The add-on launches `JK_Restore.exe` after `usersetup`; the helper reopens every file listed in `%LOCALAPPDATA%\JK-IDE\session.txt` through `WM_COPYDATA` and dismisses the IDE's `File modified externally` and startup error dialogs while the files load. `setup.bat` copies the helper next to `userdll.dll`, so a fresh install behaves the same.
+
+> Verification: clean `JK-IDE.ini` + `userdll.dll` 129,536 B + `JK_Restore.exe` 7,168 B; cold start opened 5 visible Scintilla editors and 0 dialogs, and the title showed the last session file. `VERSION$()` reports v0.2.233; `examples\batch451_test.bas`. No compiler source or coverage changed.
+
 ### v0.2.232 (2026-12-07)
 
 > Setup can add a second JK-IDE copy without touching an existing install (batch 450; no compiler language change). When several installs are found, the prompt now accepts `0` or `N` to download a separate copy; a single install asks `Use this JK-IDE? [Y], N = install a new copy`. Choosing a number still adds the Compilers menu to that existing install in place. Extraction refuses to overwrite a folder that already contains `jk-ide.exe`, so a working IDE is never replaced by accident.

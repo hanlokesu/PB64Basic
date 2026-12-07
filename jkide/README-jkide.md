@@ -99,19 +99,21 @@ the author's package, or manually):
 ### Session restore (JK-IDE 2.5 addon)
 
 The addon saves the full path of every open editor tab to
-`%LOCALAPPDATA%\JK-IDE\session.txt` when the main window closes, and reopens
-those files on the next start through the addon's `WM_COPYDATA` open path.
-This restores all tabs after JK-IDE's own startup dialog is acknowledged. The
-native `ReloadFilesAtStartup` path stays disabled, so the old
-`File modified externally` prompt is not used and the original `.bas` files are
+`%LOCALAPPDATA%\JK-IDE\session.txt` when the main window closes. On the next
+start it launches `JK_Restore.exe` next to `userdll.dll`; the helper waits for
+the IDE main window, reopens every saved file through `WM_COPYDATA`, and
+dismisses the IDE's `File modified externally` / startup error dialogs while
+the files load. No manual **OK** is needed, and the original `.bas` files are
 not changed.
 
-`Setup.bat` copies the complete source set (including `User_Exit.bas`) and sets `ReloadFilesAtStartup=0` in `JK-IDE.ini`, so a fresh package install needs no manual edit.
+`Setup.bat` copies the complete source set (including `User_Exit.bas` and
+`JK_Restore.exe`) and sets `ReloadFilesAtStartup=0` in `JK-IDE.ini`, so a fresh
+package install behaves the same.
 
-JK-IDE 2.5 itself shows a stock `Error #70 (Permission denied)` dialog at
-startup before the addon is loaded. Click **OK** once; the addon then restores
-the saved tabs. The same dialog appears when `userdll.dll` is removed, so it is
-a JK-IDE 2.5 startup check, not an addon regression.
+If a hand-edited `JK-IDE.ini` contains invalid values (for example
+`LastError=4183388205`), JK-IDE 2.5 can show `Error #70 (Permission denied)`
+before the addon loads. Setup writes the known-safe keys; if the dialog still
+appears, move that INI aside and let setup recreate it.
 
 Closing JK-IDE can also show the stock `Error #53 (File not found) ... JKB_LICE`
 dialog; choose **Cancel** to terminate. This dialog is present with the addon

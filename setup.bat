@@ -217,6 +217,7 @@ copy /Y "%~dp0jkide\User_Menu.bas"   "%ADDON%\" >nul
 copy /Y "%~dp0jkide\User_Exit.bas"   "%ADDON%\" >nul
 copy /Y "%~dp0jkide\Userdll.bas"     "%ADDON%\" >nul
 copy /Y "%~dp0jkide\userdll.dll"     "%JKIDE_DIR%\" >nul
+copy /Y "%~dp0jkide\JK_Restore.exe" "%JKIDE_DIR%\" >nul
 echo [OK] addon sources copied to %ADDON%
 echo [OK] addon files updated to the latest version (userdll.dll replaced)
 rem The addon owns session save/restore. Disable JK-IDE native reload so

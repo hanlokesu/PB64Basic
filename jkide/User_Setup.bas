@@ -57,6 +57,9 @@
       did = 1
     END IF
   END IF
+
+' Restore the files from the last session after the menus are ready.
+  JK_StartSessionRestore
 #utility end usercode area +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 ' they were added to separate "no change" areas (left for better readabilty) from areas for
 ' user code.

@@ -1645,8 +1645,6 @@ END SUB
 ' not modified.
 GLOBAL gSessionPaths AS STRING
 GLOBAL gSessionActive AS STRING
-GLOBAL gSessionTimerTicks AS LONG
-GLOBAL gSessionRestored AS LONG
 GLOBAL gSessionSaved AS LONG
 GLOBAL gMainOldProc AS DWORD
 
@@ -1656,20 +1654,6 @@ FUNCTION JK_SessionFile$() AS STRING
   IF LEN(d) = 0 THEN d = ENVIRON$("TEMP")
   IF LEN(d) = 0 THEN d = "D:\JK-IDE"
   FUNCTION = d + "\JK-IDE\session.txt"
-END FUNCTION
-
-FUNCTION JK_SessionDialog(BYVAL title AS STRING) AS DWORD
-  LOCAL cls AS ASCIIZ * 64
-  LOCAL ttl AS ASCIIZ * 128
-  LOCAL h AS DWORD
-  LOCAL pid AS DWORD
-  cls = "#32770"
-  ttl = title
-  h = FindWindowA(cls, ttl)
-  IF h = 0 THEN EXIT FUNCTION
-  pid = 0
-  GetWindowThreadProcessId h, VARPTR(pid)
-  IF pid = GetCurrentProcessId() THEN FUNCTION = h
 END FUNCTION
 
 FUNCTION JK_SessionCollect(BYVAL hWnd AS DWORD, BYVAL lParam AS LONG) AS LONG
@@ -1722,71 +1706,6 @@ SUB JK_SaveSession()
   gSessionSaved = 1
 END SUB
 
-SUB JK_RestoreSession()
-  LOCAL f AS STRING
-  LOCAL s AS STRING
-  LOCAL cds AS COPYDATASTRUCT
-  LOCAL fp AS ASCIIZ * 1024
-  IF hw = 0 THEN EXIT SUB
-  f = JK_SessionFile$
-  IF ISFALSE ISFILE(f) THEN EXIT SUB
-  OPEN f FOR INPUT AS #1
-  DO WHILE NOT EOF(1)
-    LINE INPUT #1, s
-    s = TRIM$(s)
-    IF LEN(s) > 0 THEN
-      IF ISFILE(s) THEN
-        fp = s
-        cds.dwData = %JKIDE_Open
-        cds.cbData = LEN(fp) + 1
-        cds.lpData = VARPTR(fp)
-        SendMessage @hw.main, %WM_COPYDATA, LEN(cds), VARPTR(cds)
-        SLEEP 60
-      END IF
-    END IF
-  LOOP
-  CLOSE #1
-END SUB
-
-FUNCTION JK_SessionTimer(BYVAL hWnd AS DWORD, BYVAL uMsg AS DWORD, BYVAL idEvent AS DWORD, BYVAL dwTime AS DWORD) AS LONG
-  LOCAL h AS DWORD
-  LOCAL hBtn AS DWORD
-  LOCAL i AS LONG
-  gSessionTimerTicks = gSessionTimerTicks + 1
-  FOR i = 1 TO 4
-    h = JK_SessionDialog("About")
-    IF h = 0 THEN EXIT FOR
-    PostMessage h, %WM_CLOSE, 0, 0
-  NEXT i
-  FOR i = 1 TO 4
-    h = JK_SessionDialog("Error")
-    IF h = 0 THEN EXIT FOR
-    hBtn = GetDlgItem(h, %IDOK)
-    IF hBtn <> 0 THEN SendMessage hBtn, %BM_CLICK, 0, 0
-  NEXT i
-  ' JK-IDE's native reload asks "File modified externally" for files touched by
-  ' an external build.  Answer NO (keep the editor buffer) instead of YES,
-  ' which closes the tab.  This was the startup blocker on 2026-12-07.
-  FOR i = 1 TO 8
-    h = JK_SessionDialog("File modified externally")
-    IF h = 0 THEN EXIT FOR
-    hBtn = FindWindowEx(h, 0, "Button", "&No")
-    IF hBtn = 0 THEN hBtn = GetDlgItem(h, %IDNO)
-    IF hBtn <> 0 THEN SendMessage hBtn, %BM_CLICK, 0, 0
-  NEXT i
-  IF gSessionRestored = 0 AND gSessionTimerTicks >= 4 THEN
-    IF ISTRUE IsWindowVisible(@hw.main) THEN
-      JK_RestoreSession
-      gSessionRestored = 1
-      ' Keep the timer alive: JK-IDE can raise "File modified externally"
-      ' asynchronously after each WM_COPYDATA open.  The loop above keeps
-      ' answering No until the 60-second guard below stops the timer.
-    END IF
-  END IF
-  IF gSessionTimerTicks > 120 THEN KillTimer 0, 1
-  FUNCTION = 0
-END FUNCTION
-
 FUNCTION JK_MainProc(BYVAL hWnd AS DWORD, BYVAL uMsg AS DWORD, BYVAL wParam AS DWORD, BYVAL lParam AS LONG) AS LONG
   IF uMsg = %WM_CLOSE THEN
     IF gSessionSaved = 0 THEN JK_SaveSession
@@ -1796,9 +1715,24 @@ END FUNCTION
 
 SUB JK_StartSessionRestore()
   IF hw = 0 THEN EXIT SUB
-  gSessionTimerTicks = 0
-  gSessionRestored = 0
-  SetTimer 0, 1, 500, CODEPTR(JK_SessionTimer)
+  JK_LaunchRestoreHelper
+END SUB
+
+SUB JK_LaunchRestoreHelper()
+  LOCAL hInst AS DWORD
+  LOCAL modpath AS ASCIIZ * 1024
+  LOCAL exePath AS ASCIIZ * 1024
+  LOCAL par AS ASCIIZ * 1024
+  LOCAL dirPath AS STRING
+  hInst = GetModuleHandleA("userdll.dll")
+  IF hInst = 0 THEN EXIT SUB
+  GetModuleFileNameA hInst, modpath, 1024
+  IF LEN(modpath) <= LEN("userdll.dll") THEN EXIT SUB
+  dirPath = LEFT$(modpath, LEN(modpath) - LEN("userdll.dll"))
+  exePath = dirPath + "JK_Restore.exe"
+  IF ISFALSE ISFILE(exePath) THEN EXIT SUB
+  par = STR$(GetCurrentProcessId()) + " " + STR$(@hw.main) + " " + $DQ + JK_SessionFile$ + $DQ
+  ShellExecuteA 0, "open", exePath, par, "", %SW_HIDE
 END SUB
 
 #utility end usercode area +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
