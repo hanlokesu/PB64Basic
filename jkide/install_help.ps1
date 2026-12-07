@@ -1,7 +1,9 @@
-# PB64Basic Enhanced - JK-IDE help installer (batch 380)
-# Copies the bundled PB64Basic CHM/CHW into JK-IDE, keeps a one-time backup of
-# the original PBWin help, points PbHelpFile at PBWin.chm (Open PB Help) and
-# Pb64HelpFile at PB64Basic.chm (PB64BASIC.CHM), and leaves native F1 on PB.chm.
+# PB64Basic Enhanced - JK-IDE help installer (batch 455)
+# Copies the bundled PB64Basic CHM/CHW/MAP into JK-IDE, keeps a one-time backup
+# of the original PBWin help, points PbHelpFile at PBWin.chm (Open PB Help) and
+# Pb64HelpFile at PB64Basic.chm (F1 + PB64BASIC.CHM).  PB64Basic.map must sit
+# next to the CHM: the addon reads it to turn the word under the caret into an
+# exact help topic.
 param(
     [Parameter(Mandatory=$true)][string]$JkIdeDir,
     [Parameter(Mandatory=$true)][string]$SourceDir
@@ -21,12 +23,13 @@ function Assert-NotLocked([string]$Path) {
     }
 }
 
-foreach ($name in @('PB.chm', 'PB.chw', 'PB64Basic.chm', 'PB64Basic.chw', 'PBWin.chm', 'PBWin.chw')) {
+foreach ($name in @('PB.chm', 'PB.chw', 'PB64Basic.chm', 'PB64Basic.chw', 'PB64Basic.map', 'PBWin.chm', 'PBWin.chw')) {
     Assert-NotLocked (Join-Path $JkIdeDir $name)
 }
 $srcChm = Join-Path $SourceDir 'PB64Basic.chm'
 $srcChw = Join-Path $SourceDir 'PB64Basic.chw'
-foreach ($p in @($srcChm, $srcChw)) {
+$srcMap = Join-Path $SourceDir 'PB64Basic.map'
+foreach ($p in @($srcChm, $srcChw, $srcMap)) {
     if (-not (Test-Path -LiteralPath $p)) { throw "missing bundled help file: $p" }
 }
 
@@ -56,15 +59,15 @@ if (Test-Path -LiteralPath $origChw) {
     Copy-Item -LiteralPath $origChw -Destination (Join-Path $JkIdeDir 'PBWin.chw') -Force
 }
 
-# PB.chm / PB.chw are the names JK-IDE expects for F1.  PB64Basic.chm / .chw are
-# kept beside them so a user can open the fork help by its real name.  The
-# bundled .chw is a companion copy of the .chm, not a native index container:
-# JK-IDE's current binaries do not read the .chw extension.  It is copied only
-# so tools that expect the classic companion name find a valid CHM-format file.
+# PB.chm / PB.chw are the names JK-IDE expects for its native help entry.  The
+# addon F1 entry uses Pb64HelpFile / PB64Basic.chm instead, and reads the
+# PB64Basic.map topic index next to it.  PB64Basic.chw is the real companion
+# index emitted by the help build, not a renamed copy of the CHM.
 Copy-Item -LiteralPath $srcChm -Destination (Join-Path $JkIdeDir 'PB.chm') -Force
 Copy-Item -LiteralPath $srcChw -Destination (Join-Path $JkIdeDir 'PB.chw') -Force
 Copy-Item -LiteralPath $srcChm -Destination (Join-Path $JkIdeDir 'PB64Basic.chm') -Force
 Copy-Item -LiteralPath $srcChw -Destination (Join-Path $JkIdeDir 'PB64Basic.chw') -Force
+Copy-Item -LiteralPath $srcMap -Destination (Join-Path $JkIdeDir 'PB64Basic.map') -Force
 
 function Set-IniValue([string]$Path, [string]$Section, [string]$Key, [string]$Value) {
     # A fresh JK-IDE install has no JK-IDE.ini yet: setup.bat calls this script
@@ -110,7 +113,8 @@ Set-IniValue (Join-Path $JkIdeDir 'JKIDE.ini') 'Compilers' 'Pb64HelpFile' (Join-
 Set-IniValue (Join-Path $JkIdeDir 'JK-IDE.ini') 'Compiler options' 'PBWinHelpPath' (Join-Path $JkIdeDir 'PB.chm')
 
 Write-Host "[OK] installed PB64Basic help in $JkIdeDir"
-Write-Host "     PB.chm / PB.chw             = native F1 target; .chw is a companion copy"
+Write-Host "     PB.chm / PB.chw             = legacy native help target"
 Write-Host "     PBWin.chm / PBWin.chw       = original PBWin help; Open PB Help"
-Write-Host "     PB64Basic.chm / .chw        = fork help; PB64BASIC.CHM"
+Write-Host "     PB64Basic.chm / .chw        = fork help; F1 + PB64BASIC.CHM"
+Write-Host "     PB64Basic.map               = F1 word-to-topic index"
 Write-Host "     original PBWin help backup  = *.pbwin-bak"

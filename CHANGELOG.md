@@ -5,6 +5,18 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.240 (2026-09-12)
+
+> JK-IDE F1 context help (batch 455; no compiler language change): F1 now opens the fork CHM and jumps to the keyword under the caret, while `Open PB Help` goes back to the original PBWin 10 help.
+
+> F1 previously fell back to the CHM home page because `PB64Basic.map` was packaged with LF-only line endings. PBWin's `LINE INPUT` splits on CRLF, so the whole map was read as one line and no keyword matched. The map builder now writes CRLF, and `jkide\install_help.ps1` copies `PB64Basic.map` beside `PB64Basic.chm`. The addon also uses `ShellExecuteA "hh.exe" "PB64Basic.chm::/topics/xxx.htm"` for exact navigation instead of `HtmlHelpA(HH_DISPLAY_TOPIC)`, which only opened the home page on this JK-IDE build.
+
+> Help coverage: 27 topic pages were added, including `SUB / END SUB`, `CALLBACK`, `GOTO`, `GOSUB`, `#IF`, `#INCLUDE`, `#COMPILE`, `#COMPILER`, `#OPTION`, `#LINK`, `#STACK`, `#TOOLS`, `#UTILITY`, `#PAGE`, `#MESSAGES`, `#OPTIMIZE`, `#ALIGN`, `#BLOAT`, `#COM` (including `#COM TLIB ON/OFF`), `#DEBUG`, `#UNIQUE`, `#PBFORMS`, `#DIM`, `#EXPORT`, `#REGISTER`, `#RESOURCE`, and `%PB_COMPILETIME`. `PB64Basic.map` now has 1,223 entries and all mapped topic files exist.
+
+> Menu semantics are now separate: `%JKCOMP_PBHELP` (F1, command 55019) reads `Pb64HelpFile` and opens `PB64Basic.chm`; `%JKCOMP_OPENPBHELP` (menu `Open PB Help`, command 55034) reads `PbHelpFile` and opens the original `PBWin.chm`; `%JKCOMP_PB64CHM` (command 55027) opens the fork CHM home page. The installer also ships the real `PB64Basic.chw` companion index instead of a renamed CHM copy.
+
+> Verification in a running JK-IDE 2.5 window: F1 on `FUNCTION` opened `FUNCTION / END FUNCTION`; F1 on `CALLBACK` opened `CALLBACK`; F1 on `SUB` opened `SUB / END SUB`; `Open PB Help` opened `PBWin.chm`; `PB64BASIC.CHM` opened the fork home page. `VERSION$()` reports v0.2.240; `examples/batch455_test.bas`. No compiler source or coverage change.
+
 ### v0.2.238 (2026-12-07)
 
 > JK-IDE 2.5 crash fix (batch 454; no compiler language change): starting the IDE with a source file no longer kills it, and the session is restored by the IDE itself instead of an external helper.

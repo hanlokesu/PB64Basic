@@ -130,19 +130,22 @@ needed. This dialog is present with the addon removed as well.
 
 ### Help integration
 
-`Setup.bat` also deploys the bundled `PB64Basic.chm` / `PB64Basic.chw` help
-set when `jkide\PB64Basic.chm` is present in the package:
+`Setup.bat` also deploys the bundled `PB64Basic.chm` / `PB64Basic.chw` /
+`PB64Basic.map` help set when `jkide\PB64Basic.chm` is present in the package:
 
-* `PB.chm` is the native F1 target (`JK-IDE.ini` key `PBWinHelpPath`).
+* `PB64Basic.chm` is the fork help. F1 reads `Pb64HelpFile` and opens this
+  file (`%JKCOMP_PBHELP`, command 55019). The addon reads `PB64Basic.map`
+  next to the CHM, case-insensitively matches the word under the caret, and
+  opens the exact topic through `hh.exe "PB64Basic.chm::/topics/xxx.htm"`.
+  If the word has no map entry, F1 opens the CHM home page.
+* `PB64Basic.map` is required for exact-topic F1. It is a CRLF text file with
+  `KEYWORD=topic.htm` lines; the installer copies it beside the CHM.
 * `PBWin.chm` is the original PBWin 10 help, opened by the addon
-  `Open PB Help` entry (`JKIDE.ini` key `PbHelpFile`, command 55019 / `0xd6eb`).
-  `0x76d` is the native F1 command and is a different entry point.
-* `PB64Basic.chm` is the fork help, opened by the addon `PB64BASIC.CHM` entry
-  (`JKIDE.ini` key `Pb64HelpFile`, command 55027).
-* `PB.chw` / `PBWin.chw` / `PB64Basic.chw` are companion copies. The current
-  JK-IDE binaries do not contain a `.chw` string; the `.chw` files are kept for
-  tools that expect the classic companion name, but they are not claimed as a
-  native index container.
+  `Open PB Help` entry (`JKIDE.ini` key `PbHelpFile`, command 55034 /
+  `%JKCOMP_OPENPBHELP`). `PB64BASIC.CHM` (command 55027 / `%JKCOMP_PB64CHM`)
+  opens the fork CHM home page.
+* `PB.chm` / `PB.chw` remain the names JK-IDE expects for its own native help
+  entry. They are kept as a legacy fallback and do not drive the addon F1.
 * `jkide\install_help.ps1` performs a lock preflight on all target names
   before copying. If JK-IDE is running, setup aborts without copying or
   rewriting the ini files. The original PBWin files are backed up once as
@@ -151,11 +154,10 @@ set when `jkide\PB64Basic.chm` is present in the package:
   value (`PBWin.chm` when present, otherwise `PB.chm`) instead of pointing at a
   file that was never copied.
 
-The two addon help entries were verified in a test copy: `Open PB Help`
-(command 55019) opens `PBWin.chm`, and `PB64BASIC.CHM` (command 55027) opens
-`PB64Basic.chm`. F1 exact-topic mapping and the Contents/Index/Search entries
-still need a manual check in a running IDE; the packaging tests do not claim
-those runtime behaviors.
+Verified in a running JK-IDE 2.5 window: F1 on `FUNCTION` opens
+`FUNCTION / END FUNCTION`, F1 on `CALLBACK` opens `CALLBACK`, and F1 on `SUB`
+opens `SUB / END SUB`. `Open PB Help` opens `PBWin.chm`; `PB64BASIC.CHM`
+opens `PB64Basic.chm` at its home page.
 
 ### Compile-error reporting
 

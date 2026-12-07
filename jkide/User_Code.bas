@@ -10,6 +10,8 @@
 ' you should add own code only in special areas of this file embordered by these two lines:
 #utility begin usercode area +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
+#INCLUDE ONCE "HtmlHelp.inc"
+
 ' ============ Compiler menu helpers - HAN 2026-10-27 ============
 %JKCOMP_PBWIN10 = %IDC_Userbase + 11
 %JKCOMP_PB64    = %IDC_Userbase + 12   ' compile - PB64Basic 64-bit (x86_64)
@@ -19,7 +21,8 @@
 %JKCOMP_RUN_PB64    = %IDC_Userbase + 16   ' compile then run - PB64Basic 64-bit
 %JKCOMP_RUN_PBXB64  = %IDC_Userbase + 17   ' compile then run - PBXB64
 %JKCOMP_RUN_DEFAULT = %IDC_Userbase + 18   ' compile (sync, default compiler) then run
-%JKCOMP_PBHELP  = %IDC_Userbase + 19   ' open the original PBWin 10 help (PBWin.chm) via hh.exe (HAN 2026-11-03)
+%JKCOMP_PBHELP  = %IDC_Userbase + 19   ' F1: context help in PB64Basic.chm (HAN 2026-12-12)
+%JKCOMP_OPENPBHELP = %IDC_Userbase + 34 ' menu: open original PBWin 10 help (PBWin.chm)
 %JKCOMP_PB64CHM = %IDC_Userbase + 27   ' open PB64Basic.chm via hh.exe (HAN 2026-11-19)
 %JKCOMP_PB64X86 = %IDC_Userbase + 28   ' compile - PB64Basic 32-bit (i686)
 %JKCOMP_RUN_PB64X86 = %IDC_Userbase + 29   ' compile then run - PB64Basic 32-bit
@@ -57,6 +60,8 @@ FUNCTION JK_IniFile$() AS STRING
   LOCAL buf AS ASCIIZ * 2048
   LOCAL s AS STRING
   LOCAL i AS LONG
+  LOCAL j AS LONG
+  LOCAL sIni AS STRING
   hMod = GetModuleHandleA("userdll.dll")
   IF hMod = 0 THEN hMod = GetModuleHandleA("userdll.DLL")
   IF ISTRUE hMod THEN
@@ -67,7 +72,20 @@ FUNCTION JK_IniFile$() AS STRING
         IF MID$(s, i, 1) = "\" THEN EXIT LOOP
         DECR i
       LOOP
-      IF i > 0 THEN FUNCTION = LEFT$(s, i) + "JKIDE.ini"
+      IF i > 0 THEN
+        sIni = LEFT$(s, i) + "JKIDE.ini"
+        ' The addon may live in <root>\Addon\; the compiler list lives in
+        ' <root>\JKIDE.ini.  Fall back to the parent folder in that case.
+        IF ISFALSE ISFILE(sIni) THEN
+          j = i - 1
+          DO WHILE j > 0
+            IF MID$(s, j, 1) = "\" THEN EXIT LOOP
+            DECR j
+          LOOP
+          IF j > 0 THEN sIni = LEFT$(s, j) + "JKIDE.ini"
+        END IF
+        FUNCTION = sIni
+      END IF
     END IF
   END IF
 END FUNCTION
@@ -163,9 +181,117 @@ SUB JK_OpenHelpFile(BYVAL iniKey AS STRING)
   ShellExecuteA 0, zVerb, zFile, zPar, "", %SW_SHOW
 END SUB
 
+' F1 / Help > Contents: if the caret is on a word that has an entry in
+' PB64Basic.map, open that topic directly; otherwise fall back to the CHM
+' home page (the old behaviour).  HAN 2026-12-12
+'
+' NOTE: do not call SCI_GetWord() here.  SciCtrl.inc links it to
+' Scintilla_DirectFunction, but SciLexer.dll exports the stdcall-decorated
+' name _Scintilla_DirectFunction@16, so userdll.dll then fails to load with
+' error 127 and the whole addon silently disappears.  Read the word through
+' SCI_GETCURRENTPOS / SCI_GETCHARAT messages instead (HAN 2026-12-12).
+FUNCTION JK_IsWordChar(BYVAL ch AS LONG) AS LONG
+  IF (ch >= 65 AND ch <= 90) OR (ch >= 97 AND ch <= 122) OR _
+     (ch >= 48 AND ch <= 57) OR ch = 95 OR ch = 35 OR ch = 36 OR _
+     ch = 37 OR ch = 46 OR ch = 63 THEN FUNCTION = 1
+END FUNCTION
+
+FUNCTION JK_WordAtCaret(BYVAL hsci AS DWORD) AS STRING
+  LOCAL nCaret AS LONG
+  LOCAL nScan AS LONG
+  LOCAL nCh AS LONG
+  LOCAL sWord AS STRING
+  nCaret = SendMessage(hsci, %SCI_GETCURRENTPOS, 0, 0)
+  nScan = nCaret
+  DO WHILE nScan > 0
+    nCh = SendMessage(hsci, %SCI_GETCHARAT, nScan - 1, 0)
+    IF JK_IsWordChar(nCh) = 0 THEN EXIT DO
+    DECR nScan
+  LOOP
+  DO WHILE nScan < nCaret + 128
+    nCh = SendMessage(hsci, %SCI_GETCHARAT, nScan, 0)
+    IF JK_IsWordChar(nCh) = 0 THEN EXIT DO
+    sWord = sWord + CHR$(nCh)
+    INCR nScan
+  LOOP
+  FUNCTION = sWord
+END FUNCTION
+
 SUB JK_OpenPbHelp()
+  LOCAL helpFile AS STRING
+  LOCAL topic AS STRING
+  LOCAL w AS STRING
+  LOCAL hsci AS DWORD
+  ' F1 must use the fork help, never the original PBWin help.
+  helpFile = JK_IniValue$("Compilers", "Pb64HelpFile")
+  IF LEN(helpFile) = 0 THEN helpFile = JK_IniValue$("Compilers", "PbHelpFile")
+  IF LEN(helpFile) = 0 THEN
+    JK_OpenHelpFile "Pb64HelpFile"
+    EXIT SUB
+  END IF
+  hsci = GetWindow(SendMessage(@hw.mdi, %WM_MDIGETACTIVE, 0, 0), %GW_Child)
+  IF hsci <> 0 THEN
+    w = JK_WordAtCaret(hsci)
+    topic = JK_HelpTopicForWord(helpFile, w)
+  END IF
+  IF LEN(topic) THEN
+    JK_OpenHelpTopic helpFile, topic
+    EXIT SUB
+  END IF
+  JK_OpenHelpFile "Pb64HelpFile"
+END SUB
+
+SUB JK_OpenHelpTopic(BYVAL helpFile AS STRING, BYVAL topic AS STRING)
+' Open an exact CHM topic through hh.exe.  hh.exe always navigates to the
+' requested page, while HtmlHelpA(HH_DISPLAY_TOPIC) may only raise an
+' existing help window that is already showing another page.
+' HAN 2026-12-12
+  LOCAL zVerb AS ASCIIZ * 32
+  LOCAL zFile AS ASCIIZ * 32
+  LOCAL zPar  AS ASCIIZ * 2048
+  zVerb = "open"
+  zFile = "hh.exe"
+  zPar  = $DQ + helpFile + "::/" + topic + $DQ
+  ShellExecuteA 0, zVerb, zFile, zPar, "", %SW_SHOW
+END SUB
+
+SUB JK_OpenOriginalPbHelp()
   JK_OpenHelpFile "PbHelpFile"
 END SUB
+
+FUNCTION JK_HelpTopicForWord(BYVAL helpFile AS STRING, BYVAL w AS STRING) AS STRING
+' Look up w (case-insensitive) in PB64Basic.map next to the CHM.
+' Each line is KEY=topic, e.g. FUNCTION=topics/function-end-function.htm.
+  LOCAL f AS LONG
+  LOCAL i AS LONG
+  LOCAL p AS LONG
+  LOCAL q AS LONG
+  LOCAL ln AS STRING
+  LOCAL mapFile AS STRING
+  w = UCASE$(TRIM$(w))
+  IF LEN(w) = 0 THEN EXIT FUNCTION
+  q = 0
+  FOR i = 1 TO LEN(helpFile)
+    IF MID$(helpFile, i, 1) = "\" THEN q = i
+  NEXT i
+  IF q = 0 THEN EXIT FUNCTION
+  mapFile = LEFT$(helpFile, q) + "PB64Basic.map"
+  IF ISFALSE ISFILE(mapFile) THEN EXIT FUNCTION
+  f = FREEFILE
+  OPEN mapFile FOR INPUT AS #f
+  DO WHILE NOT EOF(f)
+    LINE INPUT #f, ln
+    p = INSTR(ln, "=")
+    IF p > 1 THEN
+      IF UCASE$(LEFT$(ln, p - 1)) = w THEN
+        FUNCTION = MID$(ln, p + 1)
+        CLOSE #f
+        EXIT FUNCTION
+      END IF
+    END IF
+  LOOP
+  CLOSE #f
+END FUNCTION
 
 SUB JK_OpenPb64Help()
   JK_OpenHelpFile "Pb64HelpFile"
@@ -223,7 +349,7 @@ SUB JK_InstallCompilersMenu(BYVAL hmenu AS DWORD)
   AppendMenu hcomp, %MF_POPUP, hsub5, "Compile (default)"
   AppendMenu hcomp, %MF_POPUP, hsub6, "Android APK"
   AppendMenu hcomp, %MF_SEPARATOR, 0, ""
-  AppendMenu hcomp, %MF_STRING, %JKCOMP_PBHELP, "Open PB Help"
+  AppendMenu hcomp, %MF_STRING, %JKCOMP_OPENPBHELP, "Open PB Help"
   AppendMenu hcomp, %MF_STRING, %JKCOMP_PB64CHM, "PB64BASIC.CHM"
   AppendMenu hcomp, %MF_STRING, %JKCOMP_JKINI, "JKIDE.INI"
   InsertMenu hmenu, %ID_TOOLS, %MF_BYCOMMAND OR %MF_POPUP, hcomp, "Compilers"

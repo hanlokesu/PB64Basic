@@ -525,7 +525,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 454 (v0.2.238). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 455 (v0.2.240). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 455 (v0.2.240) - JK-IDE F1 context help: bundled PB64Basic.chm + PB64Basic.map exact-topic lookup; 27 help topics added; Open PB Help restored to original PBWin.chm.
 > batch 447 (v0.2.229) - setup.bat now copies User_Exit.bas and sets ReloadFilesAtStartup=0 in JK-IDE.ini; the v0.2.228 session restore and the port-first addon are installed by setup, not by hand.
 > batch 446 (v0.2.228) - JK-IDE 2.5 addon: saves every open editor tab to `%LOCALAPPDATA%\JK-IDE\session.txt` on main-window close and restores them on the next start; native `ReloadFilesAtStartup` stays disabled, so `File modified externally` is not used. JK-IDE 2.5 still shows its stock `Error #70` before the addon loads; click OK once.
 > batch 445 (v0.2.226) - command-line port tool is now a stand-alone pbabi64.exe built with PyInstaller; compile.bat and build_mydll.bat prefer it and fall back to Python only in source checkouts; the package includes both exe and .py.
@@ -1282,6 +1283,18 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.240 (2026-09-12)
+
+> JK-IDE F1 context help (batch 455; no compiler language change): F1 now opens the fork CHM and jumps to the keyword under the caret, while `Open PB Help` goes back to the original PBWin 10 help.
+
+> F1 previously fell back to the CHM home page because `PB64Basic.map` was packaged with LF-only line endings. PBWin's `LINE INPUT` splits on CRLF, so the whole map was read as one line and no keyword matched. The map builder now writes CRLF, and `jkide\install_help.ps1` copies `PB64Basic.map` beside `PB64Basic.chm`. The addon also uses `ShellExecuteA "hh.exe" "PB64Basic.chm::/topics/xxx.htm"` for exact navigation instead of `HtmlHelpA(HH_DISPLAY_TOPIC)`, which only opened the home page on this JK-IDE build.
+
+> Help coverage: 27 topic pages were added, including `SUB / END SUB`, `CALLBACK`, `GOTO`, `GOSUB`, `#IF`, `#INCLUDE`, `#COMPILE`, `#COMPILER`, `#OPTION`, `#LINK`, `#STACK`, `#TOOLS`, `#UTILITY`, `#PAGE`, `#MESSAGES`, `#OPTIMIZE`, `#ALIGN`, `#BLOAT`, `#COM` (including `#COM TLIB ON/OFF`), `#DEBUG`, `#UNIQUE`, `#PBFORMS`, `#DIM`, `#EXPORT`, `#REGISTER`, `#RESOURCE`, and `%PB_COMPILETIME`. `PB64Basic.map` now has 1,223 entries and all mapped topic files exist.
+
+> Menu semantics are now separate: `%JKCOMP_PBHELP` (F1, command 55019) reads `Pb64HelpFile` and opens `PB64Basic.chm`; `%JKCOMP_OPENPBHELP` (menu `Open PB Help`, command 55034) reads `PbHelpFile` and opens the original `PBWin.chm`; `%JKCOMP_PB64CHM` (command 55027) opens the fork CHM home page. The installer also ships the real `PB64Basic.chw` companion index instead of a renamed CHM copy.
+
+> Verification in a running JK-IDE 2.5 window: F1 on `FUNCTION` opened `FUNCTION / END FUNCTION`; F1 on `CALLBACK` opened `CALLBACK`; F1 on `SUB` opened `SUB / END SUB`; `Open PB Help` opened `PBWin.chm`; `PB64BASIC.CHM` opened the fork home page. `VERSION$()` reports v0.2.240; `examples/batch455_test.bas`. No compiler source or coverage change.
+
 
 ### v0.2.238 (2026-12-07)
 
