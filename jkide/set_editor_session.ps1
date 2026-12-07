@@ -73,7 +73,10 @@ function Set-IniValue {
 $changed = $false
 if (Test-Path -LiteralPath $IniPath) {
   $lines = Read-IniLines $IniPath
-  Set-IniValue $lines 'Editor options' 'ReloadFilesAtStartup' '0' | Out-Null
+  # ReloadFilesAtStartup=1 lets JK-IDE reopen the last file set natively.
+  # The old external JK_Restore helper re-opened the same files during startup
+  # and killed the process with 0xC000041D / 0xC00000FD (HAN 2026-12-07).
+  Set-IniValue $lines 'Editor options' 'ReloadFilesAtStartup' '1' | Out-Null
   Set-IniValue $lines 'Editor options' 'ConstructAutocompletion' '0' | Out-Null
   Set-IniValue $lines 'Editor options' 'ShowSepLines' '0' | Out-Null
   Write-IniLines $IniPath $lines

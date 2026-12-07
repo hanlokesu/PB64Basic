@@ -227,8 +227,8 @@ rem the old "File modified externally" prompt is never reached. This is
 rem done by setup, not by hand, so a fresh install behaves the same.
 if exist "%JKIDE_DIR%\JK-IDE.ini" (
     "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0jkide\set_editor_session.ps1" -IniPath "%JKIDE_DIR%\JK-IDE.ini"
-    if errorlevel 1 echo [WARN] Could not set ReloadFilesAtStartup=0 in JK-IDE.ini.
-    if not errorlevel 1 echo [OK] JK-IDE.ini: ReloadFilesAtStartup=0, ConstructAutocompletion=0, ShowSepLines=0
+    if errorlevel 1 echo [WARN] Could not set ReloadFilesAtStartup=1 in JK-IDE.ini.
+    if not errorlevel 1 echo [OK] JK-IDE.ini: ReloadFilesAtStartup=1, ConstructAutocompletion=0, ShowSepLines=0
 )
 set "PBWIN="
 if exist "C:\PBWin10\bin\PBWin.exe" set "PBWIN=C:\PBWin10\bin\PBWin.exe"

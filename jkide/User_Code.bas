@@ -27,6 +27,7 @@
 %JKCOMP_ANDROID_X86   = %IDC_Userbase + 31   ' Android APK - x86_64 (Windows emulator)
 %JKCOMP_ANDROID_BOTH  = %IDC_Userbase + 32   ' Android APK - arm64-v8a + x86_64 in one APK
 %JKCOMP_RUN_ANDROID   = %IDC_Userbase + 33   ' Android APK - build x86_64, install and launch
+%JK_TIMER_RESTORE = 4242              ' one-shot timer: session restore after startup (HAN 2026-12-07)
 %JKIDE_Open     = 101                  ' WM_COPYDATA dwData: (re)open file in JK-IDE (VCS protocol)
 %JKIDE_Close    = 102                  ' WM_COPYDATA dwData: close file in JK-IDE (VCS protocol, HAN 2026-11-06)
 %JKIDE_Save     = 103                  ' WM_COPYDATA dwData: save active file in JK-IDE (VCS protocol, HAN 2026-11-01)
@@ -1725,6 +1726,7 @@ END SUB
 GLOBAL gSessionPaths AS STRING
 GLOBAL gSessionActive AS STRING
 GLOBAL gSessionSaved AS LONG
+GLOBAL gWatchStarted AS LONG
 GLOBAL gMainOldProc AS DWORD
 
 FUNCTION JK_SessionFile$() AS STRING
@@ -1786,8 +1788,22 @@ SUB JK_SaveSession()
 END SUB
 
 FUNCTION JK_MainProc(BYVAL hWnd AS DWORD, BYVAL uMsg AS DWORD, BYVAL wParam AS DWORD, BYVAL lParam AS LONG) AS LONG
+  ' Session restore must not run inside usersetup: if JK-IDE is started with a
+  ' file argument, opening the session files at the same moment re-enters the
+  ' Scintilla host and the process dies with 0xC000041D
+  ' (STATUS_FATAL_USER_CALLBACK_EXCEPTION).  Arm a one-shot timer and let the
+  ' startup file load and the message loop settle first (HAN 2026-12-07).
+  IF uMsg = %WM_TIMER THEN
+    IF wParam = %JK_TIMER_RESTORE THEN
+      KillTimer hWnd, %JK_TIMER_RESTORE
+      JK_LaunchRestoreHelper
+      FUNCTION = 0
+      EXIT FUNCTION
+    END IF
+  END IF
   IF uMsg = %WM_CLOSE THEN
     IF gSessionSaved = 0 THEN JK_SaveSession
+    JK_LaunchWatchHelper
   END IF
   ' F1 and Help > Contents both arrive as %IDM_HELP.  On Windows 11 the IDE's
   ' own handler routes through WinHelp, which no longer exists, so nothing
@@ -1821,16 +1837,92 @@ FUNCTION JK_MainProc(BYVAL hWnd AS DWORD, BYVAL uMsg AS DWORD, BYVAL wParam AS D
 END FUNCTION
 
 SUB JK_StartSessionRestore()
+  ' JK-IDE reloads the last file set itself when ReloadFilesAtStartup=1.
+  ' The external helper used to re-open the same files during startup and
+  ' that re-entry killed the process (0xC000041D / 0xC00000FD).  Turn the
+  ' built-in option on instead of launching anything (HAN 2026-12-07).
+  LOCAL iniPath AS STRING
+  LOCAL iniZ AS ASCIIZ * 1024
+  LOCAL exeZ AS ASCIIZ * 1024
+  LOCAL i AS LONG
   IF hw = 0 THEN EXIT SUB
-  JK_LaunchRestoreHelper
+  IF GetModuleFileNameA(0, exeZ, 1024) = 0 THEN EXIT SUB
+  iniPath = exeZ
+  i = 0
+  FOR i = LEN(iniPath) TO 1 STEP -1
+    IF MID$(iniPath, i, 1) = "\" THEN EXIT FOR
+  NEXT
+  IF i = 0 THEN EXIT SUB
+  iniPath = LEFT$(iniPath, i) + "JK-IDE.ini"
+  iniZ = iniPath
+  WritePrivateProfileStringA "Editor options", "ReloadFilesAtStartup", "1", iniZ
 END SUB
 
+FUNCTION JK_CommandFile$() AS STRING
+  ' Return the first non-switch token of the host command line, if any.
+  ' Used to tell the restore helper which file JK-IDE already opened, so it
+  ' does not send the same path again (duplicate tab / Error #70).  Reading
+  ' the command line is cheaper and safer than asking the active editor,
+  ' which re-entered the IDE during startup (HAN 2026-12-07).
+  LOCAL p AS DWORD
+  LOCAL s AS STRING
+  LOCAL i AS LONG
+  LOCAL r AS STRING
+  p = GetCommandLineA()
+  IF p = 0 THEN EXIT FUNCTION
+  s = PEEK$(p, 4096)
+  i = INSTR(s, CHR$(0))
+  IF i > 0 THEN s = LEFT$(s, i - 1)
+  s = LTRIM$(RTRIM$(s))
+  IF LEN(s) = 0 THEN EXIT FUNCTION
+  IF LEFT$(s, 1) = $DQ THEN
+    i = INSTR(2, s, $DQ)
+    IF i = 0 THEN EXIT FUNCTION
+    s = LTRIM$(MID$(s, i + 1))
+  ELSE
+    i = INSTR(s, " ")
+    IF i = 0 THEN EXIT FUNCTION
+    s = LTRIM$(MID$(s, i + 1))
+  END IF
+  IF LEN(s) = 0 THEN EXIT FUNCTION
+  IF LEFT$(s, 1) = $DQ THEN
+    i = INSTR(2, s, $DQ)
+    IF i = 0 THEN EXIT FUNCTION
+    r = MID$(s, 2, i - 2)
+  ELSE
+    i = INSTR(s, " ")
+    IF i = 0 THEN r = s ELSE r = LEFT$(s, i - 1)
+  END IF
+  IF LEFT$(r, 1) = "/" OR LEFT$(r, 1) = "-" THEN r = ""
+  FUNCTION = r
+END FUNCTION
+SUB JK_LaunchWatchHelper()
+  ' Started on WM_CLOSE: the helper stays until the IDE is gone so it can
+  ' auto-click the Error #53 Cancel button; it must not touch session files.
+  LOCAL hInst AS DWORD
+  LOCAL modpath AS ASCIIZ * 1024
+  LOCAL exePath AS ASCIIZ * 1024
+  LOCAL par AS ASCIIZ * 1024
+  LOCAL dirPath AS STRING
+  IF gWatchStarted <> 0 THEN EXIT SUB
+  gWatchStarted = 1
+  hInst = GetModuleHandleA("userdll.dll")
+  IF hInst = 0 THEN EXIT SUB
+  GetModuleFileNameA hInst, modpath, 1024
+  IF LEN(modpath) <= LEN("userdll.dll") THEN EXIT SUB
+  dirPath = LEFT$(modpath, LEN(modpath) - LEN("userdll.dll"))
+  exePath = dirPath + "JK_Restore.exe"
+  IF ISFALSE ISFILE(exePath) THEN EXIT SUB
+  par = STR$(GetCurrentProcessId()) + " " + STR$(@hw.main) + " " + $DQ + "WATCH" + $DQ
+  ShellExecuteA 0, "open", exePath, par, "", %SW_HIDE
+END SUB
 SUB JK_LaunchRestoreHelper()
   LOCAL hInst AS DWORD
   LOCAL modpath AS ASCIIZ * 1024
   LOCAL exePath AS ASCIIZ * 1024
   LOCAL par AS ASCIIZ * 1024
   LOCAL dirPath AS STRING
+  LOCAL startupFile AS STRING
   hInst = GetModuleHandleA("userdll.dll")
   IF hInst = 0 THEN EXIT SUB
   GetModuleFileNameA hInst, modpath, 1024
@@ -1839,6 +1931,9 @@ SUB JK_LaunchRestoreHelper()
   exePath = dirPath + "JK_Restore.exe"
   IF ISFALSE ISFILE(exePath) THEN EXIT SUB
   par = STR$(GetCurrentProcessId()) + " " + STR$(@hw.main) + " " + $DQ + JK_SessionFile$ + $DQ
+  startupFile = JK_CommandFile$()
+  IF LEN(startupFile) > 0 THEN par = par + " " + $DQ + startupFile + $DQ
+
   ShellExecuteA 0, "open", exePath, par, "", %SW_HIDE
 END SUB
 

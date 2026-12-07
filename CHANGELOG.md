@@ -5,6 +5,16 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.238 (2026-12-07)
+
+> JK-IDE 2.5 crash fix (batch 454; no compiler language change): starting the IDE with a source file no longer kills it, and the session is restored by the IDE itself instead of an external helper.
+
+> Root cause: `set_editor_session.ps1` always wrote `ReloadFilesAtStartup=0`, so the add-on had to reopen the previous session from `JK_Restore.exe` while the IDE was still loading the file given on the command line. The helper sent `WM_COPYDATA` during startup and the IDE re-entered its own file loading, exiting with `0xC000041D` (STATUS_FATAL_USER_CALLBACK_EXCEPTION) or `0xC00000FD` (stack overflow). Its `AlreadyOpen()` test also relied on Scintilla child-window titles, which are empty, so a second open raised `Error #70 (Permission denied)`.
+
+> Fix: `JK_StartSessionRestore` now writes `ReloadFilesAtStartup=1` into `JK-IDE.ini` and lets the IDE restore its own `[File set]`; no helper is started during startup. The helper is launched only from `%WM_CLOSE`, in `WATCH` mode: it sanitizes the INI, dismisses the `Error #53 ... SETFOLDE` dialog automatically if it appears, waits for the IDE to exit, sanitizes once more and exits. `setup.bat` and `set_editor_session.ps1` now default to `ReloadFilesAtStartup=1`.
+
+> Verification on `D:\JK-IDE` (2.5, PBWin10): a cold start with `0127_File_Folder_Browser_I.bas` stayed alive with no helper process; a start without arguments restored all 7 tabs natively with no dialog; F1 opened `D:\JK-IDE\PBWin.chm` via `hh.exe`; `Compile` rebuilt `Hello.EXE` (9,728 B); a three-line hand-typed file saved exactly 40 B of CRLF text; `Save and Exit` wrote `session=WATCH`, logged `watch mode` and `exit`, showed no `Error #53`, saved 7 session entries, and the next start restored 7 tabs. `VERSION$()` reports v0.2.238; `examples/batch454_test.bas`.
+
 ### v0.2.237 (2026-12-07)
 
 > JK-IDE 2.5 fresh-install fixes (batch 454; no compiler language change): a clean `setup.bat` install now ends with a working compiler path and a working F1 help file.

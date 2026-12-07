@@ -18,6 +18,7 @@ GLOBAL g_Main     AS DWORD
 GLOBAL g_Dir      AS STRING
 GLOBAL g_DirNS    AS STRING
 GLOBAL g_Session  AS STRING
+GLOBAL g_Skip     AS STRING   ' file already opened from the command line (HAN 2026-12-07)
 GLOBAL g_LogPath  AS STRING
 GLOBAL g_SendPath AS STRING
 GLOBAL g_Hit      AS LONG
@@ -317,6 +318,7 @@ FUNCTION PBMAIN() AS LONG
     LOCAL sA1 AS STRING
     LOCAL sA2 AS STRING
     LOCAL sA3 AS STRING
+    LOCAL sA4 AS STRING
     LOCAL sLine AS STRING
     LOCAL hProc AS DWORD
     LOCAL dwWait AS DWORD
@@ -342,9 +344,11 @@ FUNCTION PBMAIN() AS LONG
     sA1 = CommandArg(1)
     sA2 = CommandArg(2)
     sA3 = CommandArg(3)
+    sA4 = CommandArg(4)
     g_Pid = VAL(sA1)
     g_Main = VAL(sA2)
     g_Session = sA3
+    g_Skip = sA4
 
     CALL SanitizeIni
 
@@ -366,14 +370,18 @@ FUNCTION PBMAIN() AS LONG
         SLEEP 100
     NEXT
 
-    IF DIR$(g_Session) <> "" THEN
+    IF UCASE$(g_Session) = "WATCH" THEN
+        CALL LogIt("watch mode")
+    ELSEIF DIR$(g_Session) <> "" THEN
         f = FREEFILE
         OPEN g_Session FOR INPUT AS #f
         DO WHILE NOT EOF(f)
             LINE INPUT #f, sLine
             sLine = LTRIM$(RTRIM$(sLine))
             IF LEN(sLine) > 0 THEN
-                IF DIR$(sLine) <> "" THEN
+                IF LEN(g_Skip) > 0 AND UCASE$(sLine) = UCASE$(g_Skip) THEN
+                    CALL LogIt("skip (startup file): " + sLine)
+                ELSEIF DIR$(sLine) <> "" THEN
                     IF AlreadyOpen(sLine) = 0 THEN
                         CALL OpenOne(sLine)
                     ELSE
