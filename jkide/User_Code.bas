@@ -169,6 +169,64 @@ SUB JK_OpenPb64Help()
   JK_OpenHelpFile "Pb64HelpFile"
 END SUB
 
+' ============ Compilers menu installer (HAN 2026-12-07) ============
+' JK-IDE rebuilds the main menu when Compiler Options are applied, and the
+' popup created at startup disappears with it.  The installer is shared by
+' usersetup (first build) and userinitmenu (every time the menu is shown),
+' so a rebuilt menu gets the Compilers popup back without a restart.
+FUNCTION JK_MenuHasCompilers(BYVAL hmenu AS DWORD) AS LONG
+  LOCAL i AS LONG, n AS LONG
+  LOCAL z AS ASCIIZ * 64
+  IF hmenu = 0 THEN EXIT FUNCTION
+  n = GetMenuItemCount(hmenu)
+  FOR i = 0 TO n - 1
+    z = ""
+    GetMenuStringA hmenu, i, z, 63, %MF_BYPOSITION
+    IF UCASE$(z) = "COMPILERS" THEN FUNCTION = 1: EXIT FUNCTION
+  NEXT
+END FUNCTION
+
+SUB JK_InstallCompilersMenu(BYVAL hmenu AS DWORD)
+  LOCAL hcomp AS DWORD, hsub1 AS DWORD, hsub2 AS DWORD, hsub3 AS DWORD
+  LOCAL hsub4 AS DWORD, hsub5 AS DWORD, hsub6 AS DWORD
+  IF hmenu = 0 THEN EXIT SUB
+  IF JK_MenuHasCompilers(hmenu) THEN EXIT SUB
+  hcomp = CreatePopupMenu()
+  IF hcomp = 0 THEN EXIT SUB
+  hsub1 = CreatePopupMenu()                       ' PBWin 10
+  AppendMenu hsub1, %MF_STRING, %JKCOMP_PBWIN10, "Compile"
+  AppendMenu hsub1, %MF_STRING, %JKCOMP_RUN_PBWIN10, "Run"
+  hsub2 = CreatePopupMenu()                       ' PB64Basic 64-bit
+  AppendMenu hsub2, %MF_STRING, %JKCOMP_PB64, "Compile"
+  AppendMenu hsub2, %MF_STRING, %JKCOMP_RUN_PB64, "Run"
+  hsub3 = CreatePopupMenu()                       ' PB64Basic 32-bit
+  AppendMenu hsub3, %MF_STRING, %JKCOMP_PB64X86, "Compile"
+  AppendMenu hsub3, %MF_STRING, %JKCOMP_RUN_PB64X86, "Run"
+  hsub4 = CreatePopupMenu()                       ' PBXB64
+  AppendMenu hsub4, %MF_STRING, %JKCOMP_PBXB64, "Compile"
+  AppendMenu hsub4, %MF_STRING, %JKCOMP_RUN_PBXB64, "Run"
+  hsub5 = CreatePopupMenu()                       ' Compile (default)
+  AppendMenu hsub5, %MF_STRING, %IDM_COMPILE, "Compile"
+  AppendMenu hsub5, %MF_STRING, %JKCOMP_RUN_DEFAULT, "Run"
+  hsub6 = CreatePopupMenu()                       ' Android APK
+  AppendMenu hsub6, %MF_STRING, %JKCOMP_ANDROID_ARM64, "Compile (arm64-v8a / phone)"
+  AppendMenu hsub6, %MF_STRING, %JKCOMP_ANDROID_X86, "Compile (x86_64 / emulator)"
+  AppendMenu hsub6, %MF_STRING, %JKCOMP_ANDROID_BOTH, "Compile (both)"
+  AppendMenu hsub6, %MF_SEPARATOR, 0, ""
+  AppendMenu hsub6, %MF_STRING, %JKCOMP_RUN_ANDROID, "Build + Install (x86_64)"
+  AppendMenu hcomp, %MF_POPUP, hsub1, "PBWin 10"
+  AppendMenu hcomp, %MF_POPUP, hsub2, "PB64Basic (64bit)"
+  AppendMenu hcomp, %MF_POPUP, hsub3, "PB64Basic (32bit)"
+  AppendMenu hcomp, %MF_POPUP, hsub4, "PBXB64"
+  AppendMenu hcomp, %MF_POPUP, hsub5, "Compile (default)"
+  AppendMenu hcomp, %MF_POPUP, hsub6, "Android APK"
+  AppendMenu hcomp, %MF_SEPARATOR, 0, ""
+  AppendMenu hcomp, %MF_STRING, %JKCOMP_PBHELP, "Open PB Help"
+  AppendMenu hcomp, %MF_STRING, %JKCOMP_PB64CHM, "PB64BASIC.CHM"
+  AppendMenu hcomp, %MF_STRING, %JKCOMP_JKINI, "JKIDE.INI"
+  InsertMenu hmenu, %ID_TOOLS, %MF_BYCOMMAND OR %MF_POPUP, hcomp, "Compilers"
+END SUB
+
 ' ============ Output window protocol (JK-IDE VCS convention) ============
 %IDE_OUTPUT      = 104                                   'WM_COPYDATA dwData: send string to outputwindow
 
@@ -808,6 +866,27 @@ SUB JK_RunCompiledExe(BYVAL exePath AS STRING)
   ELSE
     JK_SendOutput "Compile OK but executable not found: " + exePath, &HFF
   END IF
+END SUB
+
+SUB JK_RunLastCompiled()
+' "Execute last compiled" (toolbar / Ctrl+F9).  Resolve the EXE that sits next
+' to the active source and start it via ShellExecuteA; the IDE's own handler
+' passes only the bare file name, which fails when the source folder contains
+' spaces (HAN 2026-12-07).
+  LOCAL f AS STRING, stem AS STRING, exePath AS STRING
+  f = JK_ActiveFile$()
+  IF ISFALSE ISFILE(f) THEN f = JK_ResolveActiveFile$(f)
+  IF LEN(f) = 0 THEN
+    JK_SendOutput "Run: no active file with a full path.", &H00C040
+    EXIT SUB
+  END IF
+  stem = f
+  DO WHILE INSTR(stem, "\") > 0
+    stem = MID$(stem, INSTR(stem, "\") + 1)
+  LOOP
+  IF INSTR(stem, ".") > 0 THEN stem = LEFT$(stem, INSTR(stem, ".") - 1)
+  exePath = LEFT$(f, LEN(f) - LEN(stem) - 4) + "\" + stem + ".exe"
+  JK_RunCompiledExe exePath
 END SUB
 
 FUNCTION JK_CompilePBWinSync() AS LONG
@@ -1709,6 +1788,34 @@ END SUB
 FUNCTION JK_MainProc(BYVAL hWnd AS DWORD, BYVAL uMsg AS DWORD, BYVAL wParam AS DWORD, BYVAL lParam AS LONG) AS LONG
   IF uMsg = %WM_CLOSE THEN
     IF gSessionSaved = 0 THEN JK_SaveSession
+  END IF
+  ' F1 and Help > Contents both arrive as %IDM_HELP.  On Windows 11 the IDE's
+  ' own handler routes through WinHelp, which no longer exists, so nothing
+  ' opens.  Take the command here and open the real CHM with hh.exe instead
+  ' (HAN 2026-12-07).  lParam is not checked: menu items and accelerators both
+  ' deliver lParam = 0, and both should reach the same CHM.
+  IF uMsg = %WM_COMMAND THEN
+    IF (wParam AND &HFFFF&) = %IDM_HELP THEN
+      JK_OpenPbHelp
+      FUNCTION = 0
+      EXIT FUNCTION
+    END IF
+    ' The IDE's own run commands start the EXE with a bare file name through a
+    ' 255-character SHELL, so a source folder containing spaces
+    ' ("...\024_0127_File_Folder_Browser_I") makes Windows report
+    ' "cannot find ...".  Take both commands here and use the addon's
+    ' ShellExecuteA route, which passes the full path plus a working directory
+    ' (HAN 2026-12-07).
+    IF (wParam AND &HFFFF&) = %IDM_COMPILEANDRUN THEN
+      JK_CompileAndRun %JKCOMP_RUN_PBWIN10
+      FUNCTION = 0
+      EXIT FUNCTION
+    END IF
+    IF (wParam AND &HFFFF&) = %IDM_EXECUTE THEN
+      JK_RunLastCompiled
+      FUNCTION = 0
+      EXIT FUNCTION
+    END IF
   END IF
   FUNCTION = CallWindowProc(gMainOldProc, hWnd, uMsg, wParam, lParam)
 END FUNCTION

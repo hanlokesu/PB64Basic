@@ -188,7 +188,10 @@ static acc() as accelapi
 '***********************************************************************************************
 
 'help
-  AccelAdd(%FVIRTKEY,                         %VK_F1, %IDM_HELP)          'F1   - context help
+' F1 used to go to %IDM_HELP, whose handler calls the WinHelp API removed
+' from Windows 11, so nothing opened.  Map it to the addon command that
+' launches the configured CHM with hh.exe instead (HAN 2026-12-07).
+  AccelAdd(%FVIRTKEY,                         %VK_F1, %JKCOMP_PBHELP)      'F1   - open PB help (CHM)
   AccelAdd(%FVIRTKEY OR %FSHIFT,              %VK_F1, %IDM_SDKHELP)       '#F1  - sdk help
   AccelAdd(%FVIRTKEY OR %FCONTROL,            %VK_F1, %IDM_DEFHELP)       '^F1  - definiton
   AccelAdd(%FVIRTKEY OR %FCONTROL OR %FSHIFT, %VK_F1, %IDM_CODEHELP)      '^F1  - search code files

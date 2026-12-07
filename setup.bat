@@ -228,7 +228,7 @@ rem done by setup, not by hand, so a fresh install behaves the same.
 if exist "%JKIDE_DIR%\JK-IDE.ini" (
     "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0jkide\set_editor_session.ps1" -IniPath "%JKIDE_DIR%\JK-IDE.ini"
     if errorlevel 1 echo [WARN] Could not set ReloadFilesAtStartup=0 in JK-IDE.ini.
-    if not errorlevel 1 echo [OK] JK-IDE.ini: ReloadFilesAtStartup=0
+    if not errorlevel 1 echo [OK] JK-IDE.ini: ReloadFilesAtStartup=0, ConstructAutocompletion=0, ShowSepLines=0
 )
 set "PBWIN="
 if exist "C:\PBWin10\bin\PBWin.exe" set "PBWIN=C:\PBWin10\bin\PBWin.exe"
@@ -383,6 +383,13 @@ if not defined PB64 echo [WARN] Pb64Exe was not found - JKIDE.ini Pb64Exe will b
     if not exist "%JKIDE_DIR%\PBWin.chm" echo PbHelpFile=%JKIDE_DIR%\PB.chm
 )
 echo [OK] wrote JKIDE.ini
+rem Sources that start with "#Compiler PBWin 9, PBWin 10" abort with
+rem "No PBWIN 9 Compiler specified" when the PBWin 9 slot is empty, even
+rem though the source also accepts PBWin 10.  Fill that empty slot with the
+rem configured PBWin 10 compiler/headers; an existing PBWin 9 path is kept.
+if exist "%JKIDE_DIR%\JKIDE.ini" if defined PBWIN (
+    "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0jkide\set_editor_session.ps1" -IniPath "%JKIDE_DIR%\JK-IDE.ini" -PbwinExe "%PBWIN%" -PbwinInc "%PBWIN_INC%"
+)
 if exist "%~dp0jkide\PB64Basic.chm" (
     "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0jkide\install_help.ps1" -JkIdeDir "%JKIDE_DIR%" -SourceDir "%~dp0jkide"
     if errorlevel 1 echo [WARN] PB64Basic help installation failed; PbHelpFile remains the native PBWin fallback

@@ -27,7 +27,11 @@ function userinitmenu alias "userinitmenu" (byval hmenu as dword) export as long
 #utility begin usercode area +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
 
-'... your code here
+' JK-IDE rebuilds the main menu when Compiler Options are applied, which
+' drops the popup created at startup.  Re-install it here; the installer
+' itself checks whether a "Compilers" item already exists, so this is a no-op
+' on a normal menu display (HAN 2026-12-07).
+  JK_InstallCompilersMenu hmenu
 
 
 #utility end usercode area +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
