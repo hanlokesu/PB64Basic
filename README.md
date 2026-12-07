@@ -1283,6 +1283,13 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
+### v0.2.237 (2026-12-07)
+
+> JK-IDE 2.5 fresh-install fixes (batch 454; no compiler language change): a clean `setup.bat` install now ends with a working compiler path and a working F1 help file.
+
+> Two ordering bugs only appeared when JK-IDE was not already installed. `install_help.ps1` threw `missing ini file` because `JK-IDE.ini` is created later by `enable_userdll.ps1`, so F1 stayed unbound; `Set-IniValue` now creates the file and appends a missing section instead of throwing. `setup.bat` also ran the PBWin 9 bridge and the help installer before `JK-IDE.ini` existed, so both steps were skipped: the bridge (`PBWINPath9` / `PBIncPath2`) and `PBWinHelpPath` never landed, and the first compile failed with `"#COMPILER..." Metastatement conflict: No PBWIN 9 Compiler specified` plus `You must specify a compiler path`. `setup.bat` now calls `enable_userdll.ps1` first, then bridges the compiler slots, then installs the help files.
+
+> Verification: a fresh install in `D:\testjkide` (jkb.zip, 43,022,451 B) started, accepted the three licences, restored 7 tabs and the Compilers menu; F1 opened `D:\testjkide\PBWin.chm` through `hh.exe`; `Compile` rebuilt `0127_File_Folder_Browser_I.EXE` (51,712 B); a hand-typed three-line file saved 36 B of exact CRLF text with no banner and no duplicated lines; `Save and Exit` logged `sanitize: ini rewritten` + `exit` with no dialog, and the next start came up normally. `VERSION$()` reports v0.2.237; `examples/batch454_test.bas`.
 ### v0.2.236 (2026-12-07)
 
 > JK-IDE 2.5 usability fixes (batch 454; no compiler language change): F1 now opens the PBWin CHM, typing no longer injects code, the Compilers menu survives a menu rebuild, `Compile and execute` actually starts programs that live in a folder with spaces, and `#Compiler PBWin 9, PBWin 10` sources compile on a machine that only has PBWin 10.

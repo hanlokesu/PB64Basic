@@ -67,9 +67,15 @@ Copy-Item -LiteralPath $srcChm -Destination (Join-Path $JkIdeDir 'PB64Basic.chm'
 Copy-Item -LiteralPath $srcChw -Destination (Join-Path $JkIdeDir 'PB64Basic.chw') -Force
 
 function Set-IniValue([string]$Path, [string]$Section, [string]$Key, [string]$Value) {
-    if (-not (Test-Path -LiteralPath $Path)) { throw "missing ini file: $Path" }
+    # A fresh JK-IDE install has no JK-IDE.ini yet: setup.bat calls this script
+    # before enable_userdll.ps1 creates the file, so the old throw made every
+    # fresh install skip the help wiring (v0.2.237 fix).  Create the file, and
+    # create a missing section instead of aborting.
+    if (-not (Test-Path -LiteralPath $Path)) {
+        [IO.File]::WriteAllText($Path, "", (New-Object System.Text.UTF8Encoding($false)))
+    }
     $text = [IO.File]::ReadAllText($Path)
-    $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $nl = if ($text.Contains("`r`n") -or $text.Length -eq 0) { "`r`n" } else { "`n" }
     $pattern = "(?m)^[ \t]*" + [regex]::Escape($Key) + "[ \t]*=[^\r\n]*"
     $line = "$Key=$Value"
     $rx = [regex]::new($pattern)
@@ -82,9 +88,13 @@ function Set-IniValue([string]$Path, [string]$Section, [string]$Key, [string]$Va
         $sectionPattern = "(?m)^[ \t]*\[" + [regex]::Escape($Section) + "\][ \t]*(?=\r?$)"
         $srx = [regex]::new($sectionPattern)
         $m = $srx.Match($text)
-        if (-not $m.Success) { throw "section [$Section] not found in $Path" }
-        $idx = $m.Index + $m.Length
-        $text = $text.Substring(0, $idx) + $nl + $line + $text.Substring($idx)
+        if ($m.Success) {
+            $idx = $m.Index + $m.Length
+            $text = $text.Substring(0, $idx) + $nl + $line + $text.Substring($idx)
+        } else {
+            if ($text.Length -gt 0 -and -not $text.EndsWith($nl)) { $text += $nl }
+            $text += "[$Section]" + $nl + $line + $nl
+        }
     }
     if ($nl -eq "`r`n") {
         # Keep one line-ending convention even if the source file was mixed.

@@ -383,18 +383,22 @@ if not defined PB64 echo [WARN] Pb64Exe was not found - JKIDE.ini Pb64Exe will b
     if not exist "%JKIDE_DIR%\PBWin.chm" echo PbHelpFile=%JKIDE_DIR%\PB.chm
 )
 echo [OK] wrote JKIDE.ini
+rem Create JK-IDE.ini before anything reads it.  enable_userdll.ps1 owns the
+rem creation, and both the PBWin 9 bridge below and install_help.ps1 used to
+rem run first on a fresh install (the file did not exist yet, so the bridge was
+rem skipped and help installation warned out).  v0.2.237 fix.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0jkide\enable_userdll.ps1" -JkIdeDir "%JKIDE_DIR%"
 rem Sources that start with "#Compiler PBWin 9, PBWin 10" abort with
 rem "No PBWIN 9 Compiler specified" when the PBWin 9 slot is empty, even
 rem though the source also accepts PBWin 10.  Fill that empty slot with the
 rem configured PBWin 10 compiler/headers; an existing PBWin 9 path is kept.
-if exist "%JKIDE_DIR%\JKIDE.ini" if defined PBWIN (
+if exist "%JKIDE_DIR%\JK-IDE.ini" if defined PBWIN (
     "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0jkide\set_editor_session.ps1" -IniPath "%JKIDE_DIR%\JK-IDE.ini" -PbwinExe "%PBWIN%" -PbwinInc "%PBWIN_INC%"
 )
 if exist "%~dp0jkide\PB64Basic.chm" (
     "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0jkide\install_help.ps1" -JkIdeDir "%JKIDE_DIR%" -SourceDir "%~dp0jkide"
     if errorlevel 1 echo [WARN] PB64Basic help installation failed; PbHelpFile remains the native PBWin fallback
 )
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0jkide\enable_userdll.ps1" -JkIdeDir "%JKIDE_DIR%"
 echo [OK] JK-IDE integration installed. Restart JK-IDE to see the Compilers menu.
 :skip_jk
 if "%SETUP_RC%"=="1" (
