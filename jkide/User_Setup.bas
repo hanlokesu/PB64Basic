@@ -12,6 +12,9 @@
 
   ' Subclass the file tab bar so right-click shows our 7-item menu.
   JK_SubclassTab
+  OPEN "D:\JK-IDE\jk_dbg_setup.log" FOR APPEND AS #9
+  PRINT #9, TIME$; " usersetup ran hw="; @hw.main
+  CLOSE #9
   IF gMainOldProc = 0 THEN gMainOldProc = SetWindowLong(@hw.main, %GWL_WNDPROC, CODEPTR(JK_MainProc))
 
   ' ===== Compilers submenu (HAN 2026-10-27, startup install) =====
@@ -24,6 +27,10 @@
 
 ' Restore the files from the last session after the menus are ready.
   JK_StartSessionRestore
+
+' Watch for JK-IDE 2.5's own JKB_LICE "Untrapped Error #70" box and press OK
+' (HAN 2026-12-07).  Runs in its own process for ~30 s after startup.
+  JK_LaunchErrorWatch
 #utility end usercode area +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 ' they were added to separate "no change" areas (left for better readabilty) from areas for
 ' user code.

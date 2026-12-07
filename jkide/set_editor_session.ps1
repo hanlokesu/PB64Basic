@@ -79,6 +79,35 @@ if (Test-Path -LiteralPath $IniPath) {
   Set-IniValue $lines 'Editor options' 'ReloadFilesAtStartup' '1' | Out-Null
   Set-IniValue $lines 'Editor options' 'ConstructAutocompletion' '0' | Out-Null
   Set-IniValue $lines 'Editor options' 'ShowSepLines' '0' | Out-Null
+  # Repair values JK-IDE leaves behind after a forced kill (HAN 2026-12-07).
+  # Absurd numbers in these keys made the JK-IDE 2.5 license check fail with
+  # "Untrapped Error #70 (Permission denied) ... JKB_LICE" on every start.
+  foreach ($kv in @(
+      @('Update','Recovery','1'),
+      @('Editor options','LastError','0'),
+      @('Editor options','Sync','0'),
+      @('Windows','XOffset','0'),
+      @('Windows','Output','0'),
+      @('Windows','Find','0'),
+      @('Windows','ToDo','0'))) {
+    Set-IniValue $lines $kv[0] $kv[1] $kv[2] | Out-Null
+  }
+  # Drop session entries whose stored stamp is 0.  JK-IDE treats those as
+  # "changed by another application" and asks on every single start.
+  $inFileSet = $false
+  $fileNo = 0
+  $rebuilt = New-Object System.Collections.Generic.List[string]
+  foreach ($ln in $lines) {
+    if ($ln -match '^\s*\[(.+)\]\s*$') { $inFileSet = ($matches[1] -ieq 'File set') }
+    if ($inFileSet -and $ln -match '^File \d+=') {
+      if ($ln -match '\|0+\|\s*0+\s*$') { continue }
+      $fileNo++
+      $rebuilt.Add(('File ' + $fileNo + '=' + ($ln -replace '^File \d+=', '')))
+      continue
+    }
+    $rebuilt.Add($ln)
+  }
+  $lines = $rebuilt
   Write-IniLines $IniPath $lines
   $changed = $true
 }

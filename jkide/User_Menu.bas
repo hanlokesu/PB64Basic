@@ -13,7 +13,7 @@
 ' they were added to separate "no change" areas (left for better readabilty) from areas for
 ' user code.
 
-' Don´t edit the lines with metastatements for conditional compiling (#if ..., #endif),
+' Donï¿½t edit the lines with metastatements for conditional compiling (#if ..., #endif),
 ' otherwise you will raise compile errors.
 '***********************************************************************************************
 
@@ -32,6 +32,9 @@ function userinitmenu alias "userinitmenu" (byval hmenu as dword) export as long
 ' itself checks whether a "Compilers" item already exists, so this is a no-op
 ' on a normal menu display (HAN 2026-12-07).
   JK_InstallCompilersMenu hmenu
+  OPEN "D:\JK-IDE\jk_dbg_menu.log" FOR APPEND AS #9
+  PRINT #9, TIME$; " userinitmenu ran hw="; @hw.main
+  CLOSE #9
 
 
 #utility end usercode area +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++

@@ -23,6 +23,7 @@ GLOBAL g_LogPath  AS STRING
 GLOBAL g_SendPath AS STRING
 GLOBAL g_Hit      AS LONG
 GLOBAL g_Name     AS STRING
+GLOBAL g_StartupMode AS LONG   ' ERRWATCH: answer "Yes" to File modified (load disk copy)
 
 SUB ResetLog()
     LOCAL f AS LONG
@@ -233,7 +234,11 @@ SUB CloseDialogs()
                     PostMessageA h, %JK_WM_CLOSE, 0, 0
                     CALL LogIt("dialog: About -> close")
                 ELSEIF INSTR(UCASE$(sTitle), "FILE MODIFIED") > 0 THEN
-                    hBtn = GetDlgItem(h, %JK_IDNO)
+                    IF g_StartupMode <> 0 THEN
+                        hBtn = GetDlgItem(h, 6)          ' Yes = reload from disk
+                    ELSE
+                        hBtn = GetDlgItem(h, %JK_IDNO)
+                    END IF
                     IF hBtn = 0 THEN hBtn = GetDlgItem(h, 2)
                     IF hBtn <> 0 THEN
                         SendMessageA hBtn, %JK_BM_CLICK, 0, 0
@@ -357,18 +362,38 @@ FUNCTION PBMAIN() AS LONG
         FUNCTION = 0
         EXIT FUNCTION
     END IF
-    IF g_Main = 0 OR LEN(g_Session) = 0 THEN
+    IF (g_Main = 0 OR LEN(g_Session) = 0) AND UCASE$(g_Session) <> "ERRWATCH" THEN
         CALL LogIt("bad arguments")
         FUNCTION = 2
         EXIT FUNCTION
     END IF
     CALL LogIt("pid=" + STR$(g_Pid) + " hwnd=" + STR$(g_Main) + " session=" + g_Session)
 
-    FOR i = 1 TO 100
-        CALL CloseDialogs
-        IF IsWindowVisible(g_Main) <> 0 THEN EXIT FOR
-        SLEEP 100
-    NEXT
+    IF UCASE$(g_Session) = "ERRWATCH" THEN
+        ' Startup watchdog (HAN 2026-12-07): JK-IDE 2.5 shows its About box and
+        ' then an "Untrapped Error #70 ... JKB_LICE" box before the editor is
+        ' usable, and its own modal loops stop the addon's timer from running.
+        ' This helper lives in its own process, so it can click those dialogs
+        ' away.  Runs 30 s, then exits; it does not stay for the whole session.
+        g_StartupMode = 1
+        CALL LogIt("errwatch mode")
+        FOR i = 1 TO 300
+            CALL CloseDialogs
+            SLEEP 100
+        NEXT
+        CALL SanitizeIni
+        CALL LogIt("errwatch exit")
+        FUNCTION = 0
+        EXIT FUNCTION
+    END IF
+
+    IF g_Main <> 0 THEN
+        FOR i = 1 TO 100
+            CALL CloseDialogs
+            IF IsWindowVisible(g_Main) <> 0 THEN EXIT FOR
+            SLEEP 100
+        NEXT
+    END IF
 
     IF UCASE$(g_Session) = "WATCH" THEN
         CALL LogIt("watch mode")

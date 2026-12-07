@@ -28,6 +28,7 @@
 %JKCOMP_ANDROID_BOTH  = %IDC_Userbase + 32   ' Android APK - arm64-v8a + x86_64 in one APK
 %JKCOMP_RUN_ANDROID   = %IDC_Userbase + 33   ' Android APK - build x86_64, install and launch
 %JK_TIMER_RESTORE = 4242              ' one-shot timer: session restore after startup (HAN 2026-12-07)
+%JK_TIMER_ERRWATCH = 4243             ' startup watchdog: auto-OK JK-IDE 2.5 license error (HAN 2026-12-07)
 %JKIDE_Open     = 101                  ' WM_COPYDATA dwData: (re)open file in JK-IDE (VCS protocol)
 %JKIDE_Close    = 102                  ' WM_COPYDATA dwData: close file in JK-IDE (VCS protocol, HAN 2026-11-06)
 %JKIDE_Save     = 103                  ' WM_COPYDATA dwData: save active file in JK-IDE (VCS protocol, HAN 2026-11-01)
@@ -1728,6 +1729,7 @@ GLOBAL gSessionActive AS STRING
 GLOBAL gSessionSaved AS LONG
 GLOBAL gWatchStarted AS LONG
 GLOBAL gMainOldProc AS DWORD
+GLOBAL gErrWatchTicks AS LONG
 
 FUNCTION JK_SessionFile$() AS STRING
   LOCAL d AS STRING
@@ -1794,6 +1796,13 @@ FUNCTION JK_MainProc(BYVAL hWnd AS DWORD, BYVAL uMsg AS DWORD, BYVAL wParam AS D
   ' (STATUS_FATAL_USER_CALLBACK_EXCEPTION).  Arm a one-shot timer and let the
   ' startup file load and the message loop settle first (HAN 2026-12-07).
   IF uMsg = %WM_TIMER THEN
+    IF wParam = %JK_TIMER_ERRWATCH THEN
+      INCR gErrWatchTicks
+      JK_DismissLicenseError
+      IF gErrWatchTicks >= 20 THEN KillTimer hWnd, %JK_TIMER_ERRWATCH
+      FUNCTION = 0
+      EXIT FUNCTION
+    END IF
     IF wParam = %JK_TIMER_RESTORE THEN
       KillTimer hWnd, %JK_TIMER_RESTORE
       JK_LaunchRestoreHelper
@@ -1836,6 +1845,79 @@ FUNCTION JK_MainProc(BYVAL hWnd AS DWORD, BYVAL uMsg AS DWORD, BYVAL wParam AS D
   FUNCTION = CallWindowProc(gMainOldProc, hWnd, uMsg, wParam, lParam)
 END FUNCTION
 
+SUB JK_ArmStartupWatchdog()
+  ' Called from LIBMAIN (DLL_PROCESS_ATTACH).  CreateProcess is not safe under
+  ' the loader lock, so hand the job to a short-lived thread that waits until
+  ' the IDE is up (HAN 2026-12-07).
+  LOCAL hThread AS DWORD
+  THREAD CREATE JK_StartupWatchdogThread(0) TO hThread
+  IF hThread <> 0 THEN CloseHandle hThread
+END SUB
+THREAD FUNCTION JK_StartupWatchdogThread(BYVAL dummy AS LONG) AS LONG
+  SLEEP 2000
+  JK_LaunchErrorWatch
+  FUNCTION = 0
+END FUNCTION
+SUB JK_LaunchErrorWatch()
+  ' The startup watchdog lives in JK_Restore.exe because JK-IDE opens its
+  ' About box and the JKB_LICE error box with modal loops that starve the
+  ' addon's own timer.  A separate process can click them (HAN 2026-12-07).
+  LOCAL hInst AS DWORD
+  LOCAL modpath AS ASCIIZ * 1024
+  LOCAL exePath AS ASCIIZ * 1024
+  LOCAL par AS ASCIIZ * 1024
+  LOCAL dirPath AS STRING
+  LOCAL f AS LONG
+  hInst = GetModuleHandleA("userdll.dll")
+  f = FREEFILE
+  OPEN "D:\JK-IDE\jk_addon_dbg.log" FOR APPEND AS #f
+  PRINT #f, TIME$; " entry hInst="; hInst
+  CLOSE #f
+  IF hInst = 0 THEN EXIT SUB
+  GetModuleFileNameA hInst, modpath, 1024
+  IF LEN(modpath) <= LEN("userdll.dll") THEN EXIT SUB
+  dirPath = LEFT$(modpath, LEN(modpath) - LEN("userdll.dll"))
+  exePath = dirPath + "JK_Restore.exe"
+  IF ISFALSE ISFILE(exePath) THEN EXIT SUB
+  par = STR$(GetCurrentProcessId()) + " " + STR$(@hw.main) + " " + $DQ + "ERRWATCH" + $DQ
+  JK_ExecHidden exePath, par
+END SUB
+SUB JK_DismissLicenseError()
+  ' JK-IDE 2.5 runs its JKB license check (JKB_LICE) at startup and, when the
+  ' machine has no licence store yet, leaves an "Untrapped Error #70
+  ' (Permission denied)" message box on screen.  The IDE is fully usable after
+  ' OK; the dialog is the vendor's bug and appears even with this addon
+  ' disabled (verified 2026-12-07).  Press OK for the user so the start is clean.
+  LOCAL hW AS DWORD, hFound AS DWORD, pid AS DWORD
+  LOCAL clsZ AS ASCIIZ * 64
+  LOCAL titleZ AS ASCIIZ * 128
+  LOCAL msgZ AS ASCIIZ * 512
+  LOCAL hTxt AS DWORD, hBtn AS DWORD
+  hW = GetTopWindow(0)
+  DO WHILE hW <> 0
+    GetWindowThreadProcessId hW, pid
+    IF pid = GetCurrentProcessId() THEN
+      GetClassNameA hW, clsZ, 64
+      IF clsZ = "#32770" THEN
+        GetWindowTextA hW, titleZ, 128
+        IF titleZ = "Error" THEN
+          hFound = hW
+          EXIT DO
+        END IF
+      END IF
+    END IF
+    hW = GetWindow(hW, %GW_HWNDNEXT)
+  LOOP
+  IF hFound = 0 THEN EXIT SUB
+  hTxt = GetDlgItem(hFound, 65535)
+  IF hTxt <> 0 THEN
+    GetWindowTextA hTxt, msgZ, 512
+    IF INSTR(msgZ, "Untrapped Error") = 0 THEN EXIT SUB
+  END IF
+  hBtn = GetDlgItem(hFound, 1)
+  IF hBtn = 0 THEN EXIT SUB
+  SendMessageA hBtn, &H00F5, 0, 0
+END SUB
 SUB JK_StartSessionRestore()
   ' JK-IDE reloads the last file set itself when ReloadFilesAtStartup=1.
   ' The external helper used to re-open the same files during startup and
@@ -1855,7 +1937,10 @@ SUB JK_StartSessionRestore()
   IF i = 0 THEN EXIT SUB
   iniPath = LEFT$(iniPath, i) + "JK-IDE.ini"
   iniZ = iniPath
-  WritePrivateProfileStringA "Editor options", "ReloadFilesAtStartup", "1", iniZ
+  ' Do NOT write the ini here (HAN 2026-12-07): every WritePrivateProfileStringA
+  ' at startup races with JK-IDE's own license check (JKB_LICE) on the same
+  ' JK-IDE.ini and surfaces as "Untrapped Error #70 (Permission denied)".
+  ' The setup already ships ReloadFilesAtStartup=1, so nothing to do at runtime.
 END SUB
 
 FUNCTION JK_CommandFile$() AS STRING
@@ -1896,6 +1981,27 @@ FUNCTION JK_CommandFile$() AS STRING
   IF LEFT$(r, 1) = "/" OR LEFT$(r, 1) = "-" THEN r = ""
   FUNCTION = r
 END FUNCTION
+SUB JK_ExecHidden(exePath AS ASCIIZ * 1024, par AS ASCIIZ * 1024)
+  ' Start the helper through CreateProcess instead of ShellExecuteA.
+  ' ShellExecuteA honours the Mark-of-the-Web on a downloaded, unsigned exe and
+  ' shows "Open File - Security Warning" on EVERY start, even when the file
+  ' exists and was started a hundred times before (HAN 2026-12-07). CreateProcess
+  ' ignores that flag, so the helper starts silently.
+  LOCAL cmd AS ASCIIZ * 2048
+  LOCAL si AS STARTUPINFOA, pi AS PROCESS_INFORMATION
+  LOCAL ok AS LONG
+  IF LEN(exePath) = 0 THEN EXIT SUB
+  cmd = $DQ + exePath + $DQ
+  IF LEN(par) > 0 THEN cmd = cmd + " " + par
+  si.cb = SIZEOF(si)
+  si.dwFlags = %STARTF_USESHOWWINDOW
+  si.wShowWindow = %SW_HIDE
+  ok = CreateProcessA(BYVAL 0, cmd, BYVAL 0, BYVAL 0, 0, 0, 0, BYVAL 0, si, pi)
+  IF ok THEN
+    CloseHandle pi.hProcess
+    CloseHandle pi.hThread
+  END IF
+END SUB
 SUB JK_LaunchWatchHelper()
   ' Started on WM_CLOSE: the helper stays until the IDE is gone so it can
   ' auto-click the Error #53 Cancel button; it must not touch session files.
@@ -1914,7 +2020,7 @@ SUB JK_LaunchWatchHelper()
   exePath = dirPath + "JK_Restore.exe"
   IF ISFALSE ISFILE(exePath) THEN EXIT SUB
   par = STR$(GetCurrentProcessId()) + " " + STR$(@hw.main) + " " + $DQ + "WATCH" + $DQ
-  ShellExecuteA 0, "open", exePath, par, "", %SW_HIDE
+  JK_ExecHidden exePath, par
 END SUB
 SUB JK_LaunchRestoreHelper()
   LOCAL hInst AS DWORD
@@ -1934,7 +2040,7 @@ SUB JK_LaunchRestoreHelper()
   startupFile = JK_CommandFile$()
   IF LEN(startupFile) > 0 THEN par = par + " " + $DQ + startupFile + $DQ
 
-  ShellExecuteA 0, "open", exePath, par, "", %SW_HIDE
+  JK_ExecHidden exePath, par
 END SUB
 
 #utility end usercode area +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++

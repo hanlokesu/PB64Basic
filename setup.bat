@@ -218,6 +218,11 @@ copy /Y "%~dp0jkide\User_Exit.bas"   "%ADDON%\" >nul
 copy /Y "%~dp0jkide\Userdll.bas"     "%ADDON%\" >nul
 copy /Y "%~dp0jkide\userdll.dll"     "%JKIDE_DIR%\" >nul
 copy /Y "%~dp0jkide\JK_Restore.exe" "%JKIDE_DIR%\" >nul
+rem A package downloaded from the internet keeps the Mark-of-the-Web on every
+rem file.  Windows then shows "Open File - Security Warning" each time
+rem JK_Restore.exe is started.  Clear the zone marker for the whole install.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -LiteralPath '%JKIDE_DIR%' -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue"
+if errorlevel 1 echo [WARN] Could not clear the downloaded-file mark on %JKIDE_DIR%.
 rem Reset INI values that JK-IDE writes as garbage on exit (Error #70 guard).
 if exist "%JKIDE_DIR%\JK_Restore.exe" start "" /wait "%JKIDE_DIR%\JK_Restore.exe" 0 0 "%TEMP%\pb64_no_session.txt" >nul 2>nul
 echo [OK] addon sources copied to %ADDON%

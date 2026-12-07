@@ -1,5 +1,5 @@
 '***********************************************************************************************
-' Please don´t edit this file, because it will get overwritten with updates !
+' Please donï¿½t edit this file, because it will get overwritten with updates !
 ' This file contains a structure (JK_Handles) with most window handles in JK-IDE, code samples
 ' in a "how to" section further down and other code you could study.
 '***********************************************************************************************
@@ -9,7 +9,7 @@
 #DIM ALL
 
 #utility compile10                                    'use PBWIN 10
-#utility roca2                                        'use José Roca´s includes (=> V 2.05)
+#utility roca2                                        'use Josï¿½ Rocaï¿½s includes (=> V 2.05)
 #utility shell "userdll.bat"                          'copy userdll.dll
 
 #INCLUDE ONCE "Win32API.inc"                          'JR includes
@@ -57,7 +57,7 @@ global hw    as JK_Handles ptr
 GLOBAL hInst AS DWORD                                 'instance handle
 
 
-%Enum_level = 2                                       'use all enums in jk_user_enum.bas (please don´t edit)
+%Enum_level = 2                                       'use all enums in jk_user_enum.bas (please donï¿½t edit)
 #include "Jk_User_Enum.bas"                           'command and other identifiers (JK-IDE)
 #include "Jk_VD_Enum.bas"                             'command and other identifiers (JK-VD)
 
@@ -139,7 +139,7 @@ END FUNCTION
 function usersetup alias "usersetup" (byval hmenu as dword, haccel as dword, byval p as JK_Handles ptr) export as long
 '***********************************************************************************************
 ' setup a new accelerator table, if you want
-' you may modfiy the main menu using it´s handle (hmenu)
+' you may modfiy the main menu using itï¿½s handle (hmenu)
 '***********************************************************************************************
 
 
@@ -158,7 +158,7 @@ function usersetup alias "usersetup" (byval hmenu as dword, haccel as dword, byv
 
 
 '  function = 0                                        'leave acceleratortable as it is
-'exit function                                         'exit here, if you don´t want your own hotkeys
+'exit function                                         'exit here, if you donï¿½t want your own hotkeys
 
 
 '***********************************************************************************************
@@ -324,7 +324,7 @@ static acc() as accelapi
   AccelAdd(%FVIRTKEY OR %FCONTROL, %VK_O, %IDM_OPEN)                      '^O  - open
   AccelAdd(%FVIRTKEY OR %FCONTROL, %VK_P, %IDM_PRINT)                     '^P  - print
 
-  AccelAdd(%FVIRTKEY OR %FCONTROL, 222, %IDM_JK1)                         '^ä  - test
+  AccelAdd(%FVIRTKEY OR %FCONTROL, 222, %IDM_JK1)                         '^ï¿½  - test
 
   AccelAdd(%FVIRTKEY OR %FCONTROL, %VK_R, %IDM_REPLACE)                   '^R  - find and replace
   AccelAdd(%FVIRTKEY OR %FSHIFT OR %FCONTROL, %VK_R, %IDM_REPLACEC)       '#^R - find and replace (current word)
@@ -354,7 +354,7 @@ static acc() as accelapi
 
 
 '***********************************************************************************************
-' keyboard macros (please don´t change these !)
+' keyboard macros (please donï¿½t change these !)
 '***********************************************************************************************
 
   AccelAdd(%FVIRTKEY OR %FALT, %VK_0, %IDM_ALT0)      'Alt+0  - Keyboard Macros
@@ -443,7 +443,7 @@ local d$
              %MB_Topmost or %MB_Applmodal, "usercommand"
 
 '***********************************************************************************************
-' sample code: you find more scintilla stuff in José Rocas´s includes "Scintilla.inc"
+' sample code: you find more scintilla stuff in Josï¿½ Rocasï¿½s includes "Scintilla.inc"
 '***********************************************************************************************
       d$ = SCI_GetSelText(hsci)                       'get selection
       if len(d$) = 0 then
@@ -504,7 +504,7 @@ end function
 function userformat alias "userformat" (t$, byval usetabs as dword, byval tabsize as dword, _
                                         byval indentsize as dword, byval commentwidth as dword) export as string
 '***********************************************************************************************
-' format t$, return formatted string, usetabs = 0 don´t use tabs, = 1 use tabs as spaces, 2 = use tabs as tabs
+' format t$, return formatted string, usetabs = 0 donï¿½t use tabs, = 1 use tabs as spaces, 2 = use tabs as tabs
 ' return formatted text for own processing, return a null string for default (IDE) processing
 '***********************************************************************************************
 
@@ -526,7 +526,7 @@ end function
 
 function userprint alias "userprint" (t$, byval hsci as dword) export as long
 '***********************************************************************************************
-' print t$, hsci is a handle to the current scintilla edit control so you could use scintilla´s
+' print t$, hsci is a handle to the current scintilla edit control so you could use scintillaï¿½s
 ' printing capabilities ...  return 1 for own processing, return 0 for default (IDE) processing
 '***********************************************************************************************
 local i as dword
@@ -762,7 +762,7 @@ static acc() as accelapi
 
 '  AccelAdd(%FVIRTKEY OR %FCONTROL, %VK_R,                                 '^R  -
   AccelAdd(%FVIRTKEY OR %FCONTROL, %VK_S, %IDM_VD_ShowSP)                  '^S  -
-  AccelAdd(%FVIRTKEY OR %FCONTROL, %VK_T, %IDM_VD_Top)   '°T  - set to top
+  AccelAdd(%FVIRTKEY OR %FCONTROL, %VK_T, %IDM_VD_Top)   'ï¿½T  - set to top
 '  AccelAdd(%FVIRTKEY OR %FCONTROL, %VK_U,                                 '^U  -
 
 '  %VK_V                                                                   'paste
@@ -805,7 +805,7 @@ local hmlg    as dword
 
   hSciLib = LoadLibrary(EXE.PATH$ & "visualdesigner\controls\SciLexer.dll")   'Load Scintilla
   IF hSciLib = 0 then
-    Msgbox "Couldn´t Load " + $dq + "SciLexer.dll" + $dq, %MB_Applmodal + %MB_Iconexclamation, " Fatal Error"
+    Msgbox "Couldnï¿½t Load " + $dq + "SciLexer.dll" + $dq, %MB_Applmodal + %MB_Iconexclamation, " Fatal Error"
     Function = 1
     EXIT FUNCTION
   end if
@@ -819,7 +819,7 @@ local hmlg    as dword
 #else
   hmlg = LoadLibrary(EXE.PATH$ & "visualdesigner\controls\mlg.dll")   'Load Scintilla
   IF hSciLib = 0 then
-    Msgbox "Couldn´t Load " + $dq + "mlg.dll" + $dq, %MB_Applmodal + %MB_Iconexclamation, " Fatal Error"
+    Msgbox "Couldnï¿½t Load " + $dq + "mlg.dll" + $dq, %MB_Applmodal + %MB_Iconexclamation, " Fatal Error"
     Function = 1
     EXIT FUNCTION
   end if
@@ -855,7 +855,7 @@ local s$
   select case ucase$(c$)
     case "SCINTILLA"                                  'window name
 '***********************************************************************************************
-' unfortunately scintilla doesn´t support the %WM_Setfont message
+' unfortunately scintilla doesnï¿½t support the %WM_Setfont message
 ' you must set the default font some other way ...
 '***********************************************************************************************
       hdc = getdc(0)
@@ -885,13 +885,13 @@ local s$
 
 
       if fc => 0 then
-        sendmessage hwnd, %LCM_SETCOLOR, 1 , fc       'set control´s fore color
+        sendmessage hwnd, %LCM_SETCOLOR, 1 , fc       'set controlï¿½s fore color
       else
         fc = getwindowlong(hwnd, 4)                   'get fore color for VD
       end if
 
       if bc => 0 then
-        sendmessage hwnd, %LCM_SETCOLOR, 0 , bc       'set control´s back color
+        sendmessage hwnd, %LCM_SETCOLOR, 0 , bc       'set controlï¿½s back color
       else
         bc = getwindowlong(hwnd, 8)                   'get back color for VD
       end if
@@ -1077,10 +1077,10 @@ END SUB
 ' scintilla is the edit control implemented in JK-IDE
 ' scintilla documentation: http://www.scintilla.org/ScintillaDoc.html
 
-' not everthing you find in scintilla´s documentation can be used in JK-IDE´s edit controls,
+' not everthing you find in scintillaï¿½s documentation can be used in JK-IDEï¿½s edit controls,
 ' because these controls are a special build for JK-IDE based on Version 3.39 of scintilla
-' as a rule of thumb: you can use everything you find in José´s includes V 2.05
-' you need "Scintilla. inc" and "SciCtrl.inc" from José Roca´s includes (=> V2.05)
+' as a rule of thumb: you can use everything you find in Josï¿½s includes V 2.05
+' you need "Scintilla. inc" and "SciCtrl.inc" from Josï¿½ Rocaï¿½s includes (=> V2.05)
 
 '***********************************************************************************************
 ' get a handle to the active scintilla control (if not available as a procedure argument)
@@ -1096,7 +1096,7 @@ local mtext as asciiz * %Max_Path
 
 
 '***********************************************************************************************
-' get the file name of a (code) file from it´s scintilla handle
+' get the file name of a (code) file from itï¿½s scintilla handle
 '***********************************************************************************************
 local mtext as asciiz * %Max_Path
   GetWindowTextA(GetParent(hsci), mtext, %MAX_PATH)
@@ -1211,7 +1211,7 @@ local ztext as asciiz * 260
 
 
 '***********************************************************************************************
-' close outputwindow (don´t destroy it !!!)
+' close outputwindow (donï¿½t destroy it !!!)
 '***********************************************************************************************
   showwindow @hw.out, %SW_Hide
 
