@@ -869,11 +869,12 @@ if ($requiredOk -and -not $setupFailed) {
     Write-Host 'SETUP SUCCEEDED.' -ForegroundColor Green
     Write-Host ''
     Write-Host 'Try it now (from this folder):' -ForegroundColor White
-    Write-Host '   compile.bat' -ForegroundColor Gray
-    Write-Host 'or:' -ForegroundColor Gray
+    Write-Host '   compile.bat                     (runs the ABI port step, then builds; recommended)' -ForegroundColor Gray
+    Write-Host 'or, for sources that need no ABI port:' -ForegroundColor Gray
     Write-Host '   PB64Basic build examples\hello.bas --exe --target x86_64-pc-windows-msvc --runtime-lib pb_runtime_x64.obj' -ForegroundColor Gray
     Write-Host '   (default output: examples\hello_x64.exe; use -o to choose another name)' -ForegroundColor Gray
     Write-Host '   (--lib-dir is optional: the compiler auto-detects the Windows SDK)' -ForegroundColor Gray
+    Write-Host '   (this direct command does NOT run tools\pbabi64; use compile.bat for real PBWin sources)' -ForegroundColor Yellow
 } else {
     Write-Host ''
     Write-Host 'SETUP FINISHED WITH ERRORS.' -ForegroundColor Red

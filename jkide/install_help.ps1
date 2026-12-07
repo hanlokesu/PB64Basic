@@ -45,26 +45,49 @@ function Backup-Once([string]$Path, [string]$Backup) {
 Backup-Once (Join-Path $JkIdeDir 'PB.chm') (Join-Path $JkIdeDir 'PB.chm.pbwin-bak')
 Backup-Once (Join-Path $JkIdeDir 'PB.chw') (Join-Path $JkIdeDir 'PB.chw.pbwin-bak')
 
-# Preserve the original PBWin 10 help under its own name.  The first run backs
-# PB.chm / PB.chw up as *.pbwin-bak; every run then republishes those backups as
-# PBWin.chm / PBWin.chw so the "Open PB Help" entry always has the native help.
-# If no backup exists (fresh target with no PB.chm at all) PBWin.chm stays absent
-# and PbHelpFile falls back to PB.chm below.
-$origChm = Join-Path $JkIdeDir 'PB.chm.pbwin-bak'
-$origChw = Join-Path $JkIdeDir 'PB.chw.pbwin-bak'
-if (Test-Path -LiteralPath $origChm) {
-    Copy-Item -LiteralPath $origChm -Destination (Join-Path $JkIdeDir 'PBWin.chm') -Force
+# Locate the genuine PBWin 10 help.  Preference order:
+#   1. PB.chm.pbwin-bak (pre-integration backup)
+#   2. an existing PBWin.chm
+#   3. the installed PBWin 10 compiler folder (C:\PBWin10\bin by default)
+# A file byte-identical to the bundled PB64Basic.chm is never accepted as the
+# original: older installs of this script copied the fork CHM over PB.chm, and a
+# second run would otherwise "restore" that copy as PBWin help.
+$srcChmHash = (Get-FileHash -LiteralPath $srcChm -Algorithm SHA256).Hash
+function Test-OriginalPbChm([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    return ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $srcChmHash)
 }
-if (Test-Path -LiteralPath $origChw) {
-    Copy-Item -LiteralPath $origChw -Destination (Join-Path $JkIdeDir 'PBWin.chw') -Force
+$origCandidates = @(
+    (Join-Path $JkIdeDir 'PB.chm.pbwin-bak'),
+    (Join-Path $JkIdeDir 'PBWin.chm'),
+    'C:\PBWin10\bin\PBWin.chm'
+)
+$origChm = ''
+foreach ($c in $origCandidates) {
+    if (Test-OriginalPbChm $c) { $origChm = $c; break }
+}
+if (-not $origChm -and $env:PBWIN_BIN) {
+    $c = Join-Path $env:PBWIN_BIN 'PBWin.chm'
+    if (Test-OriginalPbChm $c) { $origChm = $c }
 }
 
-# PB.chm / PB.chw are the names JK-IDE expects for its native help entry.  The
-# addon F1 entry uses Pb64HelpFile / PB64Basic.chm instead, and reads the
-# PB64Basic.map topic index next to it.  PB64Basic.chw is the real companion
-# index emitted by the help build, not a renamed copy of the CHM.
-Copy-Item -LiteralPath $srcChm -Destination (Join-Path $JkIdeDir 'PB.chm') -Force
-Copy-Item -LiteralPath $srcChw -Destination (Join-Path $JkIdeDir 'PB.chw') -Force
+if ($origChm) {
+    Copy-Item -LiteralPath $origChm -Destination (Join-Path $JkIdeDir 'PBWin.chm') -Force
+    Copy-Item -LiteralPath $origChm -Destination (Join-Path $JkIdeDir 'PB.chm') -Force
+    $origChw = $origChm -replace '\.chm\.pbwin-bak$', '.chw.pbwin-bak'
+    if ($origChw -eq $origChm) { $origChw = [IO.Path]::ChangeExtension($origChm, '.chw') }
+    if (Test-Path -LiteralPath $origChw) {
+        Copy-Item -LiteralPath $origChw -Destination (Join-Path $JkIdeDir 'PBWin.chw') -Force
+        Copy-Item -LiteralPath $origChw -Destination (Join-Path $JkIdeDir 'PB.chw') -Force
+    }
+    Write-Host "  [OK] original PBWin help: $origChm"
+} else {
+    Write-Host "  [WARN] original PBWin help not found; Open PB Help will report the missing file instead of opening PB64Basic.chm"
+}
+
+# PB64Basic.chm / .chw are the fork help used by F1 and the PB64BASIC.CHM menu
+# entry.  PB64Basic.map must sit next to the CHM: the addon reads it to turn the
+# word under the caret into an exact help topic.
 Copy-Item -LiteralPath $srcChm -Destination (Join-Path $JkIdeDir 'PB64Basic.chm') -Force
 Copy-Item -LiteralPath $srcChw -Destination (Join-Path $JkIdeDir 'PB64Basic.chw') -Force
 Copy-Item -LiteralPath $srcMap -Destination (Join-Path $JkIdeDir 'PB64Basic.map') -Force
@@ -107,14 +130,13 @@ function Set-IniValue([string]$Path, [string]$Section, [string]$Key, [string]$Va
 }
 
 $pbWin = Join-Path $JkIdeDir 'PBWin.chm'
-$pbHelp = if (Test-Path -LiteralPath $pbWin) { $pbWin } else { Join-Path $JkIdeDir 'PB.chm' }
-Set-IniValue (Join-Path $JkIdeDir 'JKIDE.ini') 'Compilers' 'PbHelpFile' $pbHelp
+Set-IniValue (Join-Path $JkIdeDir 'JKIDE.ini') 'Compilers' 'PbHelpFile' $pbWin
 Set-IniValue (Join-Path $JkIdeDir 'JKIDE.ini') 'Compilers' 'Pb64HelpFile' (Join-Path $JkIdeDir 'PB64Basic.chm')
-Set-IniValue (Join-Path $JkIdeDir 'JK-IDE.ini') 'Compiler options' 'PBWinHelpPath' (Join-Path $JkIdeDir 'PB.chm')
+Set-IniValue (Join-Path $JkIdeDir 'JK-IDE.ini') 'Compiler options' 'PBWinHelpPath' $pbWin
 
 Write-Host "[OK] installed PB64Basic help in $JkIdeDir"
-Write-Host "     PB.chm / PB.chw             = legacy native help target"
 Write-Host "     PBWin.chm / PBWin.chw       = original PBWin help; Open PB Help"
+Write-Host "     PB.chm / PB.chw             = same original help (legacy name)"
 Write-Host "     PB64Basic.chm / .chw        = fork help; F1 + PB64BASIC.CHM"
 Write-Host "     PB64Basic.map               = F1 word-to-topic index"
 Write-Host "     original PBWin help backup  = *.pbwin-bak"

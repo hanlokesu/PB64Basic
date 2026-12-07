@@ -144,15 +144,20 @@ needed. This dialog is present with the addon removed as well.
   `Open PB Help` entry (`JKIDE.ini` key `PbHelpFile`, command 55034 /
   `%JKCOMP_OPENPBHELP`). `PB64BASIC.CHM` (command 55027 / `%JKCOMP_PB64CHM`)
   opens the fork CHM home page.
-* `PB.chm` / `PB.chw` remain the names JK-IDE expects for its own native help
-  entry. They are kept as a legacy fallback and do not drive the addon F1.
+* `PB.chm` / `PB.chw` are legacy aliases of the original PBWin 10 help.
+  They no longer hold the fork CHM, so any old configuration that still points
+  at `PB.chm` opens the original help rather than the fork.
 * `jkide\install_help.ps1` performs a lock preflight on all target names
   before copying. If JK-IDE is running, setup aborts without copying or
   rewriting the ini files. The original PBWin files are backed up once as
   `*.pbwin-bak` and republished as `PBWin.chm` / `PBWin.chw`.
-* If the installer fails, `setup.bat` leaves `PbHelpFile` at a native help
-  value (`PBWin.chm` when present, otherwise `PB.chm`) instead of pointing at a
-  file that was never copied.
+  If neither the backup nor `PBWin.chm` exists, the installer copies the
+  official help from `C:\PBWin10\bin\PBWin.chm` (or `%PBWIN_BIN%\PBWin.chm`).
+  A file byte-identical to the bundled fork CHM is rejected as "original":
+  older installs of this script copied the fork CHM over `PB.chm`.
+* `PbHelpFile` always points at `PBWin.chm`; the installer never falls back to
+  `PB.chm`. If no original help can be found, `Open PB Help` reports the
+  missing file instead of silently opening the fork CHM.
 
 Verified in a running JK-IDE 2.5 window: F1 on `FUNCTION` opens
 `FUNCTION / END FUNCTION`, F1 on `CALLBACK` opens `CALLBACK`, and F1 on `SUB`

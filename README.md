@@ -525,7 +525,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 456 (v0.2.241). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 457 (v0.2.242). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 457 (v0.2.242) - JK-IDE Open PB Help restored to official PBWin.chm; install_help rejects fork byte-copies and never falls back to PB.chm; setup labels compile.bat as port-first and warns that a direct PB64Basic build skips pbabi64; batch 11 comparison MP4 attached.
 > batch 456 (v0.2.241) - Gary Beene batch 11: 50/50 identical; PBR named-resource write fix (UpdateResourceId/UpdateResourceStr + Stop), named ICON/BITMAP embedding, TreeViewEX runtime, LISTVIEW SET IMAGE offset, SHLWAPI link, numeric GRAPHIC RENDER resource IDs, CRLF samples.
 > batch 455 (v0.2.240) - JK-IDE F1 context help: bundled PB64Basic.chm + PB64Basic.map exact-topic lookup; 27 help topics added; Open PB Help restored to original PBWin.chm.
 > batch 447 (v0.2.229) - setup.bat now copies User_Exit.bas and sets ReloadFilesAtStartup=0 in JK-IDE.ini; the v0.2.228 session restore and the port-first addon are installed by setup, not by hand.
@@ -1285,37 +1286,14 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
-### v0.2.241 (2026-12-12)
+### v0.2.242 (2026-12-08)
 
-> Gary Beene batch 11 (batch 456; compiler/runtime fixes; 50/50 identical): 50 fresh samples not used by batches 1–10 were compiled and run with PB64Basic and PBWin10, then compared pixel by pixel. The final run is **50 identical / 0 near / 0 diff / 0 run-skipped**.
+> JK-IDE help routing and setup wording (batch 457; no compiler language change): `Compilers -> Open PB Help` now opens the official PB/Win 10 help again. The bundled fork help is used only by F1 and the `PB64BASIC.CHM` menu entry.
 
-> The decisive fix is a silent PBR-resource write failure. `#RESOURCE "gbsnippets.pbr"` parsed 432 entries and the compiler printed `Embedded 432 resource entry/entries`, but the PE `.rsrc` section stayed 16 bytes. `embed_res_files` called `[ResFile]::UpdateResource(...)`, a method the C# helper never defined; PowerShell reported a non-terminating method-not-found error for every entry and `EndUpdateResource` committed an empty resource tree. The compiler now dispatches `UpdateResourceId` for integer names and `UpdateResourceStr` for named resources, sets `$ErrorActionPreference='Stop'`, and aborts if `BeginUpdateResource` returns `[IntPtr]::Zero`. The last open sample, `0280 Control Callback`, now displays the `cowgirl` bitmap and is pixel-identical.
+> Root cause: the deployment folder had no `PBWin.chm`, and `JKIDE.ini` pointed `PbHelpFile` at `PB.chm`, which was a byte-identical copy of `PB64Basic.chm`. `install_help.ps1` also fell back to `PB.chm` when no original help was found. The installer now searches `PB.chm.pbwin-bak`, `PBWin.chm`, `C:\PBWin10\bin\PBWin.chm`, and `%PBWIN_BIN%\PBWin.chm` in that order; rejects any candidate whose SHA-256 equals the bundled fork CHM; writes `PbHelpFile=PBWin.chm` and `PBWinHelpPath=PBWin.chm`; and never falls back to `PB.chm`.
 
-> Other batch 11 fixes: named `#RESOURCE ICON`/`BITMAP` entries with symbolic IDs are embedded (previously dropped); named resource groups are written as wide strings instead of being truncated to their first letter; `IMAGELIST ADD ICON`/`ICON FILE` routes `WSTRING` names through the wide runtime path; `LISTVIEW SET IMAGE` applies the same 1-based→0-based offset as insertion; `TREEVIEW GETITEMEX`/`SETITEMEX` now have runtime implementations; `PathMatchSpecA` links against `shlwapi`; numeric bitmap IDs passed to `GRAPHIC RENDER` are treated as `MAKEINTRESOURCE` instead of C strings. Sample-level fixes: `0338` empty assignment and `1631` truncated source were repaired. All new `.bas` files are CRLF.
+> `setup.ps1` now labels `compile.bat` as the port-first path and marks the direct `PB64Basic build ...` line as not running `tools\pbabi64`, so a direct x64 build is not mistaken for an ABI-ported build.
 
-> The release zip carries the complete `jkide/` integration kit: `PB64Basic.chm`, `PB64Basic.chw`, `PB64Basic.map`, `JK_Restore.exe`, `userdll.dll`, the installer/help/session scripts, `JKIDE.ini`, and `README-jkide.md`. `VERSION$()` reports v0.2.241; `examples/batch456_test.bas` exercises the `#RESOURCE` path in the release gate.
-
-### v0.2.240 (2026-12-08)
-
-> JK-IDE F1 context help (batch 455; no compiler language change): F1 now opens the fork CHM and jumps to the keyword under the caret, while `Open PB Help` goes back to the original PBWin 10 help.
-
-> F1 previously fell back to the CHM home page because `PB64Basic.map` was packaged with LF-only line endings. PBWin's `LINE INPUT` splits on CRLF, so the whole map was read as one line and no keyword matched. The map builder now writes CRLF, and `jkide\install_help.ps1` copies `PB64Basic.map` beside `PB64Basic.chm`. The addon also uses `ShellExecuteA "hh.exe" "PB64Basic.chm::/topics/xxx.htm"` for exact navigation instead of `HtmlHelpA(HH_DISPLAY_TOPIC)`, which only opened the home page on this JK-IDE build.
-
-> Help coverage: 27 topic pages were added, including `SUB / END SUB`, `CALLBACK`, `GOTO`, `GOSUB`, `#IF`, `#INCLUDE`, `#COMPILE`, `#COMPILER`, `#OPTION`, `#LINK`, `#STACK`, `#TOOLS`, `#UTILITY`, `#PAGE`, `#MESSAGES`, `#OPTIMIZE`, `#ALIGN`, `#BLOAT`, `#COM` (including `#COM TLIB ON/OFF`), `#DEBUG`, `#UNIQUE`, `#PBFORMS`, `#DIM`, `#EXPORT`, `#REGISTER`, `#RESOURCE`, and `%PB_COMPILETIME`. `PB64Basic.map` now has 1,223 entries and all mapped topic files exist.
-
-> Menu semantics are now separate: `%JKCOMP_PBHELP` (F1, command 55019) reads `Pb64HelpFile` and opens `PB64Basic.chm`; `%JKCOMP_OPENPBHELP` (menu `Open PB Help`, command 55034) reads `PbHelpFile` and opens the original `PBWin.chm`; `%JKCOMP_PB64CHM` (command 55027) opens the fork CHM home page. The installer also ships the real `PB64Basic.chw` companion index instead of a renamed CHM copy.
-
-> Verification in a running JK-IDE 2.5 window: F1 on `FUNCTION` opened `FUNCTION / END FUNCTION`; F1 on `CALLBACK` opened `CALLBACK`; F1 on `SUB` opened `SUB / END SUB`; `Open PB Help` opened `PBWin.chm`; `PB64BASIC.CHM` opened the fork home page. `VERSION$()` reports v0.2.240; `examples/batch455_test.bas`. No compiler source or coverage change.
-
-
-### v0.2.238 (2026-12-07)
-
-> JK-IDE 2.5 crash fix (batch 454; no compiler language change): starting the IDE with a source file no longer kills it, and the session is restored by the IDE itself instead of an external helper.
-
-> Root cause: `set_editor_session.ps1` always wrote `ReloadFilesAtStartup=0`, so the add-on had to reopen the previous session from `JK_Restore.exe` while the IDE was still loading the file given on the command line. The helper sent `WM_COPYDATA` during startup and the IDE re-entered its own file loading, exiting with `0xC000041D` (STATUS_FATAL_USER_CALLBACK_EXCEPTION) or `0xC00000FD` (stack overflow). Its `AlreadyOpen()` test also relied on Scintilla child-window titles, which are empty, so a second open raised `Error #70 (Permission denied)`.
-
-> Fix: `JK_StartSessionRestore` now writes `ReloadFilesAtStartup=1` into `JK-IDE.ini` and lets the IDE restore its own `[File set]`; no helper is started during startup. The helper is launched only from `%WM_CLOSE`, in `WATCH` mode: it sanitizes the INI, dismisses the `Error #53 ... SETFOLDE` dialog automatically if it appears, waits for the IDE to exit, sanitizes once more and exits. `setup.bat` and `set_editor_session.ps1` now default to `ReloadFilesAtStartup=1`.
-
-> Verification on `D:\JK-IDE` (2.5, PBWin10): a cold start with `0127_File_Folder_Browser_I.bas` stayed alive with no helper process; a start without arguments restored all 7 tabs natively with no dialog; F1 opened `D:\JK-IDE\PBWin.chm` via `hh.exe`; `Compile` rebuilt `Hello.EXE` (9,728 B); a three-line hand-typed file saved exactly 40 B of CRLF text; `Save and Exit` wrote `session=WATCH`, logged `watch mode` and `exit`, showed no `Error #53`, saved 7 session entries, and the next start restored 7 tabs. `VERSION$()` reports v0.2.238; `examples/batch454_test.bas`.
+> Release assets: the zip plus `pb64basic-vs-pbwin10-batch11.mp4`, a 50/50 identical comparison video built from `batch11_dual_work/summary.csv`. `VERSION$()` reports v0.2.242; `examples/batch457_test.bas` exercises the version self-check in the release gate.
 
 The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).

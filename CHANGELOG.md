@@ -5,7 +5,17 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
-### v0.2.241 (2026-12-12)
+### v0.2.242 (2026-12-08)
+
+> JK-IDE help routing and setup wording (batch 457; no compiler language change): `Compilers -> Open PB Help` now opens the official PB/Win 10 help again. The bundled fork help is used only by F1 and the `PB64BASIC.CHM` menu entry.
+
+> Root cause: the deployment folder had no `PBWin.chm`, and `JKIDE.ini` pointed `PbHelpFile` at `PB.chm`, which was a byte-identical copy of `PB64Basic.chm`. `install_help.ps1` also fell back to `PB.chm` when no original help was found. The installer now searches `PB.chm.pbwin-bak`, `PBWin.chm`, `C:\PBWin10\bin\PBWin.chm`, and `%PBWIN_BIN%\PBWin.chm` in that order; rejects any candidate whose SHA-256 equals the bundled fork CHM; writes `PbHelpFile=PBWin.chm` and `PBWinHelpPath=PBWin.chm`; and never falls back to `PB.chm`.
+
+> `setup.ps1` now labels `compile.bat` as the port-first path and marks the direct `PB64Basic build ...` line as not running `tools\pbabi64`, so a direct x64 build is not mistaken for an ABI-ported build.
+
+> Release assets: the zip plus `pb64basic-vs-pbwin10-batch11.mp4`, a 50/50 identical comparison video built from `batch11_dual_work/summary.csv`. `VERSION$()` reports v0.2.242; `examples/batch457_test.bas` exercises the version self-check in the release gate.
+
+### v0.2.241 (2026-12-08)
 
 > Gary Beene batch 11 (batch 456; compiler/runtime fixes; 50/50 identical): 50 fresh samples not used by batches 1–10 were compiled and run with PB64Basic and PBWin10, then compared pixel by pixel. The final run is **50 identical / 0 near / 0 diff / 0 run-skipped**.
 
