@@ -104,7 +104,11 @@ start it launches `JK_Restore.exe` next to `userdll.dll`; the helper waits for
 the IDE main window, reopens every saved file through `WM_COPYDATA`, and
 dismisses the IDE's `File modified externally` / startup error dialogs while
 the files load. No manual **OK** is needed, and the original `.bas` files are
-not changed.
+not changed. The helper stays alive while JK-IDE runs, answers the IDE's
+`Error #53 ... SETFOLDE` dialog on exit with **Cancel** so the process can
+close, then rewrites the garbage values JK-IDE writes into `LastError`,
+`Recovery`, `Sync`, `XOffset` and `YOffset`; the next start does not hit
+`Error #70 (Permission denied)`.
 
 `Setup.bat` copies the complete source set (including `User_Exit.bas` and
 `JK_Restore.exe`) and sets `ReloadFilesAtStartup=0` in `JK-IDE.ini`, so a fresh
