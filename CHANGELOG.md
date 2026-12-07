@@ -5,7 +5,7 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
-### v0.2.240 (2026-09-12)
+### v0.2.240 (2026-12-08)
 
 > JK-IDE F1 context help (batch 455; no compiler language change): F1 now opens the fork CHM and jumps to the keyword under the caret, while `Open PB Help` goes back to the original PBWin 10 help.
 
