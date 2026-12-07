@@ -65,7 +65,8 @@ impl RawResType {
 /// post-link embedding via UpdateResource.
 #[derive(Debug, Clone)]
 pub struct RawResource {
-    pub id: u32,
+    /// Decimal atom or symbolic name, exactly as written in #RESOURCE.
+    pub id: String,
     pub type_kind: RawResType,
     pub path: PathBuf,
 }
@@ -252,7 +253,11 @@ pub struct Preprocessor {
     /// Per-macro expansion counter, used to give MACROTEMP identifiers and
     /// EXIT MACRO end labels a unique 4-digit suffix on each expansion.
     macro_expansions: HashMap<String, u32>,
-    pub resources: Vec<(u32, PathBuf)>,
+    /// #RESOURCE ICON — the first field is the resource identifier exactly as
+    /// written: a decimal id or a symbolic name ("zero").  PBWin's resource
+    /// compiler keeps both forms, and samples load icons by name, so the
+    /// identifier must survive to the post-link embedding step.
+    pub resources: Vec<(String, PathBuf)>,
     /// #RESOURCE BITMAP/RCDATA/WAVE/TYPELIB — file-based raw resources.
     pub raw_resources: Vec<RawResource>,
     /// #RESOURCE STRING — individual string-table entries (grouped at embed).
@@ -946,24 +951,44 @@ impl Preprocessor {
                     .trim()
                     .trim_start_matches(",")
                     .trim();
-                let parts: Vec<&str> = rest.split(',').map(|s| s.trim()).collect();
-                if parts.len() >= 2 {
-                    if let Ok(id) = parts[0].parse::<u32>() {
-                        if let Some(res_path) = extract_string(parts[1]) {
-                            let resolved = file.parent().unwrap_or(Path::new(".")).join(&res_path);
-                            if resolved.exists() && !self.collect_only {
-                                let type_kind = match *kind_word {
-                                    "BITMAP" => RawResType::Bitmap,
-                                    "RCDATA" => RawResType::RcData,
-                                    "WAVE" => RawResType::Wave,
-                                    _ => RawResType::TypeLib,
-                                };
-                                self.raw_resources.push(RawResource {
-                                    id,
-                                    type_kind,
-                                    path: resolved,
-                                });
-                            }
+                // Both official spellings occur:
+                //   #RESOURCE BITMAP, 100, "x.bmp"
+                //   #Resource Bitmap cowgirl "cowgirl.bmp"
+                // Named IDs must survive as strings so LoadImage("cowgirl")
+                // finds the post-link RT_BITMAP entry.
+                let (raw_id, raw_path) = if let Some((a, b)) = rest.split_once(',') {
+                    (a.trim(), b.trim())
+                } else {
+                    match rest.find(char::is_whitespace) {
+                        Some(pos) => (rest[..pos].trim(), rest[pos..].trim()),
+                        None => ("", ""),
+                    }
+                };
+                let res_id = if raw_id.parse::<u32>().is_ok() {
+                    raw_id.to_string()
+                } else {
+                    extract_string(raw_id)
+                        .or_else(|| {
+                            let t = raw_id.trim();
+                            (!t.is_empty()).then(|| t.to_string())
+                        })
+                        .unwrap_or_default()
+                };
+                if !res_id.is_empty() {
+                    if let Some(res_path) = extract_string(raw_path) {
+                        let resolved = file.parent().unwrap_or(Path::new(".")).join(&res_path);
+                        if resolved.exists() && !self.collect_only {
+                            let type_kind = match *kind_word {
+                                "BITMAP" => RawResType::Bitmap,
+                                "RCDATA" => RawResType::RcData,
+                                "WAVE" => RawResType::Wave,
+                                _ => RawResType::TypeLib,
+                            };
+                            self.raw_resources.push(RawResource {
+                                id: res_id,
+                                type_kind,
+                                path: resolved,
+                            });
                         }
                     }
                 }
@@ -1045,15 +1070,42 @@ impl Preprocessor {
             // #RESOURCE ICON, id, "file.ico" — collect for post-link embedding
             if upper_full.starts_with("#RESOURCE ICON") {
                 let rest = trimmed_full[14..].trim().trim_start_matches(",").trim();
-                // rest is like: 100, "Hello.ico"
-                let parts: Vec<&str> = rest.split(',').map(|s| s.trim()).collect();
-                if parts.len() >= 2 {
-                    if let Ok(id) = parts[0].parse::<u32>() {
-                        if let Some(icon_path) = extract_string(parts[1]) {
-                            let resolved = file.parent().unwrap_or(Path::new(".")).join(&icon_path);
-                            if resolved.exists() {
-                                self.resources.push((id, resolved));
-                            }
+                // Both official spellings occur in the corpus:
+                //   #RESOURCE ICON, 100, "Hello.ico"
+                //   #Resource Icon zero "0.ico"
+                // The second form is space separated, so splitting on commas
+                // alone silently dropped every named icon.
+                let (raw_id, raw_path) = if let Some((a, b)) = rest.split_once(',') {
+                    (a.trim(), b.trim())
+                } else if let Some(stripped) = rest.strip_prefix('"') {
+                    match stripped.find('"') {
+                        Some(end) => {
+                            let q = &rest[..end + 2];
+                            (q, stripped[end + 1..].trim())
+                        }
+                        None => ("", ""),
+                    }
+                } else {
+                    match rest.find(char::is_whitespace) {
+                        Some(pos) => (rest[..pos].trim(), rest[pos..].trim()),
+                        None => ("", ""),
+                    }
+                };
+                let res_id = if raw_id.parse::<u32>().is_ok() {
+                    raw_id.to_string()
+                } else {
+                    extract_string(raw_id)
+                        .or_else(|| {
+                            let t = raw_id.trim();
+                            (!t.is_empty()).then(|| t.to_string())
+                        })
+                        .unwrap_or_default()
+                };
+                if !res_id.is_empty() {
+                    if let Some(icon_path) = extract_string(raw_path) {
+                        let resolved = file.parent().unwrap_or(Path::new(".")).join(&icon_path);
+                        if resolved.exists() && !self.collect_only {
+                            self.resources.push((res_id, resolved));
                         }
                     }
                 }
@@ -2243,7 +2295,7 @@ impl Preprocessor {
         &self.constants
     }
 
-    pub fn resources(&self) -> &[(u32, PathBuf)] {
+    pub fn resources(&self) -> &[(String, PathBuf)] {
         &self.resources
     }
 

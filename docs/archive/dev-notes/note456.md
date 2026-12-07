@@ -1,0 +1,1 @@
+batch 456 (v0.2.241) - Gary Beene batch 11: 50/50 identical; PBR named-resource write fix (UpdateResourceId/UpdateResourceStr + Stop), named ICON/BITMAP embedding, TreeViewEX runtime, LISTVIEW SET IMAGE offset, SHLWAPI link, numeric GRAPHIC RENDER resource IDs, CRLF samples.

@@ -13799,7 +13799,16 @@ int pb_graphic_render_common(char* name, int x1, int y1, int x2, int y2, int wan
     if (!g_gr_dc || !name) return 0;
     unsigned int type = want_icon ? PB_B182_IMAGE_ICON : PB_B182_IMAGE_BITMAP;
     void* img = 0;
-    if (strchr(name, '.')) {
+    /* GRAPHIC RENDER accepts both a symbolic resource name ("girl") and a
+       numeric resource id (400).  The parser hands a numeric literal through
+       as an integer-valued pointer, so dereferencing it with strchr() crashed
+       before LoadImage() ever ran (Gary Beene 0366).  Treat any value below
+       the resource-id ceiling as MAKEINTRESOURCE, never as a C string. */
+    uintptr_t name_value = (uintptr_t)name;
+    if (name_value > 0 && name_value < 65536) {
+        img = LoadImageA(GetModuleHandleA(0), MAKEINTRESOURCEA((unsigned short)name_value),
+                         type, 0, 0, PB_B182_LR_SHARED);
+    } else if (strchr(name, '.')) {
         img = LoadImageA(0, name, type, 0, 0, PB_B182_LR_LOADFROMFILE);
     } else {
         img = LoadImageA(GetModuleHandleA(0), name, type, 0, 0, PB_B182_LR_SHARED);
@@ -19202,7 +19211,18 @@ static const char* pb_il_res_id(const char* name) {
    the fallback.  LR_SHARED (0x8000) keeps the resource handle owned by the
    system, so it must never be freed; a handle loaded with LR_LOADFROMFILE
    (0x10) is a private copy, and *owned reports that. */
-static void* pb_il_load_name(const char* name, unsigned int type, int cx, int cy, int* owned) {
+static void* pb_il_load_name(const char* raw_name, unsigned int type, int cx, int cy, int* owned) {
+    /* WSTRING resource names arrive from Unicode source as UTF-16.  Detect the
+       common ASCII-in-UTF-16 shape (second byte NUL) and convert to the active
+       ANSI code page; an ANSI one-character name converts to itself, so this
+       does not change the existing A-path. */
+    char name_buf[520];
+    const char* name = raw_name;
+    if (raw_name && raw_name[0] && raw_name[1] == 0) {
+        int n = WideCharToMultiByte(PB_CP_ACP, 0, (const short*)raw_name, -1,
+                                    name_buf, (int)sizeof(name_buf), 0, 0);
+        if (n > 0) name = name_buf;
+    }
     if (owned) *owned = 0;
     if (!name || !name[0]) return 0;
     if (strchr(name, '.')) {
@@ -19292,6 +19312,22 @@ int pb_imagelist_add_icon_file(long long h, const char* icn) {
     int idx = ImageList_ReplaceIcon(himl, -1, hi);
     pb_il_free(hi, 1, owned);
     return idx < 0 ? 0 : idx + 1;
+}
+
+/* batch 440: WSTRING icon names were passed to the ANSI entry point above, so
+   a UTF-16 "zero" was read as "z" and the resource lookup failed.  Convert to
+   the active ANSI code page first; resource names and disk paths are ASCII in
+   every documented form, and the conversion keeps the existing A-path intact. */
+int pb_imagelist_add_icon_file_w(long long h, const short* icn) {
+    if (!icn) return 0;
+    int n = WideCharToMultiByte(PB_CP_ACP, 0, (const short*)icn, -1, 0, 0, 0, 0);
+    if (n <= 0) return 0;
+    char* a = (char*)malloc((size_t)n);
+    if (!a) return 0;
+    int got = WideCharToMultiByte(PB_CP_ACP, 0, (const short*)icn, -1, a, n, 0, 0);
+    int r = got > 0 ? pb_imagelist_add_icon_file(h, a) : 0;
+    free(a);
+    return r;
 }
 
 int pb_imagelist_add_masked(long long h, long long hbmpImage, unsigned long rgb) {
@@ -27203,7 +27239,11 @@ void pb_listview_set_image(void* hDlg, long id, int item, int image) {
     it.mask     = PB_LVIF_IMAGE;
     it.iItem    = pb_lv_idx(item);
     it.iSubItem = 0;
-    it.iImage   = image;
+    /* The official LISTVIEW SET IMAGE row image is 1-based, exactly like
+       INSERT ITEM; without the shift a sample that inserts image 1 and then
+       re-applies it selects image 2 (0525 grouping showed gold instead of
+       blue). */
+    it.iImage   = image > 0 ? image - 1 : -1;
     SendMessageA(h, PB_LVM_SETITEMA, (unsigned int)pb_lv_idx(item),
                  (pb_lparam_t)(size_t)&it);
 }
@@ -27695,6 +27735,20 @@ void pb_treeview_set_imagelist(void* hDlg, long id, void* hLst) {
     if (!h) return;
     SendMessageA(h, PB_TVM_SETIMAGELIST, PB_TVSIL_NORMAL, (pb_lparam_t)himl);
 }
+/* batch 440: TREEVIEW GETITEMEX / SETITEMEX were declared and called by codegen
+   but had no runtime implementation, so every sample using them failed at link
+   time.  SysTreeView32 is a Unicode common control (PB64 creates it with
+   CreateWindowExW); TVM_GETITEMW/SETITEMW take the TVITEMEXW layout. */
+void pb_treeview_getitemex(void* htree, void* item) {
+    if (!htree || !item) return;
+    SendMessageW(htree, 0x113E /* TVM_GETITEMW */, 0, (pb_lparam_t)(size_t)item);
+}
+
+void pb_treeview_setitemex(void* htree, void* item) {
+    if (!htree || !item) return;
+    SendMessageW(htree, 0x113F /* TVM_SETITEMW */, 0, (pb_lparam_t)(size_t)item);
+}
+
 
 /* ---------------- batch 249: _ex variants (style/exstyle/CALL) ------------
    Mirrors pb_control_add_button_ex: style==0 -> documented PBWin default;

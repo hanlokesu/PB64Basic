@@ -5,6 +5,16 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.241 (2026-12-12)
+
+> Gary Beene batch 11 (batch 456; compiler/runtime fixes; 50/50 identical): 50 fresh samples not used by batches 1–10 were compiled and run with PB64Basic and PBWin10, then compared pixel by pixel. The final run is **50 identical / 0 near / 0 diff / 0 run-skipped**.
+
+> The decisive fix is a silent PBR-resource write failure. `#RESOURCE "gbsnippets.pbr"` parsed 432 entries and the compiler printed `Embedded 432 resource entry/entries`, but the PE `.rsrc` section stayed 16 bytes. `embed_res_files` called `[ResFile]::UpdateResource(...)`, a method the C# helper never defined; PowerShell reported a non-terminating method-not-found error for every entry and `EndUpdateResource` committed an empty resource tree. The compiler now dispatches `UpdateResourceId` for integer names and `UpdateResourceStr` for named resources, sets `$ErrorActionPreference='Stop'`, and aborts if `BeginUpdateResource` returns `[IntPtr]::Zero`. The last open sample, `0280 Control Callback`, now displays the `cowgirl` bitmap and is pixel-identical.
+
+> Other batch 11 fixes: named `#RESOURCE ICON`/`BITMAP` entries with symbolic IDs are embedded (previously dropped); named resource groups are written as wide strings instead of being truncated to their first letter; `IMAGELIST ADD ICON`/`ICON FILE` routes `WSTRING` names through the wide runtime path; `LISTVIEW SET IMAGE` applies the same 1-based→0-based offset as insertion; `TREEVIEW GETITEMEX`/`SETITEMEX` now have runtime implementations; `PathMatchSpecA` links against `shlwapi`; numeric bitmap IDs passed to `GRAPHIC RENDER` are treated as `MAKEINTRESOURCE` instead of C strings. Sample-level fixes: `0338` empty assignment and `1631` truncated source were repaired. All new `.bas` files are CRLF.
+
+> The release zip carries the complete `jkide/` integration kit: `PB64Basic.chm`, `PB64Basic.chw`, `PB64Basic.map`, `JK_Restore.exe`, `userdll.dll`, the installer/help/session scripts, `JKIDE.ini`, and `README-jkide.md`. `VERSION$()` reports v0.2.241; `examples/batch456_test.bas` exercises the `#RESOURCE` path in the release gate.
+
 ### v0.2.240 (2026-12-08)
 
 > JK-IDE F1 context help (batch 455; no compiler language change): F1 now opens the fork CHM and jumps to the keyword under the caret, while `Open PB Help` goes back to the original PBWin 10 help.

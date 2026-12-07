@@ -892,14 +892,16 @@ fn compile_file(
 
 /// Embed icon resources into the compiled EXE using Win32 UpdateResourceW.
 /// Properly splits .ico into RT_ICON (type 3) + RT_GROUP_ICON (type 14).
-fn embed_resources(exe_path: &Path, resources: &[(u32, std::path::PathBuf)]) {
+fn embed_resources(exe_path: &Path, resources: &[(String, std::path::PathBuf)]) {
     let mut script = String::new();
     script.push_str("Add-Type -TypeDefinition @'\n");
     script.push_str("using System;\n");
     script.push_str("using System.Runtime.InteropServices;\n");
     script.push_str("public class ResEm {\n");
     script.push_str("  [DllImport(\"kernel32.dll\", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr BeginUpdateResource(string p, bool b);\n");
-    script.push_str("  [DllImport(\"kernel32.dll\", SetLastError=true)] public static extern bool UpdateResource(IntPtr h, IntPtr t, IntPtr n, ushort l, byte[] d, uint cb);\n");
+    script.push_str("  [DllImport(\"kernel32.dll\", EntryPoint=\"UpdateResourceW\", SetLastError=true)] public static extern bool UpdateResource(IntPtr h, IntPtr t, IntPtr n, ushort l, byte[] d, uint cb);\n");
+    script.push_str("  [DllImport(\"kernel32.dll\", EntryPoint=\"UpdateResourceW\", SetLastError=true)] public static extern bool UpdateResourceId(IntPtr h, IntPtr t, IntPtr n, ushort l, byte[] d, uint cb);\n");
+    script.push_str("  [DllImport(\"kernel32.dll\", EntryPoint=\"UpdateResourceW\", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool UpdateResourceStr(IntPtr h, IntPtr t, string n, ushort l, byte[] d, uint cb);\n");
     script.push_str("  [DllImport(\"kernel32.dll\", SetLastError=true)] public static extern bool EndUpdateResource(IntPtr h, bool d);\n");
     script.push_str("}\n'@\n");
     let exe_q = exe_path.to_string_lossy().replace('\'', "''");
@@ -908,11 +910,18 @@ fn embed_resources(exe_path: &Path, resources: &[(u32, std::path::PathBuf)]) {
     script.push_str("$RT_ICON = [IntPtr]3\n");
     script.push_str("$RT_GROUP_ICON = [IntPtr]14\n");
     script.push_str("$nextIconId = 1000\n");
-    for (id, path) in resources {
+    for (rid, path) in resources {
         let path_q = path.to_string_lossy().replace('\'', "''");
         script.push_str(&format!("$ico = [IO.File]::ReadAllBytes('{}')\n", path_q));
         script.push_str("$count = [BitConverter]::ToUInt16($ico, 4)\n");
-        script.push_str(&format!("$grpId = [IntPtr]{}\n", id));
+        /* A decimal #RESOURCE ICON id is an integer atom (MAKEINTRESOURCE); a
+        symbolic id such as "zero" must be passed as a NUL-terminated wide
+        string pointer, otherwise the group is filed under a different name
+        and LoadImage("zero") cannot find it. */
+        let named = !rid.chars().all(|c| c.is_ascii_digit());
+        if !named {
+            script.push_str(&format!("$grpId = [IntPtr]{}\n", rid));
+        }
         script.push_str("$grp = New-Object byte[] (6 + 14*$count)\n");
         script.push_str("[Array]::Copy($ico, 0, $grp, 0, 6)\n");
         script.push_str("for ($i = 0; $i -lt $count; $i++) {\n");
@@ -929,9 +938,17 @@ fn embed_resources(exe_path: &Path, resources: &[(u32, std::path::PathBuf)]) {
         script.push_str("  $grp[$dstOff + 12] = [byte]($iconId.ToInt64() -band 0xFF)\n");
         script.push_str("  $grp[$dstOff + 13] = [byte](($iconId.ToInt64() -shr 8) -band 0xFF)\n");
         script.push_str("}\n");
-        script.push_str(
-            "[void][ResEm]::UpdateResource($h, $RT_GROUP_ICON, $grpId, 0, $grp, $grp.Length)\n",
-        );
+        if named {
+            let name_q = rid.replace('\'', "''");
+            script.push_str(&format!(
+                "[void][ResEm]::UpdateResourceStr($h, $RT_GROUP_ICON, '{}', 0, $grp, $grp.Length)\n",
+                name_q
+            ));
+        } else {
+            script.push_str(
+                "[void][ResEm]::UpdateResourceId($h, $RT_GROUP_ICON, $grpId, 0, $grp, $grp.Length)\n",
+            );
+        }
     }
     script.push_str("[void][ResEm]::EndUpdateResource($h, $false)\n");
 
@@ -1025,12 +1042,15 @@ fn embed_res_files(exe_path: &Path, files: &[pb::preprocessor::ResFileEntry]) {
     script.push_str("using System.Runtime.InteropServices;\n");
     script.push_str("public class ResFile {\n");
     script.push_str("  [DllImport(\"kernel32.dll\", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr BeginUpdateResource(string p, bool b);\n");
-    script.push_str("  [DllImport(\"kernel32.dll\", SetLastError=true, CharSet=CharSet.Unicode)] public static extern bool UpdateResource(IntPtr h, IntPtr t, IntPtr n, ushort l, byte[] d, uint cb);\n");
+    script.push_str("  [DllImport(\"kernel32.dll\", EntryPoint=\"UpdateResourceW\", SetLastError=true)] public static extern bool UpdateResourceId(IntPtr h, IntPtr t, IntPtr n, ushort l, byte[] d, uint cb);\n");
+    script.push_str("  [DllImport(\"kernel32.dll\", EntryPoint=\"UpdateResourceW\", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool UpdateResourceStr(IntPtr h, IntPtr t, string n, ushort l, byte[] d, uint cb);\n");
     script.push_str("  [DllImport(\"kernel32.dll\", SetLastError=true)] public static extern bool EndUpdateResource(IntPtr h, bool d);\n");
     script.push_str("}\n'@\n");
     let exe_q = exe_path.to_string_lossy().replace('\'', "''");
     script.push_str(&format!("$exe = '{}'\n", exe_q));
+    script.push_str("$ErrorActionPreference = 'Stop'\n");
     script.push_str("$h = [ResFile]::BeginUpdateResource($exe, $false)\n");
+    script.push_str("if ($h -eq [IntPtr]::Zero) { throw 'BeginUpdateResource failed' }\n");
 
     let mut total_entries = 0usize;
     for entry in files {
@@ -1088,10 +1108,18 @@ fn embed_res_files(exe_path: &Path, files: &[pb::preprocessor::ResFileEntry]) {
                     sq
                 ));
             }
-            script.push_str(&format!(
-                "[void][ResFile]::UpdateResource($h, $tp, $nm, {}, $bytes, $bytes.Length)\n",
-                item.lang
-            ));
+            if item.name_int.is_some() {
+                script.push_str(&format!(
+                    "[void][ResFile]::UpdateResourceId($h, $tp, $nm, {}, $bytes, $bytes.Length)\n",
+                    item.lang
+                ));
+            } else {
+                let name_q = item.name_str.as_deref().unwrap_or("").replace('\'', "''");
+                script.push_str(&format!(
+                    "[void][ResFile]::UpdateResourceStr($h, $tp, '{}', {}, $bytes, $bytes.Length)\n",
+                    name_q, item.lang
+                ));
+            }
         }
     }
     script.push_str("[void][ResFile]::EndUpdateResource($h, $false)\n");
@@ -1132,6 +1160,7 @@ fn embed_raw_resources(exe_path: &Path, raw: &[pb::preprocessor::RawResource]) {
     script.push_str("public class ResRaw {\n");
     script.push_str("  [DllImport(\"kernel32.dll\", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr BeginUpdateResource(string p, bool b);\n");
     script.push_str("  [DllImport(\"kernel32.dll\", SetLastError=true)] public static extern bool UpdateResource(IntPtr h, IntPtr t, IntPtr n, ushort l, byte[] d, uint cb);\n");
+    script.push_str("  [DllImport(\"kernel32.dll\", EntryPoint=\"UpdateResourceW\", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool UpdateResourceStr(IntPtr h, IntPtr t, string n, ushort l, byte[] d, uint cb);\n");
     script.push_str("  [DllImport(\"kernel32.dll\", SetLastError=true)] public static extern bool EndUpdateResource(IntPtr h, bool d);\n");
     script.push_str("}\n'@\n");
     let exe_q = exe_path.to_string_lossy().replace('\'', "''");
@@ -1153,8 +1182,19 @@ fn embed_raw_resources(exe_path: &Path, raw: &[pb::preprocessor::RawResource]) {
                 name
             ));
         }
-        script.push_str(&format!("$nm = [IntPtr]{}\n", item.id));
-        script.push_str("[void][ResRaw]::UpdateResource($h, $tp, $nm, 0, $bytes, $bytes.Length)\n");
+        let named = !item.id.chars().all(|c| c.is_ascii_digit());
+        if named {
+            let name_q = item.id.replace('\'', "''");
+            script.push_str(&format!(
+                "[void][ResRaw]::UpdateResourceStr($h, $tp, '{}', 0, $bytes, $bytes.Length)\n",
+                name_q
+            ));
+        } else {
+            script.push_str(&format!("$nm = [IntPtr]{}\n", item.id));
+            script.push_str(
+                "[void][ResRaw]::UpdateResource($h, $tp, $nm, 0, $bytes, $bytes.Length)\n",
+            );
+        }
     }
     script.push_str("[void][ResRaw]::EndUpdateResource($h, $false)\n");
 
@@ -1398,7 +1438,7 @@ using System;
 using System.Runtime.InteropServices;
 public class VerRes {{
   [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr BeginUpdateResource(string p, bool b);
-  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool UpdateResource(IntPtr h, IntPtr t, IntPtr n, ushort l, byte[] d, uint cb);
+  [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] public static extern bool UpdateResource(IntPtr h, IntPtr t, IntPtr n, ushort l, byte[] d, uint cb);
   [DllImport("kernel32.dll", SetLastError=true)] public static extern bool EndUpdateResource(IntPtr h, bool d);
 }}
 '@

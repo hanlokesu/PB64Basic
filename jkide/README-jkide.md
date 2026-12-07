@@ -110,7 +110,7 @@ not changed. The helper stays alive while JK-IDE runs, answers the IDE's
 writes into `LastError`, `Recovery`, `Sync`, `XOffset` and `YOffset`; the
 next start does not hit `Error #70 (Permission denied)`.
 
-`JK_Restore.exe` is a native 32-bit PowerBASIC program (38,912 B, built with
+`JK_Restore.exe` is a native 32-bit PowerBASIC program (39,936 B, built with
 PBWin10 from `JK_Restore.bas`). It needs no .NET Framework, no Python and no
 external runtime; 64-bit Windows runs it through WOW64.
 

@@ -1414,6 +1414,7 @@ fn link_dll(
             "-loleaut32".to_string(),
             "-luuid".to_string(),
             "-lhtmlhelp".to_string(),
+            "-lshlwapi".to_string(),
         ]);
     }
 
@@ -1730,6 +1731,7 @@ fn link_exe(
             "-loleaut32".to_string(),
             "-luuid".to_string(),
             "-lhtmlhelp".to_string(),
+            "-lshlwapi".to_string(),
         ]);
     }
 
@@ -6502,6 +6504,12 @@ impl Compiler {
         );
         self.module.declare_function(
             "pb_imagelist_add_icon_file",
+            &IrType::I32,
+            &[IrType::I64, IrType::Ptr],
+            false,
+        );
+        self.module.declare_function(
+            "pb_imagelist_add_icon_file_w",
             &IrType::I32,
             &[IrType::I64, IrType::Ptr],
             false,
@@ -18190,15 +18198,25 @@ impl Compiler {
                 // so the parser cannot rewrite it to _FILE; passing the char
                 // pointer as HICON made ReplaceIcon fail and the sprites drew
                 // as black squares (1110).
+                let arg_ty = self.expr_pb_type(&call.args[1]);
+                let is_wide_name = matches!(
+                    &arg_ty,
+                    Some(PbType::WString) | Some(PbType::FixedWString(_, _))
+                );
                 let is_string = matches!(
-                    self.expr_pb_type(&call.args[1]),
+                    &arg_ty,
                     Some(PbType::String)
                         | Some(PbType::WString)
                         | Some(PbType::FixedString(_))
                         | Some(PbType::FixedWString(_, _))
                 ) || matches!(iv.ty, IrType::Ptr);
                 if is_string {
-                    let idx = fb.call(&IrType::I32, "pb_imagelist_add_icon_file", &[hh, iv]);
+                    let entry = if is_wide_name {
+                        "pb_imagelist_add_icon_file_w"
+                    } else {
+                        "pb_imagelist_add_icon_file"
+                    };
+                    let idx = fb.call(&IrType::I32, entry, &[hh, iv]);
                     self.store_imagelist_add_result(fb, call, &idx, 2)?;
                 } else {
                     let ii = self.convert_value(fb, &iv, &IrType::I64, &PbType::Quad);
@@ -18211,7 +18229,16 @@ impl Compiler {
                 let hv = self.compile_expr(fb, &call.args[0])?;
                 let hh = self.convert_value(fb, &hv, &IrType::I64, &PbType::Quad);
                 let nm = self.compile_expr(fb, &call.args[1])?;
-                let idx = fb.call(&IrType::I32, "pb_imagelist_add_icon_file", &[hh, nm]);
+                let is_wide_name = matches!(
+                    &self.expr_pb_type(&call.args[1]),
+                    Some(PbType::WString) | Some(PbType::FixedWString(_, _))
+                );
+                let entry = if is_wide_name {
+                    "pb_imagelist_add_icon_file_w"
+                } else {
+                    "pb_imagelist_add_icon_file"
+                };
+                let idx = fb.call(&IrType::I32, entry, &[hh, nm]);
                 self.store_imagelist_add_result(fb, call, &idx, 2)?;
             }
             "IMAGELIST_ADD_MASKED" => {
