@@ -1285,7 +1285,7 @@ endorsed by the PowerBASIC company.
 
 ### v0.2.234 (2026-12-07)
 
-> JK-IDE session restore now survives the IDE's own exit path (batch 452; no compiler language change). The helper stays alive while JK-IDE runs, answers the `Error #53 (File not found) ... SETFOLDE` dialog with Cancel so the IDE can close, then rewrites the garbage values JK-IDE writes into `LastError`, `Recovery`, `Sync`, `XOffset` and `YOffset`. The next start therefore does not hit `Error #70 (Permission denied)` before the addon loads. It also sanitizes the INI once at startup.
+> JK-IDE session restore now survives the IDE's own exit path (batch 452; no compiler language change). The helper stays alive while JK-IDE runs, answers the `Error #53 (File not found) ... SETFOLDE` dialog with Cancel so the IDE can close, then rewrites the garbage values JK-IDE writes into `LastError`, `Recovery`, `Sync`, `XOffset` and `YOffset`. The next start therefore does not hit `Error #70 (Permission denied)` before the addon loads. It also sanitizes the INI once at startup, and `setup.bat` runs the helper once before the first launch.
 
 > Verification: with `LastError=199186517` / `Recovery=4062810182` present, the helper reset them to `0` / `1`; a normal `taskkill` close returned to the desktop with no dialog and no lingering `JK-IDE.exe` / `JK_Restore.exe`; the next cold start opened 5 visible Scintilla editors and 0 dialogs. `VERSION$()` reports v0.2.234; `examples\batch452_test.bas`. No compiler source or coverage changed.
 

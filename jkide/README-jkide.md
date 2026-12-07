@@ -116,8 +116,9 @@ package install behaves the same.
 
 If a hand-edited `JK-IDE.ini` contains invalid values (for example
 `LastError=4183388205`), JK-IDE 2.5 can show `Error #70 (Permission denied)`
-before the addon loads. Setup writes the known-safe keys; if the dialog still
-appears, move that INI aside and let setup recreate it.
+before the addon loads. Setup runs `JK_Restore.exe` once with a dummy PID to
+reset `LastError`, `Recovery`, `Sync`, `XOffset` and `YOffset`; if the dialog
+still appears, move that INI aside and let setup recreate it.
 
 Closing JK-IDE can also show the stock `Error #53 (File not found) ... JKB_LICE`
 dialog; choose **Cancel** to terminate. This dialog is present with the addon
