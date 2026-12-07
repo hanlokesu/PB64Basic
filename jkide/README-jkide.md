@@ -102,13 +102,17 @@ The addon saves the full path of every open editor tab to
 `%LOCALAPPDATA%\JK-IDE\session.txt` when the main window closes. On the next
 start it launches `JK_Restore.exe` next to `userdll.dll`; the helper waits for
 the IDE main window, reopens every saved file through `WM_COPYDATA`, and
-dismisses the IDE's `File modified externally` / startup error dialogs while
+answers the IDE's `File modified externally` / startup error dialogs while
 the files load. No manual **OK** is needed, and the original `.bas` files are
 not changed. The helper stays alive while JK-IDE runs, answers the IDE's
-`Error #53 ... SETFOLDE` dialog on exit with **Cancel** so the process can
-close, then rewrites the garbage values JK-IDE writes into `LastError`,
-`Recovery`, `Sync`, `XOffset` and `YOffset`; the next start does not hit
-`Error #70 (Permission denied)`.
+`Error #53 ... SETFOLDE` / `JKB_LICE` dialog on exit with **Cancel** within
+50 ms so the process can close, then rewrites the garbage values JK-IDE
+writes into `LastError`, `Recovery`, `Sync`, `XOffset` and `YOffset`; the
+next start does not hit `Error #70 (Permission denied)`.
+
+`JK_Restore.exe` is a native 32-bit PowerBASIC program (38,912 B, built with
+PBWin10 from `JK_Restore.bas`). It needs no .NET Framework, no Python and no
+external runtime; 64-bit Windows runs it through WOW64.
 
 `Setup.bat` copies the complete source set (including `User_Exit.bas` and
 `JK_Restore.exe`) and sets `ReloadFilesAtStartup=0` in `JK-IDE.ini`, so a fresh
@@ -121,8 +125,8 @@ reset `LastError`, `Recovery`, `Sync`, `XOffset` and `YOffset`; if the dialog
 still appears, move that INI aside and let setup recreate it.
 
 Closing JK-IDE can also show the stock `Error #53 (File not found) ... JKB_LICE`
-dialog; choose **Cancel** to terminate. This dialog is present with the addon
-removed as well.
+dialog; the helper clicks **Cancel** automatically, so no user interaction is
+needed. This dialog is present with the addon removed as well.
 
 ### Help integration
 

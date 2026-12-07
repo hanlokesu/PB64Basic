@@ -1283,6 +1283,12 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
+### v0.2.235 (2026-12-07)
+
+> JK-IDE session restore no longer needs the .NET Framework (batch 453; no compiler language change). `JK_Restore.exe` is now a native 32-bit PowerBASIC executable built with PBWin10 (38,912 B, no CLR, no external runtime), replacing the C# helper. It still reopens every file in `session.txt` through `WM_COPYDATA`, answers the startup `Error #70` dialogs with OK, and answers the exit `Error #53 (File not found)` dialog with Cancel within one 50 ms poll, so the user never has to click anything; it then rewrites the INI and exits with JK-IDE.
+
+> Verification: fresh `D:\JK-IDE` cold start opened 5 of 5 files (6 Scintilla windows, 5 visible, 0 dialogs left); closing with `taskkill /IM JK-IDE.exe` logged `dialog: Error #53 -> Cancel` and both processes exited in 1.5 s with `LastError=0`, `Recovery=1`; `VERSION$()` reports v0.2.235; `examples\batch453_test.bas`. No compiler source or coverage changed. Note: the helper is 32-bit, matching JK-IDE 2.5 (PE i386); it runs on 64-bit Windows through WOW64 and needs no .NET or Python install.
+
 ### v0.2.234 (2026-12-07)
 
 > JK-IDE session restore now survives the IDE's own exit path (batch 452; no compiler language change). The helper stays alive while JK-IDE runs, answers the `Error #53 (File not found) ... SETFOLDE` dialog with Cancel so the IDE can close, then rewrites the garbage values JK-IDE writes into `LastError`, `Recovery`, `Sync`, `XOffset` and `YOffset`. The next start therefore does not hit `Error #70 (Permission denied)` before the addon loads. It also sanitizes the INI once at startup, and `setup.bat` runs the helper once before the first launch.
