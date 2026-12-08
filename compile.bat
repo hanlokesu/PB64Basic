@@ -83,8 +83,8 @@ exit /b 0
 
 :maybe_pause
 rem Keep the window open for a double-click launch, but never block a script
-rem or a command-line user.  Set PB64_NO_PAUSE=1 to force no pause.
+rem or a command-line user with arguments.  Set PB64_NO_PAUSE=1 to force no pause.
 if defined PB64_NO_PAUSE exit /b 0
-echo "%cmdcmdline%" | find /i "%~nx0" >nul
-if not errorlevel 1 pause
+if not "%~1"=="" exit /b 0
+pause
 exit /b 0
