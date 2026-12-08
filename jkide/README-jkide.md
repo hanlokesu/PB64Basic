@@ -153,8 +153,10 @@ needed. This dialog is present with the addon removed as well.
   `*.pbwin-bak` and republished as `PBWin.chm` / `PBWin.chw`.
   If neither the backup nor `PBWin.chm` exists, the installer copies the
   official help from `C:\PBWin10\bin\PBWin.chm` (or `%PBWIN_BIN%\PBWin.chm`).
-  A file byte-identical to the bundled fork CHM is rejected as "original":
-  older installs of this script copied the fork CHM over `PB.chm`.
+  A file byte-identical to the current bundled fork, or the known older
+  1,563,021-byte fork, is rejected; an unknown help file smaller than 2 MB is
+  also rejected. This prevents an old fork `PB.chm` from being accepted as the
+  original, which would make `Open PB Help` reopen the fork.
 * `PbHelpFile` always points at `PBWin.chm`; the installer never falls back to
   `PB.chm`. If no original help can be found, `Open PB Help` reports the
   missing file instead of silently opening the fork CHM.

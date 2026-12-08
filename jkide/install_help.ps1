@@ -53,9 +53,22 @@ Backup-Once (Join-Path $JkIdeDir 'PB.chw') (Join-Path $JkIdeDir 'PB.chw.pbwin-ba
 # original: older installs of this script copied the fork CHM over PB.chm, and a
 # second run would otherwise "restore" that copy as PBWin help.
 $srcChmHash = (Get-FileHash -LiteralPath $srcChm -Algorithm SHA256).Hash
+# The current bundled fork and the older 1,563,021-byte fork are both NOT
+# original PBWin help.  The genuine PBWin 10 CHM is 3,266,724 bytes.  Accept
+# only a known official hash, the installed PBWin 10 copy, or an unknown file
+# large enough to be the real PBWin 10 help (old forks are ~1.5 MB).
+$oldForkChmHash = '11A9ABAFFF1BA58DD4893850B80E7C372E85607550F98EAB542AC4CAA156F709'
+$officialHashes = @('91B8E319704CC5AE9E98F1602DF8D45A9639CE84BD5DBD3F931B46AA9B8A148B')
+$installedOfficial = 'C:\PBWin10\bin\PBWin.chm'
+if (Test-Path -LiteralPath $installedOfficial) {
+    $officialHashes += (Get-FileHash -LiteralPath $installedOfficial -Algorithm SHA256).Hash
+}
 function Test-OriginalPbChm([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $false }
-    return ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $srcChmHash)
+    $h = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+    if ($h -eq $srcChmHash -or $h -eq $oldForkChmHash) { return $false }
+    if ($h -in $officialHashes) { return $true }
+    return ((Get-Item -LiteralPath $Path).Length -ge 2000000)
 }
 $origCandidates = @(
     (Join-Path $JkIdeDir 'PB.chm.pbwin-bak'),
