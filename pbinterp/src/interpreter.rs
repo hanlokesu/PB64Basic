@@ -948,6 +948,10 @@ impl Interpreter {
             Expr::StringLit(s) => Ok(Value::Str(s.clone())),
             Expr::WideStringLit(s) => Ok(Value::Str(s.clone())),
             Expr::Empty => Ok(Value::Null),
+            // The interpreter has no UDT byte image (Value has no struct
+            // variant), so `CALL Proc(UDTVar AS STRING)` evaluates to an
+            // empty string here.  Codegen implements the real VT_BSTR copy.
+            Expr::UdtAsString(_) => Ok(Value::Str(String::new())),
             Expr::Variable(name) => {
                 let key = name.to_uppercase();
                 // Check string equates (official PB built-in string equates)

@@ -29464,7 +29464,15 @@ impl Compiler {
                             fb.const_i64(0)
                         };
                         if arr_info.elem_ir_type == IrType::Ptr {
-                            let val = self.compile_expr(fb, &call.args[2])?;
+                            // `ARRAY INSERT A()` without `, expression` gives
+                            // an empty string element (the parser supplies the
+                            // numeric placeholder 0 so the argument count is
+                            // stable).
+                            let val = if matches!(call.args.get(2), Some(Expr::IntegerLit(0))) {
+                                Val::new(self.empty_string_name.clone(), IrType::Ptr)
+                            } else {
+                                self.compile_expr(fb, &call.args[2])?
+                            };
                             let total = self.array_total(fb, &arr_info);
                             fb.call_void(
                                 "pb_array_insert_str",
@@ -30799,6 +30807,22 @@ impl Compiler {
                         temps.push(desc.clone());
                         compiled.push(desc);
                     }
+                    continue;
+                }
+                if !param.is_byval
+                    && !is_byval_override
+                    && matches!(param.pb_type, PbType::Variant)
+                    && matches!(inner_arg, Expr::UdtAsString(_))
+                {
+                    // `CALL ProcName(UDTVar AS STRING)` — the UDT image is
+                    // copied into a BSTR, then stored in a temporary Variant
+                    // (VT_BSTR) whose address is passed BYREF.
+                    let val = self.compile_expr(fb, inner_arg)?;
+                    let ir = Self::ir_type_for(&param.pb_type);
+                    let tmp = fb.alloca(&ir);
+                    fb.store(&Val::new("zeroinitializer", ir.clone()), &tmp);
+                    self.emit_variant_store(fb, &tmp, &val);
+                    compiled.push(tmp);
                     continue;
                 }
                 if !param.is_byval && !is_byval_override && matches!(param.pb_type, PbType::WString)
@@ -33420,6 +33444,12 @@ impl Compiler {
 
             // Emit the return-point label (where RETURN comes back to)
             fb.label(&return_label);
+            // Clear the return id as soon as the caller resumes.  Otherwise a
+            // later fallthrough to `gosub.dispatch` (the normal function exit)
+            // sees the stale id and jumps back to this return point forever.
+            let zero = fb.const_i32(0);
+            let ret_addr_ptr = ctx.ret_addr_ptr.clone();
+            fb.store(&zero, &ret_addr_ptr);
         }
         Ok(())
     }
@@ -35140,6 +35170,34 @@ impl Compiler {
             Expr::Empty => Err(PbError::runtime(
                 "EMPTY is only valid as the value assigned to a Variant variable",
             )),
+            Expr::UdtAsString(inner) => {
+                // CHW CALL_statement.htm: `CALL ProcName(UDTVar AS STRING)`
+                // copies the whole UDT image into a BSTR.  The callee's
+                // Variant parameter receives VT_BSTR; see the BYREF Variant
+                // argument path in compile_call_args.
+                let pb_ty = self.expr_pb_type(inner);
+                let size = match pb_ty {
+                    Some(PbType::UserDefined(name)) => self
+                        .type_layouts
+                        .get(&normalize_name(&name))
+                        .map(|l| l.size)
+                        .unwrap_or(0),
+                    _ => 0,
+                };
+                if size == 0 {
+                    return Err(PbError::parser(
+                        "`AS STRING` CALL conversion requires a sized UDT argument",
+                        None,
+                        self.current_line,
+                    ));
+                }
+                let (ptr, _) = self.compile_lvalue_ptr(fb, inner)?;
+                Ok(fb.call(
+                    &IrType::Ptr,
+                    "pb_bstr_from_bytes",
+                    &[ptr, fb.const_i32(size as i32)],
+                ))
+            }
             Expr::BinaryOp(op, left, right) => {
                 let lhs = self.compile_expr(fb, left)?;
                 let rhs = self.compile_expr(fb, right)?;

@@ -1,0 +1,5 @@
+screen= 1, 1 err= 5
+virtual= 40, 120 err= 0
+after CON.VIEW 5,7: row= 5 col= 7 err= 0
+CONSOLE GET VIEW: row= 5 col= 7
+after CONSOLE SET VIEW 3,4: row= 3 col= 4 err= 0

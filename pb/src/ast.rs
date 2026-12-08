@@ -937,6 +937,10 @@ pub enum Expr {
     /// `EMPTY` — assign %VT_EMPTY to a Variant (CHW LET with Variants).
     /// Only meaningful as the RHS of a Variant assignment.
     Empty,
+    /// `UDTVar AS STRING` at a CALL site (CHW CALL_statement.htm): the raw
+    /// bytes of the UDT are copied into a BSTR and handed to the callee as
+    /// a Variant (VT_BSTR).  Only produced inside an argument list.
+    UdtAsString(Box<Expr>),
 }
 
 #[derive(Debug, Clone)]

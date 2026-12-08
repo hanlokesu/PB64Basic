@@ -5,6 +5,17 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.247 (2026-12-08)
+
+> Official CHM audit: rebuilt the A-Z statement corpus from the original `PBWin.chm` (3,266,724 B / SHA256 `91B8E319704CC5AE9E98F1602DF8D45A9639CE84BD5DBD3F931B46AA9B8A148B`): 374 statement/metastatement pages, 794 syntax blocks and 1,940 sample blocks. 478 deduplicated sample lines were parsed; 449 pass and 29 fail. All 29 failures were reviewed by hand and are block headers (`SUB`/`UNION`/`ENUM`/`METHOD`/`PROPERTY`/`PREFIX` requiring `END`), hard-wrapped fragments (`CONTROL ADD ...`, `REGEXPR ... TO _`, `#BLOAT ... ' comment`) or prose (`IF ... THEN ...`, `Trace Begins...`), not statements swallowed by the compiler.
+
+> Compiler fixes: `IF expr GOTO label` and `IF expr GOSUB label` are parsed and run; the GOSUB return point now clears `ret_addr`, so a single-level `IF ... GOSUB` no longer jumps back to the same return point forever. `DECLARE SUB KerPlunk(INTEGER ARRAY, DOUBLE)` accepts the official anonymous `INTEGER ARRAY` parameter. `CALL ProcName(UDTVar AS STRING)` copies the UDT image into a BSTR and passes a VT_BSTR Variant, matching `CALL_statement.htm`. A call-site `BYREF` marker is accepted. `ARRAY INSERT A()` is accepted when the optional `[, expression]` is omitted.
+
+> Verified: `examples/batch462_test.bas` covers `IF EOF GOTO`, `IF GOSUB`, `DIM ... AT ..., sentinel(0)` and `DECLARE ... (INTEGER ARRAY, DOUBLE)`; `examples/batch463_test.bas` covers `ARRAY INSERT A()` (numeric and string arrays, including the empty-string default) and `CALL ... (UDTVar AS STRING)` with `VARIANTVT=8` and `LEN=4` assertions. Both compile and run with exit 0 on x86_64 and i686. Full x64 sweep: 545 `.bas` sources, 543 standalone sources compiled (2 `*_inc.bas` include-only files excluded by design), 0 compile failures; 380 headless sources compiled, 360 passed on the first run, 16 version-locked self-checks (`batch445_test`..`batch460_test`) were refreshed from v0.2.246 to v0.2.247 and all 16 reran exit 0, 4 DLL/SLL module sources have no `.exe` entry; 165 interactive sources compile-only by design. `cargo fmt --all -- --check` and `cargo clippy --all-targets -- -D warnings` pass.
+
+> Boundary: only single-level GOSUB was exercised; nested GOSUB still uses one `ret_addr` slot and is not claimed. 198 of the 374 CHM pages carry no sample, so this audit is a line-level parse check, not a 100% semantic run of every official sentence. `DIM_statement.htm` has 32 samples and `REDIM_statement.htm` has 9, but none contains `AT`; the `DIM ... AT` sentinel probe is the separate evidence for that syntax.
+
+
 ### v0.2.246 (2026-12-08)
 
 > Compiler fix: `DIM ... AT` and `REDIM ... AT` absolute arrays now work. In the reported sample, `DIM m(10) AS DWORD AT VARPTR(s)` overlays the 44-byte string buffer instead of allocating a separate zeroed array. The parser had been dropping the `AT` clause (`at_address` stayed `None`); after that was fixed, codegen still treated the absolute array as a THREADED descriptor, so `m(1)` raised `Error 9: Subscript/Pointer out of range`. `ArrayInfo.absolute_base` now makes `array_base`, `array_total` and `array_count` use the stored absolute base and the compile-time shape for both `DIM` and `REDIM`.

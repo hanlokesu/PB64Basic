@@ -3114,8 +3114,14 @@ impl Parser {
                     Token::Identifier(s)
                         if s.eq_ignore_ascii_case("PTR") || s.eq_ignore_ascii_case("POINTER")
                 );
+                let next_is_array_suffix = matches!(
+                    self.peek(),
+                    Token::Identifier(s) if s.eq_ignore_ascii_case("ARRAY")
+                );
                 if Self::keyword_to_type_opt(&n).is_some()
-                    && (next_is_suffix || matches!(self.peek(), Token::Comma | Token::RParen))
+                    && (next_is_suffix
+                        || next_is_array_suffix
+                        || matches!(self.peek(), Token::Comma | Token::RParen))
                 {
                     unnamed = true;
                 }
@@ -3134,6 +3140,13 @@ impl Parser {
             let is_array = if self.peek() == &Token::LParen {
                 self.advance();
                 self.expect(&Token::RParen)?;
+                true
+            } else if matches!(self.peek(), Token::Identifier(s) if s.eq_ignore_ascii_case("ARRAY"))
+            {
+                // Official DECLARE syntax permits the unnamed form
+                // `DECLARE SUB KerPlunk(INTEGER ARRAY, DOUBLE)`, where ARRAY
+                // follows the element type instead of `()`.
+                self.advance();
                 true
             } else {
                 false
@@ -14939,8 +14952,16 @@ impl Parser {
                     }
                     if self.peek() == &Token::Comma {
                         self.advance();
+                        // CHW: `[, expression]` is optional; without it the
+                        // new element is zero (numeric) or empty (string).
+                        if self.peek() == &Token::Eol || self.at_end() {
+                            args.push(Expr::IntegerLit(0));
+                        } else {
+                            args.push(self.parse_expression()?);
+                        }
+                    } else {
+                        args.push(Expr::IntegerLit(0));
                     }
-                    args.push(self.parse_expression()?);
                     self.consume_to_eol();
                     return Ok(Statement::Call(CallStmt {
                         name: "ARRAY INSERT".to_string(),
@@ -16644,6 +16665,21 @@ impl Parser {
         let line = self.current_line();
         self.advance(); // IF
         let condition = self.parse_expression()?;
+
+        // PBWin accepts the documented shorthand `IF expr GOTO label` (and
+        // `IF expr GOSUB label`) without a literal THEN.  The official
+        // IF_statement.htm sample uses `IF EOF(1) GOTO GotFile`.
+        if matches!(self.peek(), Token::GoTo | Token::GoSub) {
+            let stmt = self.parse_statement()?;
+            return Ok(Statement::If(IfStmt {
+                condition,
+                then_body: vec![stmt],
+                elseif_clauses: Vec::new(),
+                else_body: Vec::new(),
+                line,
+            }));
+        }
+
         self.expect(&Token::Then)?;
 
         // Check for single-line IF: IF cond THEN stmt1[:stmt2...] [ELSE stmt3[:stmt4...]]
@@ -21760,11 +21796,33 @@ impl Parser {
             if has_byval {
                 self.advance(); // consume BYVAL
             }
+            // CALL site BYREF is the default for a plain variable; consume it
+            // so the official `CALL MySub (BYREF i&)` sample parses.
+            if matches!(self.peek(), Token::Byref) {
+                self.advance();
+            }
             if matches!(self.peek(), Token::Identifier(ref s) if s.eq_ignore_ascii_case("BYCOPY")) {
                 has_byval = true;
                 self.advance(); // consume BYCOPY
             }
             let expr = self.parse_expression()?;
+            // CHW CALL_statement.htm: `CALL ProcName(UDTVar AS STRING)` passes
+            // the UDT's bytes as a Variant VT_BSTR.  Only STRING is legal here;
+            // any other AS type remains a parser error.
+            let expr = if self.peek() == &Token::As {
+                self.advance();
+                let ty = self.parse_type()?;
+                if !matches!(ty, PbType::String) {
+                    return Err(PbError::parser(
+                        "CALL argument `AS` conversion supports STRING only",
+                        None,
+                        self.current_line(),
+                    ));
+                }
+                Expr::UdtAsString(Box::new(expr))
+            } else {
+                expr
+            };
             args.push(if has_byval {
                 Expr::ByvalOverride(Box::new(expr))
             } else {
