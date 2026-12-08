@@ -7,13 +7,15 @@ The first entry is also shown in the [README](README.md#changelog).
 
 ### v0.2.243 (2026-12-08)
 
-> Gary Beene batch 12 (batch 458; 50 new samples; 50/50 PB64 compile, 50/50 PBWin compile) and the three runtime/codegen defects it exposed.
+> Gary Beene batch 12 (batch 458; 50 new samples; 50/50 PB64 compile, 50/50 PBWin compile) and the runtime/codegen defects it exposed.
 
 > Unicode `TEXTOUT` now lowers to the typed wrapper `pb_textout(hdc, x, y, string, len, wide)`. The previous generic external-call path emitted `TextOutW` with `x`, `y` and the count as `ptr`; `%UNICODE=1` text was drawn as stretched garbage (sample 0176).
 
 > `WSTRING` members of arrays of user TYPEs are recognised by `expr_is_wstring`: `struct_type_of_expr` now resolves `s(i)` to the array element TYPE. `TRIM$`/`LTRIM$`/`RTRIM$` on wide strings route to the UTF-16-aware `pb_wtrim` instead of byte-based ANSI trimming, so a fixed `WString * 100` field no longer retains its padding or gets passed through `pb_ansi_to_wide`.
 
-> Caption-less popups no longer receive the 6x29 dialog frame: `pb_window_new_dlg` uses `AdjustWindowRectEx` and `WM_NCCALCSIZE` calls `DefWindowProcA` for `WS_THICKFRAME` or windows without `WS_CAPTION`/`WS_DLGFRAME`/`DS_MODALFRAME`. Sample 1046's overlay returns to 132x100 and sample 0110's client to 200x200.
+> Caption-less popups no longer receive the 6x29 dialog frame: `pb_window_new_dlg` uses `AdjustWindowRectEx` and `WM_NCCALCSIZE` calls `DefWindowProcA` for `WS_THICKFRAME` or windows without `WS_CAPTION`/`WS_DLGFRAME`/`DS_MODALFRAME` and without `WS_SYSMENU`. Sample 1046's overlay returns to 132x100 and sample 0110's client to 200x200.
+
+> Toolbars declared with zero width/height now inherit the parent client size, run `TB_AUTOSIZE`, and no longer send a duplicate `TB_BUTTONSTRUCTSIZE` during creation. Samples 0228/0417 show all three buttons instead of only one. Their per-button icon selection still differs from PBWin and is left in `summary.csv` as diff (not claimed identical).
 
 > The zip also carries `bc21982` (`install_help.ps1` rejects the old fork CHM byte-copy and never falls back to `PB.chm`) and `51f6d8e` (`Start-JKIDE.ps1`, plain-typing launcher), both previously on main but absent from v0.2.242.
 

@@ -1288,13 +1288,15 @@ endorsed by the PowerBASIC company.
 
 ### v0.2.243 (2026-12-08)
 
-> Gary Beene batch 12 (50 new samples; 50/50 compiled by PB64 and by PBWin 10) plus the three runtime/codegen defects it exposed.
+> Gary Beene batch 12 (50 new samples; 50/50 compiled by PB64 and by PBWin 10) plus the runtime/codegen defects it exposed.
 
 > Unicode `TEXTOUT`: the generic external-call path emitted `TextOutW` with `x`, `y` and the character count as `ptr`, which drew stretched garbage for `%UNICODE=1`. `TEXTOUT` now lowers to the typed runtime wrapper `pb_textout(hdc, x, y, string, len, wide)`; the IR call is `(ptr, i32, i32, ptr, i32, i32)` and both ANSI and UTF-16 paths are explicit.
 
 > `WSTRING` members of arrays of user TYPEs: `expr_is_wstring` could not resolve `s(i).field` because `struct_type_of_expr` had no array-element branch. `Trim$` therefore treated the fixed wide field as ANSI and passed its bytes through `pb_ansi_to_wide`. Array elements now resolve to their user-defined TYPE, and wide `TRIM$`/`LTRIM$`/`RTRIM$` use the new UTF-16-aware `pb_wtrim` instead of byte scans. This fixes sample 0176 (`Hello Ross` / `Goodbye Ross`).
 
-> Caption-less popups: `pb_window_new_dlg` and `WM_NCCALCSIZE` added the 6x29 dialog frame to `%WS_Popup` overlays, so a requested 126x71 client became the reported size. Windows with `WS_THICKFRAME`, or with no `WS_CAPTION`/`WS_DLGFRAME`/`DS_MODALFRAME`, now use `AdjustWindowRectEx` and `DefWindowProc`; sample 1046's overlay is 132x100 and sample 0110's client is 200x200, matching PBWin.
+> Caption-less popups: `pb_window_new_dlg` and `WM_NCCALCSIZE` added the 6x29 dialog frame to `%WS_Popup` overlays, so a requested 126x71 client became the reported size. Windows with `WS_THICKFRAME`, or with no `WS_CAPTION`/`WS_DLGFRAME`/`DS_MODALFRAME` and no `WS_SYSMENU`, now use `AdjustWindowRectEx` and `DefWindowProc`; sample 1046's overlay is 132x100 and sample 0110's client is 200x200, matching PBWin.
+
+> Toolbars with `CONTROL ADD TOOLBAR ..., 0, 0, 0, 0` now take the parent client width/height and run `TB_AUTOSIZE` after creation instead of staying 0x0; the duplicate creation-time `TB_BUTTONSTRUCTSIZE` that reset the button array was removed. This makes all three buttons visible in samples 0228/0417; their per-button icon indices still differ from PBWin and remain recorded as diff, not claimed identical.
 
 > This zip also carries the two main-branch JK-IDE commits that were not in v0.2.242: `bc21982` (`install_help.ps1` rejects the old fork CHM byte-copy and never falls back to `PB.chm`) and `51f6d8e` (`Start-JKIDE.ps1`, the plain-typing launcher).
 

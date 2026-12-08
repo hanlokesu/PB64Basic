@@ -20970,7 +20970,8 @@ void* pb_window_new_dlg(const char* title, int x, int y, int w, int h,
        captioned dialogs, but ask Windows for the real frame whenever the
        style has no caption at all. */
     int no_caption = !(dwStyle & 0x00C00000u /* WS_CAPTION|WS_DLGFRAME */)
-                     && !(dwStyle & 0x00000080u /* DS_MODALFRAME */);
+                     && !(dwStyle & 0x00000080u /* DS_MODALFRAME */)
+                     && !(dwStyle & 0x00080000u /* WS_SYSMENU */);
     if ((dwStyle & 0x00040000u /* WS_THICKFRAME */) || no_caption) {
         pb_rect_t rc;
         rc.left = 0; rc.top = 0; rc.right = cw; rc.bottom = ch;
@@ -20983,9 +20984,6 @@ void* pb_window_new_dlg(const char* title, int x, int y, int w, int h,
     void* hwnd = CreateWindowExA(dwEx, "PBWIN_DLG_CLASS", title, dwStyle,
         px, py, cw + (add_frame ? fx : 0), ch + (add_frame ? fy : 0),
         0, 0, GetModuleHandleA(0), 0);
-    { FILE* fp = fopen("C:\\Users\\HANLO\\AppData\\Local\\Temp\\pbgeom.log", "a");
-      if (fp) { fprintf(fp, "new title=%s style=%08lX ex=%08lX req=%dx%d frame=%dx%d hwnd=%p\n",
-                        title, dwStyle, dwEx, cw, ch, fx, fy, hwnd); fclose(fp); } }
     if (hwnd) {
 
         pb_live_dialogs++;
@@ -23748,10 +23746,6 @@ void pb_dialog_get_size(void* hDlg, long* pw, long* ph) {
  * examples/batch175_test.bas asserts the position survives the resize. */
 void pb_dialog_set_size(void* hDlg, long long w, long long h) {
     int dx, dy;
-    { pb_rect_t cr; cr.right=0; cr.bottom=0; GetClientRect(hDlg, &cr);
-      FILE* fp = fopen("C:\\Users\\HANLO\\AppData\\Local\\Temp\\pbgeom.log", "a");
-      if (fp) { fprintf(fp, "setsize hwnd=%p req=%lldx%lld pixels=%d client_before=%dx%d\n",
-                        hDlg, w, h, pb_dlg_info_is_pixels(hDlg), cr.right, cr.bottom); fclose(fp); } }
     if (pb_dlg_info_is_pixels(hDlg)) {
         SetWindowPos(hDlg, 0, 0, 0, (int)w, (int)h,
                      0x0002u | 0x0004u /* SWP_NOMOVE | SWP_NOZORDER */);
@@ -25375,6 +25369,17 @@ void* pb_control_add_toolbar(void* parent, long id, const char* text,
     void* h;
     pb_icc(PB_ICC_BAR_CLASSES);
     pb_dlu_to_px_for(parent, &x, &y, &w, &ht);
+    /* A toolbar with 0x0 bounds (the normal `CONTROL ADD TOOLBAR ..., 0,0,0,0`
+       form) must still occupy the parent's client width.  CreateWindowEx with
+       width 0 made comctl32 keep a 0-pixel toolbar: the buttons existed
+       (TB_BUTTONCOUNT=3) but only the last 16x16 glyph could be seen. */
+    if (w <= 0 || ht <= 0) {
+        pb_rect_t prc;
+        if (GetClientRect(parent, &prc)) {
+            if (w <= 0) w = prc.right - prc.left;
+            if (ht <= 0) ht = prc.bottom - prc.top;
+        }
+    }
     h = CreateWindowExA((unsigned long)exstyle, PB_TOOLBARCLASSNAME, text ? text : "",
                         s | 0x40000000 /* WS_CHILD */ | 0x10000000 /* WS_VISIBLE */,
                         x, y, w, ht, parent, (void*)(long long)id,
@@ -25382,8 +25387,7 @@ void* pb_control_add_toolbar(void* parent, long id, const char* text,
     if (h) {
         SendMessageA(h, 0x0030 /* WM_SETFONT */,
                      (unsigned long long)(size_t)pb_dialog_font_for(parent), 1);
-        SendMessageA(h, (unsigned int)PB_TB_BUTTONSTRUCTSIZE,
-                     (unsigned int)sizeof(PB_TBBUTTON), 0);
+        SendMessageA(h, 0x0400 + 33, 0, 0);   /* TB_AUTOSIZE */
     }
     return h;
 }
