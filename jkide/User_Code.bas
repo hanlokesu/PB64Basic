@@ -705,7 +705,7 @@ FUNCTION JK_RunCompiler(BYVAL which AS LONG) AS LONG
       END IF
       IF LEN(runtime) = 0 THEN runtime = "pb_runtime_x86.obj"
       prepath = "set PATH=C:\Program Files\LLVM\bin;%PATH%" + $CRLF   ' clang must be findable by the LLVM backend
-      args = "build " + CHR$(34) + f + CHR$(34) + " --exe --target i686-pc-windows-msvc --runtime-lib " + runtime + " -o " + CHR$(34) + LEFT$(f, LEN(f) - 4) + "_x86.obj" + CHR$(34)
+      args = "build " + CHR$(34) + f + CHR$(34) + " --exe --target i686-pc-windows-msvc --runtime-lib " + runtime + " -o " + CHR$(34) + LEFT$(f, LEN(f) - 4) + "_x86.exe" + CHR$(34)
     CASE %JKCOMP_PBXB64
       compname = "PBXB64"
       exe = JK_IniValue$("Compilers", "Pbxb64Exe")

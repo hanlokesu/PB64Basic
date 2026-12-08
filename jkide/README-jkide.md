@@ -72,8 +72,8 @@ text per type.
 The `Compilers` menu appears between `Options` and `Tools`. Its items:
 
 * **PBWin 10** - PowerBASIC for Windows 10 (`/IC:\PBWin10\WINAPI /L /Q`)
-* **PB64Basic (64bit)** - this project's x86_64 compiler
-* **PB64Basic (32bit)** - this project's i686 compiler (same `PB64Basic.exe`, target `i686-pc-windows-msvc`, runtime `pb_runtime_x86.obj`). The default 64-bit output is `<source>_x64.exe`; the 32-bit output is `<source>_x86.exe`, so neither target overwrites the other or a PBWin-built `<source>.exe`.
+* **PB64Basic (64bit)** - this project's x86_64 compiler through the `CHK_CONSOLE.EXE` wrapper (target `x86_64-pc-windows-msvc`, runtime `pb_runtime_x64.obj`). The wrapper adds `--console` when the source contains `PRINT` but no `#CONSOLE ON`/`#CONSOLE OFF`, and runs the `pbabi64` port first. The default output is `<source>_x64.exe`.
+* **PB64Basic (32bit)** - this project's i686 compiler through the same `CHK_CONSOLE.EXE` wrapper (target `i686-pc-windows-msvc`, runtime `pb_runtime_x86.obj`; the wrapper skips the port for this target). The output is `<source>_x86.exe`, so neither target overwrites the other or a PBWin-built `<source>.exe`.
 * **PBXB64** - PowerBASIC 64-bit fork (optional, detected if installed)
 * **Compile (default)** - JK-IDE's own default compile action
 * **Android APK** - builds an APK from the active `.bas` with
@@ -219,7 +219,7 @@ Notes about the package:
 | key | meaning |
 |---|---|
 | `PbwinExe` / `PbwinCwd` / `PbwinInc` | PBWin executable, its working dir, its WINAPI include dir (no trailing space; `/I` path must be space-free) |
-| `Pb64Exe` / `Pb64Cwd` / `Pb64Runtime` / `Pb64RuntimeX86` | PB64Basic executable (shared by both targets), working dir, 64-bit runtime object, 32-bit runtime object |
+| `Pb64Exe` / `Pb64Cwd` / `Pb64Runtime` / `Pb64RuntimeX86` | `CHK_CONSOLE.EXE` (console-aware wrapper shared by both targets), working dir, 64-bit runtime object, 32-bit runtime object |
 | `Pbxb64Exe` / `Pbxb64Cwd` | PBXB64 executable and working dir |
 | `AndroidRoot` / `AndroidBuildScript` | Android toolchain root and the `build_apk.ps1` used by the Android menu |
 | `AndroidSdk` / `AndroidNdk` / `AndroidJdk` / `AndroidGradle` | SDK, NDK, JDK and `gradle.bat`; each is passed only when non-empty |

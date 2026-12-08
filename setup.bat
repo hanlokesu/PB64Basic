@@ -252,7 +252,12 @@ echo [WARN] The file "%PBWIN_INPUT%" does not exist - skipping PBWin.
 echo [WARN] PBWin not configured - PB.chm/PB.chw will not be copied.
 :pbwin_set
 set "PB64="
-if exist "%~dp0PB64Basic.exe" set "PB64=%~dp0PB64Basic.exe"
+rem Prefer the console-aware wrapper when the release package ships it.  It
+rem forwards to the real PB64Basic.exe after adding --console for PRINT sources
+rem that have no #CONSOLE directive.  Older packages without the wrapper still
+rem fall back to the compiler itself.
+if exist "%~dp0CHK_CONSOLE.EXE" set "PB64=%~dp0CHK_CONSOLE.EXE"
+if not defined PB64 if exist "%~dp0PB64Basic.exe" set "PB64=%~dp0PB64Basic.exe"
 if not defined PB64 if exist "%~dp0target\release\PB64Basic.exe" set "PB64=%~dp0target\release\PB64Basic.exe"
 if not defined PB64 if defined OLD_PB64 if exist "%OLD_PB64%" set "PB64=%OLD_PB64%"
 set "PBXB64="

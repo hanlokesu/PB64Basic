@@ -42,9 +42,17 @@ if exist "%PORT_EXE%" (
     set "PORT_CMD=!PY! "%~dp0tools\pbabi64.py""
 )
 
-set "PB64=%~dp0PB64Basic.exe"
+rem The released package ships CHK_CONSOLE.EXE.  It scans the source for PRINT
+rem and adds --console when no #CONSOLE ON/OFF directive is present, then
+rem forwards every other argument to the real PB64Basic.exe.
+set "PB64=%~dp0CHK_CONSOLE.EXE"
+if not exist "%PB64%" set "PB64=%~dp0PB64Basic.exe"
 if not exist "%PB64%" set "PB64=%~dp0target\release\PB64Basic.exe"
 if not exist "%PB64%" set "PB64=PB64Basic.exe"
+rem A source checkout keeps the real compiler in target\release while the
+rem wrapper sits in the repo root.  The package has PB64Basic.exe next to the
+rem wrapper, so this override is only needed for source checkouts.
+if exist "%~dp0CHK_CONSOLE.EXE" if not exist "%~dp0PB64Basic.exe" if exist "%~dp0target\release\PB64Basic.exe" set "PB64BASIC_REAL_EXE=%~dp0target\release\PB64Basic.exe"
 set "RUNTIME=%~dp0pb_runtime_x64.obj"
 if not exist "%RUNTIME%" set "RUNTIME=pb_runtime_x64.obj"
 

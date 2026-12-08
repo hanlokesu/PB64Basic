@@ -24,7 +24,7 @@ PB64Basic began as a fork of [benstopics/powerbasilisk](https://github.com/benst
 
 ## JK-IDE Integration and PB64Basic Help
 
-JK-IDE can compile a source file with this compiler in **PB64Basic (64bit)** or **PB64Basic (32bit)** mode, or with the separate **PBXB64.exe** compiler. The **Compilers** menu lists `PBWin 10`, `PB64Basic (64bit)`, `PB64Basic (32bit)`, `PBXB64` and `Compile (default)`, followed by an **Android APK** submenu, `Open PB Help`, `PB64BASIC.CHM` and `JKIDE.INI`. Both PB64Basic entries drive the same `PB64Basic.exe`: the 64-bit entry builds `<source>_x64.exe` with the x86_64 runtime, while the 32-bit entry builds `<source>_x86.exe` with the i686 runtime, so one target never overwrites the other and the 64-bit output never collides with a PBWin-built `<source>.exe`. The Android submenu builds `arm64-v8a`, `x86_64`, or both ABIs in one APK from the active source; it requires the separate `PB64Basic-Android` build project.
+JK-IDE can compile a source file with this compiler in **PB64Basic (64bit)** or **PB64Basic (32bit)** mode, or with the separate **PBXB64.exe** compiler. The **Compilers** menu lists `PBWin 10`, `PB64Basic (64bit)`, `PB64Basic (32bit)`, `PBXB64` and `Compile (default)`, followed by an **Android APK** submenu, `Open PB Help`, `PB64BASIC.CHM` and `JKIDE.INI`. Both PB64Basic entries drive the same `CHK_CONSOLE.EXE` wrapper, which forwards to `PB64Basic.exe`: it scans the source for `PRINT` and adds `--console` when no `#CONSOLE ON`/`#CONSOLE OFF` directive is present, and it skips the `pbabi64` port for i686 targets. The 64-bit entry builds `<source>_x64.exe` with the x86_64 runtime, while the 32-bit entry builds `<source>_x86.exe` with the i686 runtime, so one target never overwrites the other and the 64-bit output never collides with a PBWin-built `<source>.exe`. The Android submenu builds `arm64-v8a`, `x86_64`, or both ABIs in one APK from the active source; it requires the separate `PB64Basic-Android` build project.
 
 This branch also integrates PB64Basic Help. The complete help set is bundled in the repository as `jkide/PB64Basic.chm` (958 topic pages plus an index); when JK-IDE integration is selected, `setup.bat` installs it as `PB.chm`/`PB.chw` for native F1 and `PB64Basic.chm`/`PB64Basic.chw` for the add-on's **PB64BASIC.CHM** menu. The original PBWin 10 help is preserved once as `PB.chm.pbwin-bak` / `PB.chw.pbwin-bak` and republished as `PBWin.chm`/`PBWin.chw` for the add-on's **Open PB Help** menu. Put the mouse pointer over any word or keyword in your source and press **F1** to open that word's topic directly. If you prefer to browse, open the fork help from **PB64BASIC.CHM**, the original help from **Open PB Help**, or either file by double-clicking it, and use its contents and keyword index. This CHM is built with `Full-text search=No`, so it has no full-text search tab; the `HHC6003 Itircl.dll` line in the build log is expected for that setting.
 
@@ -169,7 +169,7 @@ and expression functions with no implementation (`Unknown function — 0`).
 latest `PB64Basic-Enhanced-vX.Y.Z-x64.zip` from
 [Releases](https://github.com/hanlokesu/PB64Basic/releases).**
 Replace `X.Y.Z` with the version you downloaded. The ZIP already contains the
-compiled `PB64Basic.exe`, the 64-bit and 32-bit runtime objects
+compiled `PB64Basic.exe`, the `CHK_CONSOLE.EXE` console-aware wrapper, the 64-bit and 32-bit runtime objects
 (`pb_runtime_x64.obj`, `pb_runtime_x86.obj`), sample programs, the
 `tools\pbabi64.exe` x64 ABI port helper (no Python needed), and a one-click
 `compile.bat`. The source helper `tools\pbabi64.py` is included too for JK-IDE.
@@ -189,8 +189,10 @@ compiled `PB64Basic.exe`, the 64-bit and 32-bit runtime objects
    into an EXE. The first run can take 10-30 minutes; click **YES** on any
    Windows UAC prompt and do not close the window.
 3. **Double-click `compile.bat`.** It runs the x64 ABI port step on
-   `examples\hello.bas` and builds `examples\hello_x64.exe`. The demo is
-   interactive (it shows a message box and waits for a key), so run
+   `examples\hello.bas` and builds `examples\hello_x64.exe`. `compile.bat`
+   calls `CHK_CONSOLE.EXE`, which adds `--console` automatically when the
+   source contains `PRINT` but no `#CONSOLE ON`/`#CONSOLE OFF` directive. The
+   demo is interactive (it shows a message box and waits for a key), so run
    `examples\hello_x64.exe` yourself when you want to see it. The package
    contains `tools\pbabi64.exe`; **you do not need to install Python.**
 
@@ -249,6 +251,10 @@ compiled `PB64Basic.exe`, the 64-bit and 32-bit runtime objects
    `.pb64.bas` copy and a `.abi64-report.txt` listing every declaration it
    changed. `compile.bat` prefers `tools\pbabi64.exe` when present; a source
    checkout without the EXE falls back to `python tools\pbabi64.py`.
+   `compile.bat` also routes through `CHK_CONSOLE.EXE`, which adds `--console`
+   when it finds `PRINT` without a `#CONSOLE ON`/`#CONSOLE OFF` directive. If
+   you invoke `PB64Basic.exe` directly, pass `--console` yourself for console
+   output; the compiler does not infer it.
 
 > **Command-line workflow changed in v0.2.225 and v0.2.226.** The old one-step
 > `PB64Basic build your_program.bas` is no longer the supported x64 path for
@@ -525,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 462 (v0.2.247). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 464 (v0.2.248). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 464 (v0.2.248) - CHK_CONSOLE packaging: the official zip now carries `CHK_CONSOLE.EXE`; `compile.bat`, `setup.bat` and `jkide/JKIDE.ini` use it. Full-sweep fixes: the wrapper puts the PB/Win include directory ahead of an empty local `win32api.inc` stub and removes an empty ported copy, resolves relative `#LINK`/`OBJEXTERN` paths after porting, handles non-UTF-8 sources, and supplies a default output path and runtime object. i686 now defaults to `pb_runtime_x86.obj`; 32-bit JK-IDE writes `_x86.exe`. x64: 543 standalone sources, 537 passed first pass and all six failures passed after targeted reruns. i686: 528/543 first pass, 10 of 15 failures passed after reruns; the remaining five are x64-only fixtures or a known i686 SLL export-name issue, so i686 is not claimed 543/543.
 > batch 462 (v0.2.247) - Official CHM A-Z statement audit: 374 pages, 794 syntax blocks, 1,940 sample blocks; 478 deduplicated sample lines parsed, 449 PASS / 29 FAIL, all 29 FAILs are block headers, hard-wrapped fragments or prose, not swallowed statements. Fixed `IF expr GOTO/GOSUB` (parser plus stale `ret_addr` at the GOSUB return point), anonymous `INTEGER ARRAY` parameters in `DECLARE`, `CALL ProcName(UDTVar AS STRING)` (UDT bytes copied to a VT_BSTR Variant), call-site `BYREF`, and optional `[, expression]` in `ARRAY INSERT`. `batch462_test` and `batch463_test` compile and run on x64 and i686. Boundary: single-level GOSUB only; 198 CHM pages carry no sample; the 29 FAILs were classified manually as harness fragments, not a 100% semantic run of every official sentence.
 > batch 461 (v0.2.246) - Compiler: `DIM ... AT` / `REDIM ... AT` absolute arrays fixed (parser no longer drops the `AT` clause; codegen uses `absolute_base` instead of a THREADED descriptor); i686 `ARRAY SORT` string-array stride now uses pointer width instead of a fixed 8 bytes and `descend` is emitted as i32; i686 `ARRAY SCAN` string value is widened to i64. `batch461_test` exits 0 on x64 and i686; `batch272_test` reports `batch272 test ok` on i686. Full x64 sweep: 541/541 compiles, 378 headless compiled, 374 ran, 0 failures. Test fixtures updated: batch190 pointer-width declarations, batch387/388 x64 layout, batch410 ANSI alias, and version-locked self-checks.
 > batch 460 (v0.2.245) - Help packaging: rebuilt `PB64Basic.chm` with an A-Z sorted `.hhk` index (1,160 entries, 0 inversions, 0 duplicates; 27 language-core pages retained). No compiler language or runtime change.
@@ -1290,6 +1297,16 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.248 (2026-12-08)
+
+> Release packaging incident: v0.2.247 shipped `PB64Basic.exe`, `pbabi64.exe` and the `CHK_CONSOLE` sources, but no `CHK_CONSOLE.EXE`; `compile.bat` and `jkide/JKIDE.ini` still called the compiler directly. The official zip now contains `CHK_CONSOLE.EXE`, the package `compile.bat` calls it first, `setup.bat` installs it as `Pb64Exe`, and `jkide/JKIDE.ini` points at it. `verify_release_zip.py` treats the wrapper as a fourth core binary and checks the package entry points.
+
+> Wrapper fixes found by the first full sweep through `CHK_CONSOLE`: (1) the source directory was placed ahead of the PB/Win include path, so the two-line `examples\win32api.inc` stub hid the real `Win32API.inc`, causing `DESTROYWINDOW`, `BITMAP`, `LV_COLUMN` and `SENDMESSAGE` failures; the wrapper now adds `PBWIN_INC`, `C:\PBWin10\WINAPI`, or `WINAPI` beside the compiler/wrapper first, and removes an empty ported `Win32Api.pb64.inc` copy. (2) `pbabi64 port` moved the source to `%TEMP%`, so relative `#LINK` and `OBJEXTERN` paths stopped resolving; the wrapper rewrites them to absolute paths beside the original source. (3) ported sources containing non-UTF-8 bytes were rejected by the post-processing read; it now works on bytes. (4) a default output path and runtime selection are supplied when the caller does not pass `-o` / `--runtime-lib`; the wrapper prefers the runtime beside itself, then beside the compiler, so a stale `target\release\pb_runtime_x64.obj` cannot break `PRINT`. (5) relative `#RESOURCE` paths are rewritten too (`batch367_test` had lost its PBR payload). (6) `pbabi64 port` rewrites callback/token fields inside a user TYPE from `DWORD` to `QUAD`, which packed `GdiplusStartupInput` at offset 4 and made `SIZEOF` 20 instead of 24; the wrapper restores those TYPE fields to `DWORD` and lets the compiler apply its native-width padding (`batch444_test` now passes). (7) a source checkout without a sibling `PB64Basic.exe` falls back to `target\release\PB64Basic.exe`.
+
+> i686 and JK-IDE fixes: `run_examples.py` now selects `pb_runtime_x86.obj` for `i686-pc-windows-msvc` (it previously used the x64 object by default) and prebuilds `#COMPILE SLL` dependencies before hosts that `#LINK` them. `jkide/User_Code.bas` 32-bit output is `_x86.exe`, matching the Run branch (it previously wrote `_x86.obj`, so 32-bit Run always failed); `jkide/userdll.dll` was rebuilt.
+
+> Verified: x64 compiled 543/543 standalone sources through the wrapper; the first pass was 537 ok / 6 FAIL, and all six failures passed when rerun after the fixes above. i686 compiled 528/543 on the first pass; 10 of the 15 failures passed when rerun, and the remaining five are x64-only fixtures or a known i686 SLL export-name mismatch (`batch260_link_test`, `batch285_asm_math_test`, `batch327_test`, `batch327_test - Copy`, `batch277_host_nodeclare`); i686 is **not claimed 543/543**. The reported `DIM m(10) AS DWORD AT VARPTR(s)` sample prints `0 0` through `10 10` on both targets. Per-file evidence: `x64_compile_report_v2.txt`, `i686_compile_report.txt`, `i686_failures_report.txt`. x64 headless sweep: 380/380 compiled, 375 ran cleanly; `batch178_test` still reports the known GUI dialog-unit geometry `FAIL IMAGEX 102 box: 42 39` but exits 0; 4 examples produced no exe (SKIP-NO-EXE). i686 headless sweep: 376/380 compiled, 363 ran cleanly; 9 GUI-heavy probes fail (`batch068_test`, `batch164_test`, `batch167_test`, `batch168_test`, `batch172_test`, `batch189_test`, `batch273_test`, `batch304_test`, `batch316_mk_test`), and 4 sources do not compile on i686 (the two x64-only fixtures and the `batch277`/`batch327` naming/fixture gaps above). `batch444_test` was corrected for the 16-byte i686 `GDIINPUT` layout and now exits 0 on both targets.
+
 ### v0.2.247 (2026-12-08)
 
 > Official CHM audit: rebuilt the A-Z statement corpus from the original `PBWin.chm` (3,266,724 B / SHA256 `91B8E319704CC5AE9E98F1602DF8D45A9639CE84BD5DBD3F931B46AA9B8A148B`): 374 statement/metastatement pages, 794 syntax blocks and 1,940 sample blocks. 478 deduplicated sample lines were parsed; 449 pass and 29 fail. All 29 failures were reviewed by hand and are block headers (`SUB`/`UNION`/`ENUM`/`METHOD`/`PROPERTY`/`PREFIX` requiring `END`), hard-wrapped fragments (`CONTROL ADD ...`, `REGEXPR ... TO _`, `#BLOAT ... ' comment`) or prose (`IF ... THEN ...`, `Trace Begins...`), not statements swallowed by the compiler.

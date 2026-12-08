@@ -33,7 +33,8 @@ installer downloading and unpacking Visual C++ Build Tools.
 2. Right-click the ZIP file and choose **Extract All...**.
 3. Choose a simple folder, for example `C:\PB64Basic`.
 4. Open the new folder. You should see `setup.bat`, `compile.bat`,
-   `PB64Basic.exe`, `pb_runtime_x64.obj` and `pb_runtime_x86.obj`.
+   `PB64Basic.exe`, `CHK_CONSOLE.EXE`, `pb_runtime_x64.obj` and
+   `pb_runtime_x86.obj`.
 
 **Important:** do not double-click files while they are still inside the ZIP.
 Windows may open a temporary copy, and the setup will install into the wrong
@@ -121,7 +122,10 @@ If you see **`SETUP FINISHED WITH ERRORS`**, one item is still missing. The red
 
 ## Step 6 - Test that it works
 
-1. In the same folder, double-click **`compile.bat`**.
+1. In the same folder, double-click **`compile.bat`**. It calls
+   **`CHK_CONSOLE.EXE`**, which adds `--console` automatically when the source
+   has `PRINT` but no `#CONSOLE ON`/`#CONSOLE OFF` directive, then forwards the
+   build to `PB64Basic.exe`.
 2. A black window runs the x64 ABI port step on `examples\hello.bas` and
    builds `examples\hello_x64.exe`. The original `.bas` is not modified;
    the ported copy and its report are under `%TEMP%\pb64_port\hello`.
