@@ -1,4 +1,5 @@
 @echo off
+set "PB64_FIRST_ARG=%~1"
 rem compile.bat - one-click x64 build with the required ABI port step.
 rem Usage: compile.bat [source.bas] [extra include dir]
 rem
@@ -85,6 +86,6 @@ exit /b 0
 rem Keep the window open for a double-click launch, but never block a script
 rem or a command-line user with arguments.  Set PB64_NO_PAUSE=1 to force no pause.
 if defined PB64_NO_PAUSE exit /b 0
-if not "%~1"=="" exit /b 0
+if defined PB64_FIRST_ARG exit /b 0
 pause
 exit /b 0
