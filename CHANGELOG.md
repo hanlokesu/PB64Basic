@@ -5,6 +5,14 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.244 (2026-12-08)
+
+> Packaging release: the JK-IDE addon fix from `f517c2d` is now inside the official zip. v0.2.243 shipped the old 138,240-byte `userdll.dll`; this zip ships the rebuilt 136,192-byte DLL (SHA256 `56C0CAF3B621DE8AE2A9CBDBE4F7E3B858CCA31A3CEC3E008E7654698CE5E58A`). New installs get the fixed `Compilers -> Open PB Help` route (official `D:\JK-IDE\PBWin.chm`, PB/Win 10 title) without a separate fix zip.
+
+> No compiler language change: batch 12 remains 50/50 PB64 compile, 50/50 PBWin compile, 50/50 run, 42 identical / 1 near / 7 diff. The same batch-12 MP4 is attached.
+
+> Verified: `jkide/userdll.dll` inside the package has the expected size/hash; `examples/batch459_test.bas` reports `VERSION$ = v0.2.244`; release gates and independent zip verification pass.
+
 ### v0.2.243 (2026-12-08)
 
 > Gary Beene batch 12 (batch 458; 50 new samples; 50/50 PB64 compile, 50/50 PBWin compile) and the runtime/codegen defects it exposed.

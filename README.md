@@ -525,7 +525,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 458 (v0.2.243). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 459 (v0.2.244). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 459 (v0.2.244) - Packaging release: the rebuilt JK-IDE `userdll.dll` (136,192 B / SHA256 `56C0CAF3B621DE8AE2A9CBDBE4F7E3B858CCA31A3CEC3E008E7654698CE5E58A`) is now inside the official zip. `Compilers -> Open PB Help` opens the official `PBWin.chm` on new installs. No compiler language change; Gary Beene batch 12 results are unchanged.
 > batch 458 (v0.2.243) - Gary Beene batch 12: 50/50 PB64 and 50/50 PBWin compile; fixed Unicode `TEXTOUT` argument types (typed `pb_textout` wrapper), `WSTRING` members of arrays of user types (wide `TRIM$` via `pb_wtrim`), and caption-less popup non-client sizing (`WM_NCCALCSIZE` + `AdjustWindowRectEx`). Comparison MP4 attached.
 > batch 456 (v0.2.241) - Gary Beene batch 11: 50/50 identical; PBR named-resource write fix (UpdateResourceId/UpdateResourceStr + Stop), named ICON/BITMAP embedding, TreeViewEX runtime, LISTVIEW SET IMAGE offset, SHLWAPI link, numeric GRAPHIC RENDER resource IDs, CRLF samples.
 > batch 455 (v0.2.240) - JK-IDE F1 context help: bundled PB64Basic.chm + PB64Basic.map exact-topic lookup; 27 help topics added; Open PB Help restored to original PBWin.chm.
@@ -1286,30 +1287,12 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
-### v0.2.243 (2026-12-08)
+### v0.2.244 (2026-12-08)
 
-> Gary Beene batch 12 (50 new samples; 50/50 compiled by PB64 and by PBWin 10) plus the runtime/codegen defects it exposed.
+> Packaging release: the JK-IDE addon fix from `f517c2d` is now inside the official zip. v0.2.243 shipped the old 138,240-byte `userdll.dll`; this zip ships the rebuilt 136,192-byte DLL (SHA256 `56C0CAF3B621DE8AE2A9CBDBE4F7E3B858CCA31A3CEC3E008E7654698CE5E58A`). New installs get the fixed `Compilers -> Open PB Help` route (official `D:\JK-IDE\PBWin.chm`, PB/Win 10 title) without a separate fix zip.
 
-> Unicode `TEXTOUT`: the generic external-call path emitted `TextOutW` with `x`, `y` and the character count as `ptr`, which drew stretched garbage for `%UNICODE=1`. `TEXTOUT` now lowers to the typed runtime wrapper `pb_textout(hdc, x, y, string, len, wide)`; the IR call is `(ptr, i32, i32, ptr, i32, i32)` and both ANSI and UTF-16 paths are explicit.
+> No compiler language change: batch 12 remains 50/50 PB64 compile, 50/50 PBWin compile, 50/50 run, 42 identical / 1 near / 7 diff. The same batch-12 MP4 is attached.
 
-> `WSTRING` members of arrays of user TYPEs: `expr_is_wstring` could not resolve `s(i).field` because `struct_type_of_expr` had no array-element branch. `Trim$` therefore treated the fixed wide field as ANSI and passed its bytes through `pb_ansi_to_wide`. Array elements now resolve to their user-defined TYPE, and wide `TRIM$`/`LTRIM$`/`RTRIM$` use the new UTF-16-aware `pb_wtrim` instead of byte scans. This fixes sample 0176 (`Hello Ross` / `Goodbye Ross`).
-
-> Caption-less popups: `pb_window_new_dlg` and `WM_NCCALCSIZE` added the 6x29 dialog frame to `%WS_Popup` overlays, so a requested 126x71 client became the reported size. Windows with `WS_THICKFRAME`, or with no `WS_CAPTION`/`WS_DLGFRAME`/`DS_MODALFRAME` and no `WS_SYSMENU`, now use `AdjustWindowRectEx` and `DefWindowProc`; sample 1046's overlay is 132x100 and sample 0110's client is 200x200, matching PBWin.
-
-> Toolbars with `CONTROL ADD TOOLBAR ..., 0, 0, 0, 0` now take the parent client width/height and run `TB_AUTOSIZE` after creation instead of staying 0x0; the duplicate creation-time `TB_BUTTONSTRUCTSIZE` that reset the button array was removed. This makes all three buttons visible in samples 0228/0417; their per-button icon indices still differ from PBWin and remain recorded as diff, not claimed identical.
-
-> This zip also carries the two main-branch JK-IDE commits that were not in v0.2.242: `bc21982` (`install_help.ps1` rejects the old fork CHM byte-copy and never falls back to `PB.chm`) and `51f6d8e` (`Start-JKIDE.ps1`, the plain-typing launcher).
-
-> Release assets: the zip plus `pb64basic-vs-pbwin10-batch12.mp4`, built from the batch 12 comparison report. `VERSION$()` reports v0.2.243; `examples/batch458_test.bas` exercises the version self-check in the release gate.
-
-### v0.2.242 (2026-12-08)
-
-> JK-IDE help routing and setup wording (batch 457; no compiler language change): `Compilers -> Open PB Help` now opens the official PB/Win 10 help again. The bundled fork help is used only by F1 and the `PB64BASIC.CHM` menu entry.
-
-> Root cause: the deployment folder had no `PBWin.chm`, and `JKIDE.ini` pointed `PbHelpFile` at `PB.chm`, which was a byte-identical copy of `PB64Basic.chm`. `install_help.ps1` also fell back to `PB.chm` when no original help was found. The installer now searches `PB.chm.pbwin-bak`, `PBWin.chm`, `C:\PBWin10\bin\PBWin.chm`, and `%PBWIN_BIN%\PBWin.chm` in that order; rejects any candidate whose SHA-256 equals the bundled fork CHM; writes `PbHelpFile=PBWin.chm` and `PBWinHelpPath=PBWin.chm`; and never falls back to `PB.chm`.
-
-> `setup.ps1` now labels `compile.bat` as the port-first path and marks the direct `PB64Basic build ...` line as not running `tools\pbabi64`, so a direct x64 build is not mistaken for an ABI-ported build.
-
-> Release assets: the zip plus `pb64basic-vs-pbwin10-batch11.mp4`, a 50/50 identical comparison video built from `batch11_dual_work/summary.csv`. `VERSION$()` reports v0.2.242; `examples/batch457_test.bas` exercises the version self-check in the release gate.
+> Verified: `jkide/userdll.dll` inside the package has the expected size/hash; `examples/batch459_test.bas` reports `VERSION$ = v0.2.244`; release gates and independent zip verification pass.
 
 The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).
