@@ -5,6 +5,14 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.245 (2026-12-08)
+
+> Help packaging fix: the official zip now carries the rebuilt `PB64Basic.chm` with an A-Z sorted keyword index. The 27 language-core pages added after the previous index snapshot had been appended to `PB64Basic.hhk` without re-sorting, leaving `SUB`, `CALLBACK`, `#INCLUDE` and other new entries after `XPRINT_SET_COLOR`. `add_hhk()` now normalizes the index after every append: 1,160 entries, 0 inversions, 0 duplicates, first `#ALIGN`, last `XPRINT_SET_COLOR`.
+
+> CHM: 1,573,285 B / SHA256 `1D78694A31460276C32E7BC0AF6E833154706CE2E24071CCF0030F894AEB429E`; the packaged, repository and `D:\JK-IDE` copies are byte-identical. No compiler language or runtime change; `VERSION$` reports v0.2.245.
+
+> Verified: `tools/verify_full.py --chm` 25 checks / 0 FAIL; `tools/verify_f1_full.py --chm` 2,148 checks / 0 FAIL; release gates and independent zip verification pass. Boundary: the reported Index input stall was not reproduced on this machine (old and new CHM both responded in about 1.5 s); this release fixes the confirmed out-of-order index defect, not a machine-specific UI freeze that was never observed here.
+
 ### v0.2.244 (2026-12-08)
 
 > Packaging release: the JK-IDE addon fix from `f517c2d` is now inside the official zip. v0.2.243 shipped the old 138,240-byte `userdll.dll`; this zip ships the rebuilt 136,192-byte DLL (SHA256 `56C0CAF3B621DE8AE2A9CBDBE4F7E3B858CCA31A3CEC3E008E7654698CE5E58A`). New installs get the fixed `Compilers -> Open PB Help` route (official `D:\JK-IDE\PBWin.chm`, PB/Win 10 title) without a separate fix zip.

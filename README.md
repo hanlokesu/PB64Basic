@@ -525,7 +525,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 459 (v0.2.244). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 460 (v0.2.245). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 460 (v0.2.245) - Help packaging: rebuilt `PB64Basic.chm` with an A-Z sorted `.hhk` index (1,160 entries, 0 inversions, 0 duplicates; 27 language-core pages retained). No compiler language or runtime change.
 > batch 459 (v0.2.244) - Packaging release: the rebuilt JK-IDE `userdll.dll` (136,192 B / SHA256 `56C0CAF3B621DE8AE2A9CBDBE4F7E3B858CCA31A3CEC3E008E7654698CE5E58A`) is now inside the official zip. `Compilers -> Open PB Help` opens the official `PBWin.chm` on new installs. No compiler language change; Gary Beene batch 12 results are unchanged.
 > batch 458 (v0.2.243) - Gary Beene batch 12: 50/50 PB64 and 50/50 PBWin compile; fixed Unicode `TEXTOUT` argument types (typed `pb_textout` wrapper), `WSTRING` members of arrays of user types (wide `TRIM$` via `pb_wtrim`), and caption-less popup non-client sizing (`WM_NCCALCSIZE` + `AdjustWindowRectEx`). Comparison MP4 attached.
 > batch 456 (v0.2.241) - Gary Beene batch 11: 50/50 identical; PBR named-resource write fix (UpdateResourceId/UpdateResourceStr + Stop), named ICON/BITMAP embedding, TreeViewEX runtime, LISTVIEW SET IMAGE offset, SHLWAPI link, numeric GRAPHIC RENDER resource IDs, CRLF samples.
@@ -1288,12 +1289,12 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
-### v0.2.244 (2026-12-08)
+### v0.2.245 (2026-12-08)
 
-> Packaging release: the JK-IDE addon fix from `f517c2d` is now inside the official zip. v0.2.243 shipped the old 138,240-byte `userdll.dll`; this zip ships the rebuilt 136,192-byte DLL (SHA256 `56C0CAF3B621DE8AE2A9CBDBE4F7E3B858CCA31A3CEC3E008E7654698CE5E58A`). New installs get the fixed `Compilers -> Open PB Help` route (official `D:\JK-IDE\PBWin.chm`, PB/Win 10 title) without a separate fix zip.
+> Help packaging fix: the official zip now carries the rebuilt `PB64Basic.chm` with an A-Z sorted keyword index. The 27 language-core pages added after the previous index snapshot had been appended to `PB64Basic.hhk` without re-sorting, leaving `SUB`, `CALLBACK`, `#INCLUDE` and other new entries after `XPRINT_SET_COLOR`. `add_hhk()` now normalizes the index after every append: 1,160 entries, 0 inversions, 0 duplicates, first `#ALIGN`, last `XPRINT_SET_COLOR`.
 
-> No compiler language change: batch 12 remains 50/50 PB64 compile, 50/50 PBWin compile, 50/50 run, 42 identical / 1 near / 7 diff. The same batch-12 MP4 is attached.
+> CHM: 1,573,285 B / SHA256 `1D78694A31460276C32E7BC0AF6E833154706CE2E24071CCF0030F894AEB429E`; the packaged, repository and `D:\JK-IDE` copies are byte-identical. No compiler language or runtime change; `VERSION$` reports v0.2.245.
 
-> Verified: `jkide/userdll.dll` inside the package has the expected size/hash; `examples/batch459_test.bas` reports `VERSION$ = v0.2.244`; release gates and independent zip verification pass.
+> Verified: `tools/verify_full.py --chm` 25 checks / 0 FAIL; `tools/verify_f1_full.py --chm` 2,148 checks / 0 FAIL; release gates and independent zip verification pass. Boundary: the reported Index input stall was not reproduced on this machine (old and new CHM both responded in about 1.5 s); this release fixes the confirmed out-of-order index defect, not a machine-specific UI freeze that was never observed here.
 
 The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).
