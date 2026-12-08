@@ -24,6 +24,7 @@ The screenshot above is a real JK-IDE 2.5 window, not a mock-up or a generated i
 | `JKIDE.ini` | configuration template - all compiler paths live here |
 | `find_jkide.ps1` / `find_android.ps1` | setup helpers: locate JK-IDE and the Android toolchain |
 | `enable_userdll.ps1` | helper used by Setup.bat to set `Userdll=1` in the IDE's own `JK-IDE.ini` |
+| `Start-JKIDE.ps1` | desktop-shortcut launcher; forces plain typing (`ConstructAutocompletion=0`, `ShowSepLines=0`) before starting JK-IDE and `JK_Restore.exe ERRWATCH` |
 
 ## How to install
 
@@ -50,6 +51,21 @@ Then one of two things happens:
     (Enter alone = skip the integration).
 
 4. Restart JK-IDE.
+
+### Typing mode and launcher (2026-12-08)
+
+The desktop shortcut points at `Start-JKIDE.ps1`. It sets the editor to
+**plain typing** before launching:
+
+* `ConstructAutocompletion=0` - no automatic `END IF / END SUB / END FUNCTION`
+* `ShowSepLines=0` - no `'***` separator banners
+
+It writes only those two keys, keeps the original INI encoding/line endings,
+then starts `JK-IDE.exe` and `JK_Restore.exe ERRWATCH`. JK-IDE may write `1`
+back when it exits; the next launch resets both keys, so the setting is stable
+without editing the INI by hand. `body.txt` is still a single template for
+every procedure type (SUB / FUNCTION / METHOD); JK-IDE cannot use different
+text per type.
 
 `Setup.bat` also writes `Pb64PortEnabled=1` and `Pb64PortTool=<package>\tools\pbabi64.exe`. The addon runs `pbabi64 port` before every PB64Basic x64 build and compiles the generated copy in `%TEMP%\pb64_port\<stem>`; the original source is not modified. This is required because PB/Win headers declare GDI+ handles and tokens as `DWORD`; without the port step an x64 build can succeed and crash at run time. If `tools\pbabi64.exe` is absent, Setup writes `tools\pbabi64.py` and the addon uses Python.
 
