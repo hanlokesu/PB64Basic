@@ -12522,6 +12522,7 @@ impl Compiler {
                 dims: Vec::new(),
                 total_elements: 0,
                 indirect_base: true,
+                absolute_base: false,
                 dynamic: false,
             },
         );
@@ -12626,6 +12627,7 @@ impl Compiler {
                 dims,
                 total_elements: total,
                 indirect_base: true,
+                absolute_base: false,
                 dynamic: false,
             },
         );
@@ -13107,6 +13109,7 @@ impl Compiler {
                         dims: Vec::new(),
                         total_elements: 0,
                         indirect_base: false,
+                        absolute_base: false,
                         dynamic: true,
                     },
                 );
@@ -14868,6 +14871,7 @@ impl Compiler {
                             dims: Vec::new(),
                             total_elements: 0,
                             indirect_base: false,
+                            absolute_base: false,
                             dynamic: true,
                         };
                         self.symbols.insert_local_array(name, next);
@@ -15570,6 +15574,7 @@ impl Compiler {
                                 dims,
                                 total_elements: n,
                                 indirect_base: false,
+                                absolute_base: false,
                                 dynamic: false,
                             };
                             let flat = self.compute_flat_index(fb, &compiled, &arr_info);
@@ -16253,6 +16258,7 @@ impl Compiler {
                     dims,
                     total_elements: n,
                     indirect_base: false,
+                    absolute_base: false,
                     dynamic: false,
                 };
                 let flat = self.compute_flat_index(fb, &compiled, &arr_info);
@@ -16347,6 +16353,7 @@ impl Compiler {
                 dims: Vec::new(),
                 total_elements: 0,
                 indirect_base: false,
+                absolute_base: false,
                 dynamic: true,
             },
         );
@@ -16376,6 +16383,7 @@ impl Compiler {
                 dims: Vec::new(),
                 total_elements: 0,
                 indirect_base: false,
+                absolute_base: false,
                 dynamic: true,
             },
         );
@@ -16410,6 +16418,7 @@ impl Compiler {
                 dims: Vec::new(),
                 total_elements: 0,
                 indirect_base: false,
+                absolute_base: false,
                 dynamic: true,
             },
         );
@@ -16640,6 +16649,7 @@ impl Compiler {
                     dims,
                     total_elements: total,
                     indirect_base: true,
+                    absolute_base: false,
                     dynamic: false,
                 },
             );
@@ -16836,6 +16846,7 @@ impl Compiler {
                     dims,
                     total_elements: total,
                     indirect_base: false,
+                    absolute_base: false,
                     dynamic: true,
                 },
             );
@@ -16879,6 +16890,7 @@ impl Compiler {
                     dims,
                     total_elements,
                     indirect_base: false,
+                    absolute_base: false,
                     dynamic: false,
                 },
             );
@@ -16908,7 +16920,11 @@ impl Compiler {
     /// slot must be loaded before GEP; ordinary arrays GEP the alloca directly.
     fn array_base(&self, fb: &mut FunctionBuilder, info: &ArrayInfo) -> Val {
         let raw = Val::new(info.ptr_name.clone(), IrType::Ptr);
-        if info.dynamic {
+        if info.absolute_base {
+            // DIM/REDIM ... AT address: the slot holds the overlay base
+            // pointer, not a THREADED descriptor.
+            fb.load(&IrType::Ptr, &raw)
+        } else if info.dynamic {
             // ptr_name is a slot holding the runtime descriptor; the data
             // pointer may move on every realloc.
             let desc = self.dynamic_desc(fb, info);
@@ -16927,7 +16943,9 @@ impl Compiler {
     /// must be the calling thread's descriptor total, not the compile-time
     /// shape (threads may DIM different shapes).
     fn array_total(&self, fb: &mut FunctionBuilder, info: &ArrayInfo) -> Val {
-        if info.dynamic {
+        if info.absolute_base {
+            fb.const_i64(info.total_elements as i64)
+        } else if info.dynamic {
             let desc = self.dynamic_desc(fb, info);
             fb.call(&IrType::I64, "pb_dynamic_array_total", &[desc])
         } else if info.indirect_base {
@@ -16942,7 +16960,9 @@ impl Compiler {
     /// MAT, whose callers pass the live shape rather than the compile-time
     /// one for THREADED arrays.
     fn array_count(&self, fb: &mut FunctionBuilder, info: &ArrayInfo, dim: usize) -> Val {
-        if info.dynamic {
+        if info.absolute_base {
+            fb.const_i64(info.dims.get(dim - 1).map(|d| d.1).unwrap_or(0))
+        } else if info.dynamic {
             let desc = self.dynamic_desc(fb, info);
             if dim == 1 {
                 fb.call(&IrType::I64, "pb_dynamic_array_total", &[desc])
@@ -17056,6 +17076,7 @@ impl Compiler {
                     dims,
                     total_elements: total,
                     indirect_base: false,
+                    absolute_base: false,
                     dynamic: false,
                 },
             );
@@ -17237,6 +17258,7 @@ impl Compiler {
                     dims: Vec::new(),
                     total_elements: 0,
                     indirect_base: false,
+                    absolute_base: false,
                     dynamic: false,
                 },
             );
@@ -17286,7 +17308,8 @@ impl Compiler {
                     pb_type: arr_pb_type,
                     dims,
                     total_elements: total,
-                    indirect_base: true,
+                    indirect_base: false,
+                    absolute_base: true,
                     dynamic: false,
                 },
             );
@@ -17394,6 +17417,7 @@ impl Compiler {
                         dims,
                         total_elements: 0,
                         indirect_base: false,
+                        absolute_base: false,
                         dynamic: true,
                     },
                 );
@@ -17461,6 +17485,7 @@ impl Compiler {
                                     dims,
                                     total_elements: total,
                                     indirect_base: false,
+                                    absolute_base: false,
                                     dynamic: false,
                                 },
                             );
@@ -17482,6 +17507,7 @@ impl Compiler {
                             dims,
                             total_elements: total,
                             indirect_base: false,
+                            absolute_base: false,
                             dynamic: false,
                         },
                     );
@@ -17541,6 +17567,7 @@ impl Compiler {
                         dims,
                         total_elements: total,
                         indirect_base: false,
+                        absolute_base: false,
                         dynamic: false,
                     },
                 );
@@ -17624,6 +17651,7 @@ impl Compiler {
                         dims,
                         total_elements: total,
                         indirect_base: false,
+                        absolute_base: false,
                         dynamic: true,
                     },
                 );
@@ -17641,6 +17669,7 @@ impl Compiler {
                     dims,
                     total_elements: total,
                     indirect_base: false,
+                    absolute_base: false,
                     dynamic: false,
                 },
             );
@@ -28530,7 +28559,11 @@ impl Compiler {
                             IrType::Float => (4, 4),
                             IrType::I64 => (8, 1),
                             IrType::Double => (8, 2),
-                            IrType::Ptr => (8, 3),
+                            // String-array elements are pointers: 8 bytes on
+                            // x64, 4 bytes on i686.  A fixed 8 made the i686
+                            // merge sort step past the array and crash in
+                            // batch272 (`ARRAY SORT a(), COLLATE c`).
+                            IrType::Ptr => (self.array_elem_size_arch(&arr_info.elem_ir_type), 3),
                             _ => (4, 0),
                         };
                         let idx = if let Some(ix) = indices.first() {
@@ -28545,11 +28578,16 @@ impl Compiler {
                         } else {
                             fb.const_i64(0)
                         };
+                        // pb_array_sort2 takes `int descend` (i32).  Passing an
+                        // i64 here corrupted the i686 cdecl argument stack:
+                        // tag_base/collate slid by four bytes and the string
+                        // merge sort dereferenced a bogus COLLATE table
+                        // (batch272 `ARRAY SORT a(), COLLATE c`).
                         let descend = if call.args.len() > 3 {
                             let dv = self.compile_expr(fb, &call.args[3])?;
-                            self.to_i64(fb, &dv)
+                            self.to_i32(fb, &dv)
                         } else {
-                            fb.const_i64(0)
+                            fb.const_i32(0)
                         };
                         let (tag_ptr, tag_es) =
                             if let Some(Expr::FunctionCall(tn, _)) = call.args.get(2) {
@@ -34438,6 +34476,7 @@ impl Compiler {
                         dims: Vec::new(),
                         total_elements: 0,
                         indirect_base: false,
+                        absolute_base: false,
                         dynamic: true,
                     };
                     let mut compiled_indices = Vec::new();
@@ -34737,6 +34776,7 @@ impl Compiler {
                                 dims,
                                 total_elements: n,
                                 indirect_base: false,
+                                absolute_base: false,
                                 dynamic: false,
                             };
                             let flat = self.compute_flat_index(fb, &compiled, &arr_info);
@@ -40875,8 +40915,13 @@ impl Compiler {
                     (call.args.get(3), call.args.get(5), call.args.get(6))
                 {
                     let vv = self.compile_expr(fb, ve)?;
+                    // pb_array_scan's `val` is `long long` in the C ABI.
+                    // A STRING search passes a BSTR pointer here; leaving it
+                    // as `ptr` made the i686 call push four bytes, shifting
+                    // is_string/from/to/collate and returning 0 for every
+                    // string scan.  Widen the pointer explicitly to i64.
                     let v = if arr_info.elem_ir_type == IrType::Ptr {
-                        vv
+                        fb.ptrtoint64(&vv)
                     } else {
                         self.to_i64(fb, &vv)
                     };
@@ -42321,6 +42366,7 @@ impl Compiler {
                     dims,
                     total_elements: total,
                     indirect_base: false,
+                    absolute_base: false,
                     dynamic: false,
                 },
             );
@@ -42445,6 +42491,7 @@ impl Compiler {
                         dims,
                         total_elements: total,
                         indirect_base: false,
+                        absolute_base: false,
                         dynamic: false,
                     },
                 );

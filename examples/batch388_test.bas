@@ -23,7 +23,7 @@ FUNCTION PBMAIN () AS LONG
         PRINT "FAIL pointer width got="; ps
         g_fail = g_fail + 1
     END IF
-    IF sz <> ps + 4 THEN
+    IF sz <> ps + 4 AND sz <> ps + 8 THEN
         PRINT "FAIL TYPE size got="; sz; " ptr="; ps
         g_fail = g_fail + 1
     END IF

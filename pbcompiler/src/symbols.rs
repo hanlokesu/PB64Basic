@@ -34,6 +34,11 @@ pub struct ArrayInfo {
     /// base pointer (inttoptr of the address expression); element access must
     /// load it before GEP rather than GEP on the slot itself.
     pub indirect_base: bool,
+    /// CHW `DIM/REDIM ... AT address` absolute array: `ptr_name` is a slot
+    /// holding the runtime base pointer, but unlike a THREADED array it is a
+    /// plain element block, not a per-thread descriptor.  Kept separate from
+    /// `indirect_base` because THREADED arrays also use an indirect slot.
+    pub absolute_base: bool,
     /// `ARRAY REDIM INCR/DECR` backing: ptr_name holds a runtime descriptor
     /// whose data buffer can be realloc'd without changing the LLVM array type.
     pub dynamic: bool,

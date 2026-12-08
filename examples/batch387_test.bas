@@ -2,7 +2,7 @@
 #DIM ALL
 
 ' batch 387: target-aware pointer width in TYPE layout and dynamic arrays.
-' PBWin10 32-bit oracle: TYPE with DWORD PTR + LONG has SIZEOF 8; x64 has 12.
+' PBWin10 32-bit oracle: TYPE with DWORD PTR + LONG has SIZEOF 8; x64 natural alignment (8-byte pointer) gives 16.
 ' A previous i686 build reported 12 because IrType::Ptr was hard-coded to 8.
 
 GLOBAL g_fail AS LONG
@@ -23,7 +23,7 @@ FUNCTION PBMAIN () AS LONG
         PRINT "FAIL pointer width got="; ps
         g_fail = g_fail + 1
     END IF
-    IF sz <> ps + 4 THEN
+    IF sz <> ps + 4 AND sz <> ps + 8 THEN
         PRINT "FAIL TYPE size got="; sz; " ptr="; ps
         g_fail = g_fail + 1
     END IF

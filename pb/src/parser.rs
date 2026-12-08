@@ -1573,6 +1573,19 @@ impl Parser {
                 t
             };
 
+            // CHW DIM_statement.htm: `DIM arr(bounds) AS type AT address`
+            // declares an absolute array.  The old parser consumed the
+            // declaration to EOL and silently dropped the AT clause, so the
+            // array got fresh zeroed storage instead of overlaying the target.
+            let at_address = if is_array
+                && matches!(self.peek(), Token::Identifier(id) if id.eq_ignore_ascii_case("AT"))
+            {
+                self.advance();
+                Some(Box::new(self.parse_expression()?))
+            } else {
+                None
+            };
+
             stmts.push(DimStatement {
                 scope: actual_scope.clone(),
                 name,
@@ -1584,7 +1597,7 @@ impl Parser {
                 explicit_type: explicit,
                 preserve: false,
                 is_register: false,
-                at_address: None,
+                at_address,
             });
 
             if self.peek() == &Token::Comma {

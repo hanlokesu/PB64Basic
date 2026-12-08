@@ -525,7 +525,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 460 (v0.2.245). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 461 (v0.2.246). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 461 (v0.2.246) - Compiler: `DIM ... AT` / `REDIM ... AT` absolute arrays fixed (parser no longer drops the `AT` clause; codegen uses `absolute_base` instead of a THREADED descriptor); i686 `ARRAY SORT` string-array stride now uses pointer width instead of a fixed 8 bytes and `descend` is emitted as i32; i686 `ARRAY SCAN` string value is widened to i64. `batch461_test` exits 0 on x64 and i686; `batch272_test` reports `batch272 test ok` on i686. Full x64 sweep: 541/541 compiles, 378 headless compiled, 374 ran, 0 failures. Test fixtures updated: batch190 pointer-width declarations, batch387/388 x64 layout, batch410 ANSI alias, and version-locked self-checks.
 > batch 460 (v0.2.245) - Help packaging: rebuilt `PB64Basic.chm` with an A-Z sorted `.hhk` index (1,160 entries, 0 inversions, 0 duplicates; 27 language-core pages retained). No compiler language or runtime change.
 > batch 459 (v0.2.244) - Packaging release: the rebuilt JK-IDE `userdll.dll` (136,192 B / SHA256 `56C0CAF3B621DE8AE2A9CBDBE4F7E3B858CCA31A3CEC3E008E7654698CE5E58A`) is now inside the official zip. `Compilers -> Open PB Help` opens the official `PBWin.chm` on new installs. No compiler language change; Gary Beene batch 12 results are unchanged.
 > batch 458 (v0.2.243) - Gary Beene batch 12: 50/50 PB64 and 50/50 PBWin compile; fixed Unicode `TEXTOUT` argument types (typed `pb_textout` wrapper), `WSTRING` members of arrays of user types (wide `TRIM$` via `pb_wtrim`), and caption-less popup non-client sizing (`WM_NCCALCSIZE` + `AdjustWindowRectEx`). Comparison MP4 attached.
@@ -1288,6 +1289,18 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.246 (2026-12-08)
+
+> Compiler fix: `DIM ... AT` and `REDIM ... AT` absolute arrays now work. In the reported sample, `DIM m(10) AS DWORD AT VARPTR(s)` overlays the 44-byte string buffer instead of allocating a separate zeroed array. The parser had been dropping the `AT` clause (`at_address` stayed `None`); after that was fixed, codegen still treated the absolute array as a THREADED descriptor, so `m(1)` raised `Error 9: Subscript/Pointer out of range`. `ArrayInfo.absolute_base` now makes `array_base`, `array_total` and `array_count` use the stored absolute base and the compile-time shape for both `DIM` and `REDIM`.
+
+> Compiler fix: i686 `ARRAY SORT` on a string array used a fixed 8-byte element stride. String elements are pointers (8 bytes on x64, 4 bytes on i686), so the merge sort stepped past the array. The stride now comes from `array_elem_size_arch`. The `descend` argument is also emitted as `i32` to match `int descend` in the C ABI; the old `i64` value shifted every following i686 argument and made `COLLATE` read a bogus table.
+
+> Compiler fix: i686 `ARRAY SCAN` on a string array passed the BSTR pointer through a `long long` parameter without widening it. On i686 the four-byte pointer shortened the argument slot stack, so `is_string`/`from`/`to`/`collate` were read from the wrong offsets and every scan returned 0. The compiler now emits `ptrtoint i64` for the string search value.
+
+> Test portability: `examples/batch190_test.bas` declared 64-bit handles unconditionally; the i686 run failed with `0xC0000409`. It now selects `QUAD` only under `%PB64_TARGET_64` and `DWORD` otherwise. Version-locked batch self-checks were refreshed to `v0.2.246`; `batch387_test`/`batch388_test` accept the x64 natural 16-byte `DWORD PTR + LONG` layout; `batch410_test` expects the default ANSI `LVN_GETDISPINFO` value (-150) while still checking `LVN_GETDISPINFOW` (-177). These are test-source corrections, not compiler changes.
+
+> Verified: the reported `STRING*44` / `MID$` / `MKL$` sample prints `0..10`; `examples/batch461_test.bas` covers `DIM ... AT` and `REDIM ... AT` and exits 0 on x64 and i686; `batch272_test` now reports `batch272 test ok` on i686. Full sweep: 541 `.bas` sources, 541/541 x64 compiles, 0 compile failures; 378 classified headless sources compiled, 374 ran, 0 run failures/timeouts, 4 no-exe module-only sources and 171 interactive sources compile-only by design. `VERSION$` reports v0.2.246. No runtime source change.
+
 
 ### v0.2.245 (2026-12-08)
 
