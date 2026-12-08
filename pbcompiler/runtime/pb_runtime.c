@@ -668,6 +668,7 @@ __declspec(dllimport) unsigned long __stdcall SetTextColor(void* hdc, unsigned l
 __declspec(dllimport) int __stdcall SetBkMode(void* hdc, int mode);
 __declspec(dllimport) unsigned int __stdcall SetTextAlign(void* hdc, unsigned int fmode);
 __declspec(dllimport) int __stdcall TextOutA(void* hdc, int x, int y, const char* str, int count);
+__declspec(dllimport) int __stdcall TextOutW(void* hdc, int x, int y, const short* str, int count);
 
 static void pb_listbox_auto_vscroll(void* hDlg);
 
@@ -675,6 +676,17 @@ static void pb_listbox_auto_vscroll(void* hDlg);
    fresh BeginPaint DC defaults to OPAQUE (observable in 1161). */
 void pb_textout_begin(void* hdc) {
     if (hdc) SetBkMode(hdc, 1 /* TRANSPARENT */);
+}
+
+/* batch 12: the generic external-call path emitted TextOutW with every
+   argument as ptr because it did not know the declaration's x/y/count types.
+   This typed wrapper keeps the UTF-16 pointer and the integer arguments in
+   their real positions. */
+void pb_textout(void* hdc, int x, int y, const void* s, int len, int wide) {
+    if (!hdc || !s) return;
+    pb_textout_begin(hdc);
+    if (wide) TextOutW(hdc, x, y, (const short*)s, len);
+    else      TextOutA(hdc, x, y, (const char*)s, len);
 }
 
 typedef struct { int x; int y; } pb_pt;
@@ -982,6 +994,7 @@ int pb_str_cstr_len(const char* s) {
 
 /* Forward declaration: BSTR byte length (NUL-safe), defined later. */
 int pb_str_len(const char* s);
+int pb_wstr_len(const char* s);
 
 /* Public BSTR allocation wrapper ? called from LLVM IR codegen (cdecl) */
 char* pb_bstr_alloc(const char* src, unsigned int len) {
@@ -1084,6 +1097,26 @@ long long pb_bstr_instr(const char* main_s, const char* match_s, long long start
    characters; remove leading characters that occur anywhere in the list.
    has_any=0 with a match: match is a whole substring; remove leading occurrences
    of that exact substring.  Matching is case sensitive. */
+/* Wide TRIM$/LTRIM$/RTRIM$: operate on UTF-16 code units.  The ANSI
+   pb_ltrim/pb_rtrim byte scans cannot see a wide space (20 00), so a
+   WSTRING fixed field (space padded to its declared capacity) kept its
+   padding and Len() reported the capacity (batch 12 sample 0176). */
+char* pb_wtrim(const char* src, int mode) {
+    static const char empty[] = "";
+    if (!src) return pb_bstr_alloc(empty, 0);
+    const unsigned short* w = (const unsigned short*)src;
+    int n = pb_wstr_len(src);
+    int start = 0, end = n;
+    if (mode == 0 || mode == 1) {
+        while (start < end && w[start] == 0x0020) start++;
+    }
+    if (mode == 0 || mode == 2) {
+        while (end > start && w[end - 1] == 0x0020) end--;
+    }
+    return pb_bstr_alloc((const char*)(w + start),
+                         (unsigned int)((end - start) * 2));
+}
+
 char* pb_ltrim(const char* src, int has_any, const char* match) {
     static const char empty[] = "";
     if (!src) return pb_bstr_alloc(empty, 0);
@@ -20346,9 +20379,12 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
            dialog produced a 310x340 client for a requested 300x350 client
            (1554). */
         char cls[32];
+        long nstyle = GetWindowLongA(hWnd, -16);
         if (GetClassNameA(hWnd, cls, (int)sizeof(cls)) > 0
             && strcmp(cls, "PBWIN_DLG_CLASS") == 0
-            && (GetWindowLongA(hWnd, -16) & 0x00040000L) /* WS_THICKFRAME */)
+            && ((nstyle & 0x00040000L) /* WS_THICKFRAME */
+                || (!(nstyle & 0x00C00000L) /* no WS_CAPTION|WS_DLGFRAME */
+                    && !(nstyle & 0x00000080L) /* no DS_MODALFRAME */)))
             return DefWindowProcA(hWnd, Msg, wParam, lParam);
         long* r = (long*)lParam;   /* RECT: left, top, right, bottom */
         /* A dialog with a menu bar attached (MENU ATTACH / DIALOG SET MENU)
@@ -20927,21 +20963,29 @@ void* pb_window_new_dlg(const char* title, int x, int y, int w, int h,
        adds its height to the non-client area, exactly as PBWin does
        (1554: PBWin outer 389/client 330, PB64 was outer 379/client 330). */
     int fx = 6, fy = 29;
-    if (dwStyle & 0x00040000u /* WS_THICKFRAME */) {
+    /* batch 12: a caption-less popup has no thin caption band.  PBWin oracle
+       for Dialog New Pixels 200x200 + WS_POPUP|WS_VISIBLE is outer=client
+       (0x0), and WS_POPUP|WS_THICKFRAME is 14x14 - not the 6x29 thin frame
+       or the 16x39 caption frame.  Keep PBWin's DLU thin-frame quirk for
+       captioned dialogs, but ask Windows for the real frame whenever the
+       style has no caption at all. */
+    int no_caption = !(dwStyle & 0x00C00000u /* WS_CAPTION|WS_DLGFRAME */)
+                     && !(dwStyle & 0x00000080u /* DS_MODALFRAME */);
+    if ((dwStyle & 0x00040000u /* WS_THICKFRAME */) || no_caption) {
         pb_rect_t rc;
         rc.left = 0; rc.top = 0; rc.right = cw; rc.bottom = ch;
-        /* Windows adds WS_BORDER|WS_DLGFRAME to a WS_THICKFRAME window even
-           when the caller omitted WS_CAPTION.  AdjustWindowRectEx on the raw
-           style therefore misses the caption band (14x14 instead of PBWin's
-           16x39).  Gary Beene 0898: PBWin outer 161x89 / client 145x50,
-           PB64 was 159x64 / client 143x25. */
-        AdjustWindowRectEx(&rc, dwStyle | 0x00C00000u /* WS_CAPTION */, 0, dwEx);
+        AdjustWindowRectEx(&rc, dwStyle, 0, dwEx);
         fx = (rc.right - rc.left) - cw;
         fy = (rc.bottom - rc.top) - ch;
+        if (fx < 0) fx = 0;
+        if (fy < 0) fy = 0;
     }
     void* hwnd = CreateWindowExA(dwEx, "PBWIN_DLG_CLASS", title, dwStyle,
         px, py, cw + (add_frame ? fx : 0), ch + (add_frame ? fy : 0),
         0, 0, GetModuleHandleA(0), 0);
+    { FILE* fp = fopen("C:\\Users\\HANLO\\AppData\\Local\\Temp\\pbgeom.log", "a");
+      if (fp) { fprintf(fp, "new title=%s style=%08lX ex=%08lX req=%dx%d frame=%dx%d hwnd=%p\n",
+                        title, dwStyle, dwEx, cw, ch, fx, fy, hwnd); fclose(fp); } }
     if (hwnd) {
 
         pb_live_dialogs++;
@@ -23704,6 +23748,10 @@ void pb_dialog_get_size(void* hDlg, long* pw, long* ph) {
  * examples/batch175_test.bas asserts the position survives the resize. */
 void pb_dialog_set_size(void* hDlg, long long w, long long h) {
     int dx, dy;
+    { pb_rect_t cr; cr.right=0; cr.bottom=0; GetClientRect(hDlg, &cr);
+      FILE* fp = fopen("C:\\Users\\HANLO\\AppData\\Local\\Temp\\pbgeom.log", "a");
+      if (fp) { fprintf(fp, "setsize hwnd=%p req=%lldx%lld pixels=%d client_before=%dx%d\n",
+                        hDlg, w, h, pb_dlg_info_is_pixels(hDlg), cr.right, cr.bottom); fclose(fp); } }
     if (pb_dlg_info_is_pixels(hDlg)) {
         SetWindowPos(hDlg, 0, 0, 0, (int)w, (int)h,
                      0x0002u | 0x0004u /* SWP_NOMOVE | SWP_NOZORDER */);

@@ -3535,6 +3535,8 @@ impl Compiler {
             false,
         );
         // LTRIM$: (src, has_any, match) -> trimmed BSTR; empty match = spaces.
+        self.module
+            .declare_function("pb_wtrim", &IrType::Ptr, &[IrType::Ptr, IrType::I32], false);
         self.module.declare_function(
             "pb_ltrim",
             &IrType::Ptr,
@@ -6698,6 +6700,19 @@ impl Compiler {
             .declare_function("pb_graphic_window_end", &IrType::I32, &[IrType::Ptr], false);
         self.module
             .declare_function("pb_textout_begin", &IrType::Void, &[IrType::Ptr], false);
+        self.module.declare_function(
+            "pb_textout",
+            &IrType::Void,
+            &[
+                IrType::Ptr,
+                IrType::I32,
+                IrType::I32,
+                IrType::Ptr,
+                IrType::I32,
+                IrType::I32,
+            ],
+            false,
+        );
         // batch 368 - the TXT pseudo-object runtime
         self.module.declare_function(
             "pb_txt_window",
@@ -14574,7 +14589,20 @@ impl Compiler {
                     args.first()
                         .map(|a| self.expr_is_wstring(a))
                         .unwrap_or(false)
-                } else if n == "MID$" || n == "LEFT$" || n == "RIGHT$" {
+                } else if n == "MID$"
+                    || n == "LEFT$"
+                    || n == "RIGHT$"
+                    || n == "TRIM$"
+                    || n == "LTRIM$"
+                    || n == "RTRIM$"
+                    || n == "TRIM"
+                    || n == "LTRIM"
+                    || n == "RTRIM"
+                    || n == "UCASE$"
+                    || n == "LCASE$"
+                    || n == "UCASE"
+                    || n == "LCASE"
+                {
                     args.first()
                         .map(|a| self.expr_is_wstring(a))
                         .unwrap_or(false)
@@ -15738,6 +15766,21 @@ impl Compiler {
                     }
                 } else {
                     None
+                }
+            }
+            // `s(i).field` where s() is an array of a user TYPE: the array
+            // element type is the struct shape, not a scalar.  Without this
+            // expr_pb_type(TypeMember) cannot see that the field is a
+            // WSTRING, so Trim$/assignment treated it as ANSI (batch 12
+            // sample 0176).
+            Expr::ArrayAccess(name, _) => match self.array_elem_pb_type(name)? {
+                PbType::UserDefined(t) => Some(normalize_name(&t)),
+                _ => None,
+            },
+            Expr::FunctionCall(name, idxs) if !idxs.is_empty() => {
+                match self.array_elem_pb_type(name)? {
+                    PbType::UserDefined(t) => Some(normalize_name(&t)),
+                    _ => None,
                 }
             }
             _ => None,
@@ -17806,18 +17849,45 @@ impl Compiler {
         Ok(())
     }
 
+    fn compile_textout_args(
+        &mut self,
+        fb: &mut FunctionBuilder,
+        args: &[Expr],
+        force_wide: bool,
+    ) -> PbResult<()> {
+        if args.len() < 4 {
+            return Ok(());
+        }
+        let dc0 = self.compile_expr(fb, &args[0])?;
+        let dc = self.value_as_ptr(fb, &dc0);
+        let x0 = self.compile_expr(fb, &args[1])?;
+        let x = self.to_i32(fb, &x0);
+        let y0 = self.compile_expr(fb, &args[2])?;
+        let y = self.to_i32(fb, &y0);
+        let wide = force_wide || self.expr_is_wstring(&args[3]);
+        let s0 = self.compile_expr(fb, &args[3])?;
+        let s = self.value_as_ptr(fb, &s0);
+        let len = if args.len() >= 5 {
+            let l0 = self.compile_expr(fb, &args[4])?;
+            self.to_i32(fb, &l0)
+        } else {
+            fb.const_i32(-1)
+        };
+        let wv = fb.const_i32(if wide { 1 } else { 0 });
+        fb.call_void("pb_textout", &[dc, x, y, s, len, wv]);
+        Ok(())
+    }
+
     fn compile_call_stmt(&mut self, fb: &mut FunctionBuilder, call: &CallStmt) -> PbResult<()> {
         let name = normalize_name(&call.name);
 
-        // PBWin's built-in TEXTOUT statement draws transparently (1161); the
-        // raw GDI entry points (TextOutA/TextOutW) inherit the DC's opaque
-        // background mode.  Only the statement form gets the override.
-        if name.as_str() == "TEXTOUT" {
-            if let Some(a0) = call.args.first() {
-                let dc = self.compile_expr(fb, a0)?;
-                let dc = self.convert_value(fb, &dc, &IrType::Ptr, &PbType::Dword);
-                fb.call_void("pb_textout_begin", &[dc]);
-            }
+        // PBWin's built-in TEXTOUT statement draws transparently.  Route it
+        // through the typed runtime wrapper: the generic external-call path
+        // emitted TextOutW with every argument as ptr (batch 12 sample 0176),
+        // which drew stretched garbage for %Unicode=1.
+        if (name.as_str() == "TEXTOUT" || name.as_str() == "TEXTOUTW") && call.args.len() >= 4 {
+            self.compile_textout_args(fb, &call.args, name.as_str() == "TEXTOUTW")?;
+            return Ok(());
         }
 
         // System statement-builtins
@@ -34038,6 +34108,10 @@ impl Compiler {
             }
             Expr::FunctionCall(name, args) => {
                 let raw_upper = name.to_uppercase();
+                if raw_upper == "TEXTOUT" || raw_upper == "TEXTOUTW" {
+                    self.compile_textout_args(fb, args, raw_upper == "TEXTOUTW")?;
+                    return Ok(fb.const_i32(0));
+                }
                 if raw_upper == "DIR$TO" {
                     return self.compile_dir_to(fb, args);
                 }
@@ -41449,6 +41523,7 @@ impl Compiler {
     fn builtin_ltrim(&mut self, fb: &mut FunctionBuilder, args: &[Expr]) -> PbResult<Val> {
         // CHW LTRIM_function.htm: LTRIM$(MainString [, [ANY] MatchString]).
         // The parser turns ANY into a StringLit("__ANY__") sentinel.
+        let wide_src = self.expr_is_wstring(&args[0]);
         let mut has_any = false;
         let mut match_expr: Option<&Expr> = None;
         for (idx, e) in args.iter().enumerate() {
@@ -41464,6 +41539,10 @@ impl Compiler {
             match_expr = Some(e);
         }
         let src = self.compile_expr(fb, &args[0])?;
+        if wide_src && !has_any && match_expr.is_none() {
+            let mode = fb.const_i32(1);
+            return Ok(fb.call(&IrType::Ptr, "pb_wtrim", &[src, mode]));
+        }
         let any_i32 = fb.const_i32(if has_any { 1 } else { 0 });
         let match_ptr = match match_expr {
             Some(me) => self.compile_expr(fb, me)?,
@@ -41474,6 +41553,7 @@ impl Compiler {
 
     fn builtin_rtrim(&mut self, fb: &mut FunctionBuilder, args: &[Expr]) -> PbResult<Val> {
         // CHW RTRIM_function.htm: RTRIM$(MainString [, [ANY] MatchString]).
+        let wide_src = self.expr_is_wstring(&args[0]);
         let mut has_any = false;
         let mut match_expr: Option<&Expr> = None;
         for (idx, e) in args.iter().enumerate() {
@@ -41489,6 +41569,10 @@ impl Compiler {
             match_expr = Some(e);
         }
         let src = self.compile_expr(fb, &args[0])?;
+        if wide_src && !has_any && match_expr.is_none() {
+            let mode = fb.const_i32(2);
+            return Ok(fb.call(&IrType::Ptr, "pb_wtrim", &[src, mode]));
+        }
         let any_i32 = fb.const_i32(if has_any { 1 } else { 0 });
         let match_ptr = match match_expr {
             Some(me) => self.compile_expr(fb, me)?,
@@ -41501,6 +41585,7 @@ impl Compiler {
         // CHW TRIM_function.htm: two signatures.
         //   TRIM$(OldString$ [, [ANY] CharsToTrim$])
         //   TRIM$(NumrExpr [, Digits&])
+        let wide_src = self.expr_is_wstring(&args[0]);
         let first = self.compile_expr(fb, &args[0])?;
         if first.ty == IrType::Ptr {
             // String form: parse the ANY sentinel and optional match.
@@ -41517,6 +41602,10 @@ impl Compiler {
                     }
                 }
                 match_expr = Some(e);
+            }
+            if wide_src && !has_any && match_expr.is_none() {
+                let mode = fb.const_i32(0);
+                return Ok(fb.call(&IrType::Ptr, "pb_wtrim", &[first, mode]));
             }
             let any_i32 = fb.const_i32(if has_any { 1 } else { 0 });
             let match_ptr = match match_expr {
