@@ -22,9 +22,9 @@ FUNCTION PBMAIN() AS LONG
     NEXT
 
     ' Official IF_statement.htm shorthand: IF EOF(1) GOTO GotFile.
-    OPEN "batch462_empty.txt" FOR OUTPUT AS #1
+    OPEN ENVIRON$("TEMP") + "\batch462_empty.txt" FOR OUTPUT AS #1
     CLOSE #1
-    OPEN "batch462_empty.txt" FOR INPUT AS #1
+    OPEN ENVIRON$("TEMP") + "\batch462_empty.txt" FOR INPUT AS #1
     IF EOF(1) GOTO GotFile
     PRINT "GOTO branch: NOT TAKEN"
     GOTO AfterGoto
