@@ -15294,7 +15294,14 @@ impl Parser {
                                 continue;
                             } else if wu == "CALL" || wu == "USING" {
                                 self.advance();
-                                call_expr = self.parse_expression()?;
+                                let ce = self.parse_expression()?;
+                                // Bare `CALL CmpLen` parses as Variable; the
+                                // codegen custom-sort path expects a
+                                // FunctionCall so it can resolve the routine.
+                                call_expr = match ce {
+                                    Expr::Variable(n) => Expr::FunctionCall(n, Vec::new()),
+                                    other => other,
+                                };
                                 continue;
                             }
                         }

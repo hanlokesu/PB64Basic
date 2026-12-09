@@ -25,8 +25,11 @@
    - If `examples\win32api.inc` is the empty compatibility stub, its ported
      `Win32Api.pb64.inc` copy is removed and the ported source is pointed back
      at `Win32Api.inc`, so the real PB/Win header is not shadowed.
-   - Relative `#LINK` / `OBJEXTERN` paths in the ported copy are rewritten to
-     absolute paths beside the original source.
+   - Relative `#LINK` / `OBJEXTERN` / file-backed `#RESOURCE` paths in the
+     ported copy are rewritten to absolute paths beside the original source.
+     `#RESOURCE STRING, id, "text"` is literal text, not a file path, and is
+     left unchanged; rewriting it broke `RESOURCE$(STRING, 1)` in
+     `batch329_test`.
 6. Adds the installed PB/Win include directory (`PBWIN_INC`,
    `C:\PBWin10\WINAPI`, then `WINAPI` beside the compiler or wrapper) ahead of
    the source directory, unless the caller already supplied `--include-dir`.

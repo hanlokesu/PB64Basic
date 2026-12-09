@@ -23,6 +23,7 @@
    resolver is declared here because TOOLBAR SET IMAGELIST appears earlier in
    the file than the image-list implementation. */
 static void* pb_il_get(long long h);
+static long long pb_il_put(void* himl);
 static void* pb_font_slot_get(long long h);
 #include <stdlib.h>
 #include <string.h>
@@ -3974,6 +3975,133 @@ void pb_parse_array(const char* str, const char* delim, int mode,
     }
 }
 #undef PB_STORE_FIELD
+
+/* ============================================================
+ * PARSE into a fixed-length-string array (STRING*N / ASCIIZ*N).
+ *
+ * pb_parse_array stores a BSTR pointer in every destination slot, which is
+ * correct for `DIM s() AS STRING` but corrupts a byte-overlay array such as
+ * Gary Beene 0196's
+ *   DIM v(SIZEOF(udt)) AS STRING*1 AT VARPTR(udt.name)
+ *   PARSE GetRecord(), v(), CHR$(255)
+ * There each slot is exactly one byte, so writing an 8-byte pointer
+ * overwrites the UDT and the next field write faults.  This variant copies
+ * the field bytes directly into the slot, truncating to elem_size and
+ * zero-padding the remainder, matching PowerBASIC's fixed-string assignment.
+ * ============================================================ */
+void pb_parse_array_fixed(const char* str, const char* delim, int mode,
+                          char* target, int capacity, int elem_size) {
+    if (target == NULL || capacity <= 0 || elem_size <= 0) return;
+    if (str == NULL) str = "";
+    if (delim == NULL) delim = "";
+
+    int filled = 0;
+
+    #define PB_STORE_FIXED(fs, fe) do {                                    \
+        if (filled < capacity) {                                           \
+            char* slot = target + (size_t)filled * (size_t)elem_size;      \
+            size_t flen = (size_t)((fe) - (fs));                           \
+            if (flen > (size_t)elem_size) flen = (size_t)elem_size;        \
+            memset(slot, 0, (size_t)elem_size);                            \
+            if (flen) memcpy(slot, (fs), flen);                            \
+            filled++;                                                      \
+        }                                                                  \
+    } while (0)
+
+    if (mode == 2) {
+        const char* p = str;
+        while (*p != '\0') {
+            const unsigned char* q = (const unsigned char*)p;
+            unsigned int flen = (unsigned int)(
+                (unsigned char)q[0] | ((unsigned char)q[1] << 8));
+            q += 2;
+            if (flen == 65535) {
+                flen = (unsigned int)(
+                    (unsigned char)q[0] | ((unsigned char)q[1] << 8)
+                    | ((unsigned char)q[2] << 16) | ((unsigned char)q[3] << 24));
+                q += 4;
+            }
+            PB_STORE_FIXED((const char*)q, (const char*)q + flen);
+            p = (const char*)(q + flen);
+            if (filled >= capacity) break;
+        }
+        return;
+    }
+
+    if (mode == 3 || (mode == 0 && delim[0] == '\0')) {
+        const char* p = str;
+        while (1) {
+            const char* q = p;
+            while (*q == ' ') q++;
+            if (*q == '"') {
+                q++;
+                char* buf = (char*)malloc(strlen(q) + 1);
+                int n = 0;
+                while (*q != '\0') {
+                    if (*q == '"') {
+                        if (*(q + 1) == '"') { buf[n++] = '"'; q += 2; continue; }
+                        q++;
+                        break;
+                    }
+                    buf[n++] = *q++;
+                }
+                PB_STORE_FIXED(buf, buf + n);
+                free(buf);
+                while (*q != '\0' && *q != ',') q++;
+                if (*q == ',') {
+                    p = q + 1;
+                    if (filled >= capacity) break;
+                } else {
+                    break;
+                }
+            } else {
+                const char* start = p;
+                const char* e = p;
+                while (*e != '\0' && *e != ',') e++;
+                const char* ts = start;
+                const char* te = e;
+                while (ts < e && *ts == ' ') ts++;
+                while (te > ts && *(te - 1) == ' ') te--;
+                PB_STORE_FIXED(ts, te);
+                if (*e == ',') {
+                    p = e + 1;
+                    if (filled >= capacity) break;
+                } else {
+                    break;
+                }
+            }
+        }
+        return;
+    }
+
+    int delim_len = (int)strlen(delim);
+    const char* p = str;
+    while (1) {
+        const char* fs = p;
+        int found = 0;
+        while (*p != '\0') {
+            int hit = 0;
+            if (mode == 1) {
+                for (int i = 0; i < delim_len; i++) {
+                    if (*p == delim[i]) { hit = 1; break; }
+                }
+            } else if (strncmp(p, delim, delim_len) == 0) {
+                hit = 1;
+            }
+            if (hit) { found = 1; break; }
+            p++;
+        }
+        PB_STORE_FIXED(fs, p);
+        if (!found) break;
+        p += (mode == 1) ? 1 : delim_len;
+        if (filled >= capacity) break;
+        if (*p == '\0') {
+            PB_STORE_FIXED(p, p);
+            break;
+        }
+    }
+    #undef PB_STORE_FIXED
+}
 
 /* ============================================================
  * REPLACE ? Replace all occurrences of old_str with new_str in target
@@ -13527,6 +13655,13 @@ __declspec(dllimport) long __stdcall CallWindowProcA(long, void*, unsigned int, 
 #define PB_CTL_LP long
 #define PB_CTL_PROC_ARG long
 #endif
+/* PBWin sources store the value returned by SETWINDOWLONG in a LONG, which
+   cannot hold a 64-bit window-procedure address.  Return a small synthetic
+   reference instead and resolve it in CALLWINDOWPROC; x86 uses the real
+   address unchanged because LONG is already pointer-sized there. */
+long long pb_set_window_proc(void* h, long long newproc);
+long long pb_call_window_proc(long long ref, void* h, unsigned int msg,
+                              PB_CTL_WP wp, PB_CTL_LP lp);
 __declspec(dllimport) int __stdcall ValidateRect(void* hWnd, const void* lpRect);
 __declspec(dllimport) void* __stdcall CreateCompatibleDC(void* hdc);
 __declspec(dllimport) void* __stdcall CreateCompatibleBitmap(void* hdc, int cx, int cy);
@@ -13561,7 +13696,15 @@ static void pb_graphic_resize_ctl(PbGrCtlBuf* c, int nw, int nh) {
     rc[10] = (unsigned char)((nw >> 16) & 255); rc[11] = (unsigned char)((nw >> 24) & 255);
     rc[12] = (unsigned char)(nh & 255);         rc[13] = (unsigned char)((nh >> 8) & 255);
     rc[14] = (unsigned char)((nh >> 16) & 255); rc[15] = (unsigned char)((nh >> 24) & 255);
-    void* br = CreateSolidBrush((unsigned long)GetSysColor(15 /* COLOR_3DFACE */));
+    unsigned long fill = (unsigned long)GetSysColor(15 /* COLOR_3DFACE */);
+    /* GRAPHIC CLEAR paints the control's retained canvas with the last
+       GRAPHIC COLOR background.  A later WM_SIZE must extend that colour into
+       the new area instead of resetting it to the dialog face: 0990 clears a
+       10x10 placeholder with %rgb_LightGray, then ResizeWindow grows it to the
+       full client, and every pixel outside the old 10x10 corner turned 240. */
+    if (g_gr_ctl_hwnd == c->hwnd && (int)g_gr_back != -2 && (int)g_gr_back != -1)
+        fill = (unsigned long)g_gr_back;
+    void* br = CreateSolidBrush(fill);
     if (br) { FillRect(ndc, (const void*)rc, br); DeleteObject(br); }
     int cw = c->w < nw ? c->w : nw;
     int ch = c->h < nh ? c->h : nh;
@@ -13741,6 +13884,7 @@ int pb_graphic_get_scrolltext(void) {
     return g_gr_scrolltext;
 }
 
+static void pb_graphic_present_ctl(void);
 int pb_graphic_imagelist(int x, int y, long long hl, int index, int overlay, int style) {
     if (!g_gr_dc) return 0;
     if (!hl) return 0;
@@ -13749,6 +13893,15 @@ int pb_graphic_imagelist(int x, int y, long long hl, int index, int overlay, int
        GRAPHIC IMAGELIST blank (0301 control 130); resolve it through the same
        table the IMAGELIST statements use. */
     void* himl = pb_il_get(hl);
+    if (!himl && hl > 4096) {
+        /* A toolbar/ListView can hand the program a real HIMAGELIST (1029's
+           TB_GETIMAGELIST).  The synthetic 1..PB_IL_MAX table cannot hold it,
+           so accept the raw handle once it proves to be a live image list and
+           register it for later IMAGELIST statements. */
+        himl = (void*)(size_t)hl;
+        if (ImageList_GetImageCount(himl) <= 0) return 0;
+        (void)pb_il_put(himl);
+    }
     if (!himl) return 0;
     int n = ImageList_GetImageCount(himl);
     if (index < 1 || index > n) return 0;
@@ -13756,6 +13909,7 @@ int pb_graphic_imagelist(int x, int y, long long hl, int index, int overlay, int
         return 0;
     if (overlay >= 1 && overlay <= n)
         ImageList_Draw(himl, overlay - 1, g_gr_dc, x, y, (unsigned int)style);
+    pb_graphic_present_ctl();
     return 1;
 }
 
@@ -14062,6 +14216,14 @@ int pb_graphic_stretch(long long hb, int id, int x1, int y1, int x2, int y2,
     unsigned long rop = mix ? (unsigned long)mix : PB_B182_SRCCOPY;
     int sw = x2 - x1;
     int sh = y2 - y1;
+    /* PBWin treats both source and destination endpoints as inclusive.  A
+       160x120 bitmap copied with (0,0)-(159,119) must sample all 160x120
+       pixels; using 159x119 clipped one row/column and shifted the resample
+       phase (0944). */
+    if (!is_ctl) {
+        if (sw > 0) sw++;
+        if (sh > 0) sh++;
+    }
     int shrink = (x4 - x3) < sw && (y4 - y3) < sh;
     int edge = (is_ctl && shrink) ? 2 : 0;
     /* PBWin clamps a shrinking STRETCH source rectangle to the control's
@@ -14078,6 +14240,13 @@ int pb_graphic_stretch(long long hb, int id, int x1, int y1, int x2, int y2,
     }
     int dw = x4 - x3;
     int dh = y4 - y3;
+    /* PBWin's GRAPHIC STRETCH uses inclusive endpoints.  A bitmap source
+       with (0,0)-(239,179) must cover 240x180 pixels, not 239x179; 0944
+       exposed this as a one-pixel white strip on the right/bottom. */
+    if (!is_ctl) {
+        if (dw > 0) dw++;
+        if (dh > 0) dh++;
+    }
     /* PBWin's GRAPHIC STRETCH treats the second destination point as an
        inclusive coordinate: a (0,0)-(50,50) request covers 49x49 pixels.
        0301 control 310 exposed this as one extra image row and column on the
@@ -14095,6 +14264,7 @@ int pb_graphic_stretch(long long hb, int id, int x1, int y1, int x2, int y2,
         if (cache_old) SelectObject(cache_dc, cache_old);
         DeleteDC(cache_dc);
     }
+    if (ok) pb_graphic_present_ctl();
     return ok ? 1 : 0;
 }
 
@@ -14987,6 +15157,7 @@ int pb_graphic_circle(int x, int y, int r, unsigned long col) {
     int rc = Ellipse(g_gr_dc, x - r, y - r, x + r, y + r);
     SelectObject(g_gr_dc, GetStockObject(0)); /* NULL_PEN */
     DeleteObject(pen);
+    if (rc) pb_graphic_present_ctl();
     return rc;
 }
 int pb_graphic_polygon(long* pts, int count, unsigned long col) {
@@ -14996,6 +15167,7 @@ int pb_graphic_polygon(long* pts, int count, unsigned long col) {
     int rc = Polygon(g_gr_dc, (const long*)pts, count);
     SelectObject(g_gr_dc, GetStockObject(0));
     DeleteObject(pen);
+    if (rc) pb_graphic_present_ctl();
     return rc;
 }
 /* CHW GRAPHIC POLYGON/POLYLINE points form: a LONG vertex count followed by
@@ -15036,6 +15208,7 @@ int pb_graphic_polygon_udt(const void* udt, unsigned long edge, long fill, int f
     SelectObject(g_gr_dc, GetStockObject(5));
     DeleteObject(pen);
     if (brush) DeleteObject(brush);
+    if (rc) pb_graphic_present_ctl();
     return rc;
 }
 int pb_graphic_polyline_udt(const void* udt, unsigned long edge) {
@@ -15404,6 +15577,7 @@ int pb_graphic_line(int x1, int y1, int x2, int y2, int color) {
     int ok = LineTo(g_gr_dc, x2, y2);
     SelectObject(g_gr_dc, old);
     if (pen) DeleteObject(pen);
+    if (ok) pb_graphic_present_ctl();
     return ok ? 1 : 0;
 }
 
@@ -15467,6 +15641,7 @@ int pb_graphic_box(int x1, int y1, int x2, int y2, int color, int fillcolor, int
     SelectObject(g_gr_dc, oldb);
     if (pen) DeleteObject(pen);
     if (br && br != GetStockObject(5)) DeleteObject(br);
+    if (ok) pb_graphic_present_ctl();
     return ok ? 1 : 0;
 }
 int pb_graphic_ellipse(int x1, int y1, int x2, int y2, int color, int fillcolor, int fillstyle, int corner) {
@@ -15486,6 +15661,7 @@ int pb_graphic_ellipse(int x1, int y1, int x2, int y2, int color, int fillcolor,
     SelectObject(g_gr_dc, oldb);
     if (pen) DeleteObject(pen);
     if (br && br != GetStockObject(5)) DeleteObject(br);
+    if (ok) pb_graphic_present_ctl();
     return ok ? 1 : 0;
 }
 
@@ -15515,6 +15691,7 @@ int pb_graphic_arc(int x1, int y1, int x2, int y2, double start, double end, int
     int ok = Arc(g_gr_dc, x1, y1, x2, y2, sx, sy, ex, ey);
     SelectObject(g_gr_dc, old);
     if (pen) DeleteObject(pen);
+    if (ok) pb_graphic_present_ctl();
     return ok ? 1 : 0;
 }
 int pb_graphic_pie(int x1, int y1, int x2, int y2, double start, double end, int color, int fillcolor, int fillstyle) {
@@ -15532,6 +15709,7 @@ int pb_graphic_pie(int x1, int y1, int x2, int y2, double start, double end, int
     SelectObject(g_gr_dc, oldb);
     if (pen) DeleteObject(pen);
     if (fillstyle && br) DeleteObject(br);
+    if (ok) pb_graphic_present_ctl();
     return ok ? 1 : 0;
 }
 int pb_graphic_polyline(long* pts, int npts, int color) {
@@ -15541,6 +15719,7 @@ int pb_graphic_polyline(long* pts, int npts, int color) {
     int ok = Polyline(g_gr_dc, (const void*)pts, npts);
     SelectObject(g_gr_dc, old);
     if (pen) DeleteObject(pen);
+    if (ok) pb_graphic_present_ctl();
     return ok ? 1 : 0;
 }
 int pb_graphic_paint(int x, int y, int fillcolor, int border, int fillstyle) {
@@ -15551,6 +15730,7 @@ int pb_graphic_paint(int x, int y, int fillcolor, int border, int fillstyle) {
     int ok = FloodFill(g_gr_dc, x, y, (unsigned long)(unsigned int)border);
     SelectObject(g_gr_dc, oldb);
     if (br) DeleteObject(br);
+    if (ok) pb_graphic_present_ctl();
     return ok ? 1 : 0;
 }
 
@@ -15578,6 +15758,17 @@ int pb_graphic_attach(long long h) {
     g_gr_bmp = (void*)(intptr_t)h;
     g_gr_ctl_redraw = 0;
     g_gr_virtual_w = g_gr_virtual_h = 0;
+    /* A bitmap attach must drop the previously selected control, otherwise
+       GRAPHIC GET CANVAS keeps reporting the old control's client size.  0944
+       attached a 160x120 bitmap after a 200x150 graphic control and got
+       198x148 back, so the resize maths used the control size as the image
+       size and never scaled the bitmap. */
+    g_gr_ctl_hwnd = 0;
+    g_gr_ctl_dc = 0;
+    g_gr_ctl_bmp = 0;
+    g_gr_ctl_w = g_gr_ctl_h = 0;
+    g_gr_dc_win = 0;
+    g_gr_last_ctl = 0;
     if (!g_gr_bmp) return 0;
     g_gr_dc = CreateCompatibleDC(0);
     if (!g_gr_dc) return 0;
@@ -19626,6 +19817,32 @@ char* pb_join(char* base, long long count, const char* delim) {
         }
     }
 
+    return result;
+}
+
+/* JOIN$ for an array of fixed-length strings (STRING*N / ASCIIZ*N).
+   Those arrays store N inline bytes per element, not BSTR pointers, so
+   pb_join's `char**` walk would dereference byte patterns as addresses
+   (batch13 0196's `JOIN$(S(), CHR$(255))` crashed in the CRT).  Each element
+   contributes its full declared N bytes; the sample uses STRING*1, where
+   that is exactly the raw byte the UDT overlay needs. */
+char* pb_join_fixed(char* base, long long count, int elem_size, const char* delim) {
+    if (count <= 0 || elem_size <= 0) return SysAllocStringByteLen("", 0);
+    size_t dlen = delim ? strlen(delim) : 0;
+    size_t total = (size_t)count * (size_t)elem_size;
+    if (count > 1) total += (size_t)(count - 1) * dlen;
+
+    char* result = SysAllocStringByteLen(NULL, (unsigned int)total);
+    if (!result) return SysAllocStringByteLen("", 0);
+    char* p = result;
+    for (long long i = 0; i < count; i++) {
+        memcpy(p, base + (size_t)i * (size_t)elem_size, (size_t)elem_size);
+        p += elem_size;
+        if (i < count - 1 && dlen) {
+            memcpy(p, delim, dlen);
+            p += dlen;
+        }
+    }
     return result;
 }
 
@@ -23810,6 +24027,40 @@ __declspec(dllimport) long __stdcall SetWindowLongA(void*, int, long);
 static long long pb_set_winlong(void* h, int idx, long long v) { return (long long)SetWindowLongA(h, idx, (long)v); }
 #endif
 
+#define PB_WNDPROC_MAX 256
+static void* g_pb_wndprocs[PB_WNDPROC_MAX];
+static int g_pb_wndproc_used[PB_WNDPROC_MAX];
+long long pb_set_window_proc(void* h, long long newproc) {
+#if defined(_WIN64)
+    void* old = (void*)(size_t)pb_set_winlong(h, -4 /* GWL_WNDPROC */, newproc);
+    if (!old) return 0;
+    for (int i = 0; i < PB_WNDPROC_MAX; i++) {
+        if (!g_pb_wndproc_used[i]) {
+            g_pb_wndprocs[i] = old;
+            g_pb_wndproc_used[i] = 1;
+            return (long long)(i + 1);
+        }
+    }
+    return 0;
+#else
+    return pb_set_winlong(h, -4, newproc);
+#endif
+}
+long long pb_call_window_proc(long long ref, void* h, unsigned int msg,
+                              PB_CTL_WP wp, PB_CTL_LP lp) {
+    void* proc = 0;
+#if defined(_WIN64)
+    if (ref > 0 && ref <= PB_WNDPROC_MAX && g_pb_wndproc_used[ref - 1])
+        proc = g_pb_wndprocs[ref - 1];
+    else
+        proc = (void*)(size_t)ref;
+#else
+    proc = (void*)(size_t)ref;
+#endif
+    if (!proc) return 0;
+    return (long long)CallWindowProcA((PB_CTL_PROC_ARG)(size_t)proc, h, msg, wp, lp);
+}
+
 /* --- WINDOW GET/SET (CHW WINDOW_GET/SET statements) ------------------
    Exported wrappers over the width-portable helpers above. The GWL index
    selects the field: STYLE=-16, EXSTYLE=-20, ID=-12, USERDATA=-21. */
@@ -24891,6 +25142,7 @@ typedef struct {
    0xFFFFFFFFFFFF0000 - a zero-extended 0xFFFF0000 would not match. */
 #define PB_TVI_ROOT ((void*)(long long)(-0x10000))  /* -65536  */
 #define PB_TVI_LAST ((void*)(long long)(-2))        /* 0xFFFFFFFE TVI_LAST */
+#define PB_TVI_FIRST ((void*)(long long)(-1))       /* 0xFFFFFFFF TVI_FIRST */
 
 /* PowerBASIC declares TREEVIEW item handles as DWORD (32-bit), and PBWin's
    HTREEITEM values fit that width.  A Win32 x64 HTREEITEM is a real pointer,
@@ -24910,12 +25162,21 @@ static void  pb_tv_forget_tree(void* tree);
    passes the documented 0xFFFF0000 / 0xFFFFFFFE literals is mapped too. */
 static void* pb_tv_parent(void* v) {
     unsigned long long u = (unsigned long long)v;
-    if (u == 0ULL || u == 0xFFFF0000ULL) return PB_TVI_ROOT;
+    if (u == 0ULL || u == 0xFFFF0000ULL || u == 0xFFFFFFFFFFFF0000ULL)
+        return PB_TVI_ROOT;
     return v;
 }
 static void* pb_tv_after(void* v) {
     unsigned long long u = (unsigned long long)v;
-    if (u == 0ULL || u == 0xFFFFFFFEULL) return PB_TVI_LAST;
+    /* commctrl.inc spells TVI_LAST as &HFFFF0002, TVI_FIRST as &HFFFF0001.
+       A DWORD PB variable holding them sign-extends to ...FFFF0002 on x64,
+       which is not the native (HTREEITEM)-2 / -1.  0129 passed TVI_LAST and
+       the tree silently lost its "c:\" root while appending children after
+       an invalid handle. */
+    if (u == 0ULL || u == 0xFFFFFFFEULL || u == 0xFFFF0002ULL
+        || u == 0xFFFFFFFFFFFF0002ULL) return PB_TVI_LAST;
+    if (u == 0xFFFFFFFDULL || u == 0xFFFF0001ULL
+        || u == 0xFFFFFFFFFFFF0001ULL) return PB_TVI_FIRST;
     return v;
 }
 
@@ -24961,33 +25222,58 @@ static void pb_tv_forget_tree(void* tree) {
 /* A TREEVIEW notification carries raw HTREEITEM pointers.  PB code stores
    them in DWORD fields, so hand the callback a private copy with itemOld /
    itemNew replaced by tokens.  Only NM_TREEVIEW-shaped notifications are
-   copied; custom-draw and disp-info have different layouts. */
+   copied; custom-draw and disp-info have different layouts.
+
+   PowerBASIC lays out a TYPE with 4-byte packing: NMTREEVIEWW is 148 bytes
+   and itemOld/itemNew sit at +28/+84, while the native x64 structure is 152
+   bytes with +32/+88.  A raw pointer handed to PB therefore made
+   N.ItemNew.hItem read itemOld.lParam (0) - 0129's TVN_ITEMEXPANDING
+   handler received a NULL item and DisplayChildren deleted the root.
+   Build a PB-layout copy and tokenize the handles in that layout. */
 #if defined(_WIN64)
-#define PB_NMTV_ITEMOLD 32
-#define PB_NMTV_ITEMNEW 40
+#define PB_NMTV_ITEMOLD 28
+#define PB_NMTV_ITEMNEW 84
+#define PB_NMTV_SIZE    148
+#define PB_NMTV_NATIVE_ITEMOLD 32
+#define PB_NMTV_NATIVE_ITEMNEW 88
+#define PB_NMTV_NATIVE_PT      144
 #else
 #define PB_NMTV_ITEMOLD 16
-#define PB_NMTV_ITEMNEW 20
+#define PB_NMTV_ITEMNEW 56
+#define PB_NMTV_SIZE    104
 #endif
 static void* pb_tv_notify_copy(void* from, void* lparam, unsigned int code) {
     char cls[32];
     if (!from || !lparam) return lparam;
-    if (!(code == 0xFFFFFE6Bu /* TVN_ITEMEXPANDING */
-          || code == 0xFFFFFE6Au /* TVN_ITEMEXPANDED */
-          || code == 0xFFFFFE6Fu /* TVN_SELCHANGING */
-          || code == 0xFFFFFE6Eu /* TVN_SELCHANGED */))
+    if (!(code == 0xFFFFFE6Bu /* TVN_ITEMEXPANDINGA */
+          || code == 0xFFFFFE6Au /* TVN_ITEMEXPANDEDA */
+          || code == 0xFFFFFE6Fu /* TVN_SELCHANGINGA */
+          || code == 0xFFFFFE6Eu /* TVN_SELCHANGEDA */
+          || code == 0xFFFFFE3Au /* TVN_ITEMEXPANDINGW (-454) */
+          || code == 0xFFFFFE39u /* TVN_ITEMEXPANDEDW  (-455) */
+          || code == 0xFFFFFE3Eu /* TVN_SELCHANGINGW  (-450) */
+          || code == 0xFFFFFE3Du /* TVN_SELCHANGEDW   (-451) */))
         return lparam;
     cls[0] = 0;
     if (GetClassNameA(from, cls, (int)sizeof(cls)) <= 0) return lparam;
     if (strcmp(cls, "SysTreeView32") != 0) return lparam;
-    static unsigned char copy[64];
+    static unsigned char copy[PB_NMTV_SIZE];
     memset(copy, 0, sizeof(copy));
-    memcpy(copy, lparam, sizeof(copy));
+#if defined(_WIN64)
+    memcpy(copy, lparam, 28);                                  /* NMHDR+action */
+    memcpy(copy + PB_NMTV_ITEMOLD,
+           (char*)lparam + PB_NMTV_NATIVE_ITEMOLD, 56);        /* itemOld */
+    memcpy(copy + PB_NMTV_ITEMNEW,
+           (char*)lparam + PB_NMTV_NATIVE_ITEMNEW, 56);        /* itemNew */
+    memcpy(copy + 140, (char*)lparam + PB_NMTV_NATIVE_PT, 8);  /* ptDrag */
+#else
+    memcpy(copy, lparam, PB_NMTV_SIZE);
+#endif
     {
-        void* old = *(void**)(void*)(copy + PB_NMTV_ITEMOLD);
-        void* newv = *(void**)(void*)(copy + PB_NMTV_ITEMNEW);
-        *(void**)(void*)(copy + PB_NMTV_ITEMOLD) = pb_tv_token_for(from, old);
-        *(void**)(void*)(copy + PB_NMTV_ITEMNEW) = pb_tv_token_for(from, newv);
+        void* old = *(void**)(void*)(copy + PB_NMTV_ITEMOLD + 8);
+        void* newv = *(void**)(void*)(copy + PB_NMTV_ITEMNEW + 8);
+        *(void**)(void*)(copy + PB_NMTV_ITEMOLD + 8) = pb_tv_token_for(from, old);
+        *(void**)(void*)(copy + PB_NMTV_ITEMNEW + 8) = pb_tv_token_for(from, newv);
     }
     return copy;
 }
@@ -25111,6 +25397,7 @@ typedef struct { void* hwnd; void* hwndInsertAfter; int x, y, cx, cy;
 static int pb_header_height(void* hh) {
     void* font = (void*)(intptr_t)SendMessageA(hh, 0x0031 /* WM_GETFONT */, 0, 0);
     int height = 20;
+    int filterbar = (GetWindowLongA(hh, -16 /* GWL_STYLE */) & 0x0100 /* HDS_FILTERBAR */) != 0;
     void* dc = GetDC(hh);
     if (dc) {
         void* old = 0;
@@ -25122,9 +25409,13 @@ static int pb_header_height(void* hh) {
         if (GetTextMetricsA(dc, tm)) {
             int tmh = *(int*)tm;
             /* PBWin10's header is one text line plus its border: 20px for
-               Tahoma 12 at the sample DPI. */
-            if (tmh + 6 > height) height = tmh + 6;
-            if (height > 40) height = 40;
+               Tahoma 12 at the sample DPI.  HDS_FILTERBAR adds a second edit
+               row: 0521's MS Sans Serif 8 header is 17px plain and 35px with
+               the filter bar, so double the band plus one separator. */
+            height = tmh + 6;
+            if (filterbar) height = height * 2 + 1;
+            if (height > 80) height = 80;
+            if (height < 20) height = 20;
         }
         if (old) SelectObject(dc, old);
         ReleaseDC(hh, dc);
@@ -25137,6 +25428,30 @@ static long long __stdcall pb_header_font_subproc(void* h, unsigned int msg,
                                                   unsigned long long wp, long long lp,
                                                   unsigned long long id, unsigned long long ref) {
     (void)id;
+    if (msg == 0x007D /* WM_STYLECHANGED */) {
+        /* 0521 toggles HDS_FILTERBAR through SetWindowLong after the
+           ListView is created.  comctl32 does not grow the header band
+           itself, so the second (filter edit) row overlapped the items.
+           Re-apply the font-derived height once the new style is live. */
+        long long sr = DefSubclassProc(h, msg, wp, lp);
+        pb_rect_t rc;
+        if (GetWindowRect(h, &rc))
+            SetWindowPos(h, 0, 0, 0, rc.right - rc.left, pb_header_height(h),
+                         0x0002u /* SWP_NOMOVE */ | 0x0004u /* SWP_NOZORDER */ |
+                         0x0010u /* SWP_NOACTIVATE */);
+        if (ref) {
+            void* lv = (void*)(size_t)ref;
+            pb_rect_t lr;
+            if (GetWindowRect(lv, &lr)) {
+                int w = lr.right - lr.left, ht = lr.bottom - lr.top;
+                SetWindowPos(lv, 0, 0, 0, w + 1, ht,
+                             0x0002u | 0x0004u | 0x0010u);
+                SetWindowPos(lv, 0, 0, 0, w, ht,
+                             0x0002u | 0x0004u | 0x0010u);
+            }
+        }
+        return sr;
+    }
     if (msg == 0x0030 /* WM_SETFONT */) {
         void* lv = ref ? (void*)(size_t)ref : 0;
         int forwarded = lv &&
@@ -25442,6 +25757,12 @@ void* pb_control_add_graphic(void* parent, long id, const char* text,
     if (h) {
         SendMessageA(h, 0x0030, (unsigned long long)(size_t)pb_dialog_font_for(parent), 1);
         g_gr_last_ctl = h;
+        /* CHW control_add_graphic.htm: "if there is no selected graphic target
+           at the time of creation, the new Graphic Control is automatically
+           attached and selected."  1016 draws GRAPHIC LINE without an explicit
+           GRAPHIC ATTACH; without this the whole colour wheel was a no-op. */
+        if (!g_gr_dc && !g_gr_dc_win && !g_gr_bmp)
+            pb_graphic_attach_ctl(parent, id, 0);
     }
     return h;
 }
@@ -27683,7 +28004,6 @@ long long pb_treeview_get_attr(void* hDlg, long id, void* hItem, int which) {
                 ? 0 : (pb_lparam_t)pb_tv_real_of(hItem));
         return (long long)(intptr_t)pb_tv_token_for(h, r);
     }
-
     memset(&it, 0, sizeof(it));
     it.hItem = pb_tv_real_of(hItem);
     switch (which) {
@@ -27722,6 +28042,11 @@ void pb_treeview_set_attr(void* hDlg, long id, void* hItem, int which,
         SendMessageA(h, PB_TVM_EXPAND,
                      flag ? PB_TVE_EXPAND : PB_TVE_COLLAPSE,
                      (pb_lparam_t)pb_tv_real_of(hItem));
+        if (flag)
+            SendMessageA(h, 0x1114 /* TVM_ENSUREVISIBLE */, 0,
+                         (pb_lparam_t)pb_tv_real_of(hItem));
+        if (flag)
+            SendMessageA(h, 0x0115 /* WM_VSCROLL */, 6 /* SB_TOP */, 0);
         return;
     }
     memset(&it, 0, sizeof(it));

@@ -532,6 +532,13 @@ fn absolutize_link_paths(ported: &Path, source_dir: &Path) -> Result<(), String>
     for line in data.split_inclusive(|b| *b == b'\n') {
         let start = line.iter().position(|b| !b.is_ascii_whitespace()).unwrap_or(0);
         let head = line[start..].to_ascii_lowercase();
+        if head.starts_with(b"#resource") && resource_is_string(line) {
+            // `#RESOURCE STRING, id, "text"` embeds literal text, not a file
+            // path.  Prefixing the source directory here changed the resource
+            // value and broke batch329_test's RESOURCE$(STRING, 1) assertion.
+            out.extend_from_slice(line);
+            continue;
+        }
         if head.starts_with(b"#link")
             || head.starts_with(b"objextern")
             || head.starts_with(b"#resource")
@@ -559,6 +566,20 @@ fn absolutize_link_paths(ported: &Path, source_dir: &Path) -> Result<(), String>
         println!("[CHK_CONSOLE] resolved relative #LINK/OBJEXTERN/#RESOURCE paths against the source directory");
     }
     Ok(())
+}
+
+fn resource_is_string(line: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(line);
+    let trimmed = text.trim_start();
+    let Some(rest) = trimmed.get("#resource".len()..) else {
+        return false;
+    };
+    let first = rest
+        .trim_start()
+        .split(|c: char| c == ',' || c.is_ascii_whitespace())
+        .next()
+        .unwrap_or("");
+    first.eq_ignore_ascii_case("STRING")
 }
 
 fn find_byte(data: &[u8], needle: u8) -> Option<usize> {

@@ -1,0 +1,939 @@
+examples dir : C:\Users\HANLO\Doubao\chats\2026-09-05\new-chat\powerbasilisk_test\pbsrc\examples
+total .bas   : 546
+headless     : 381   (safe to run)
+interactive  : 165   (COMPILE ONLY - never run in a loop)
+
+--- headless (runnable) ---
+  Batch316_Menu_Test.bas
+  _b255_showstate_probe.bas
+  _b256b2_probe.bas
+  _b256b_probe.bas
+  arg_trunc_test.bas
+  arraysort_test.bas
+  audit_control_flow.bas
+  b307_bloat.bas
+  b307_comm_err.bas
+  b307_decl_trunc.bas
+  b307_flat_probe.bas
+  b307_mdarr2_probe.bas
+  b357_dialog_semantics.bas
+  b358_probe_bits.bas
+  b358_probe_cset.bas
+  b358_probe_equates.bas
+  b358_probe_variant.bas
+  batch006_test.bas
+  batch007_test.bas
+  batch008_test.bas
+  batch009_test.bas
+  batch010_test.bas
+  batch011_test.bas
+  batch012_test.bas
+  batch013_test.bas
+  batch013a_test.bas
+  batch015_test.bas
+  batch016_test.bas
+  batch017_test.bas
+  batch023_test.bas
+  batch026_test.bas
+  batch028_test.bas
+  batch029_test.bas
+  batch029_x86_test.bas
+  batch030_test.bas
+  batch032_test.bas
+  batch033_test.bas
+  batch034_test.bas
+  batch036_test.bas
+  batch038_test.bas
+  batch039_test.bas
+  batch040_test.bas
+  batch041_test.bas
+  batch042_test.bas
+  batch043_test.bas
+  batch044_test.bas
+  batch045_test.bas
+  batch047_test.bas
+  batch050_test.bas
+  batch062_test.bas
+  batch067_test.bas
+  batch068_test.bas
+  batch069_test.bas
+  batch070_test.bas
+  batch071_test.bas
+  batch072_test.bas
+  batch073_test.bas
+  batch074_test.bas
+  batch076_test.bas
+  batch077_test.bas
+  batch078_test.bas
+  batch082_test.bas
+  batch083_test.bas
+  batch084_test.bas
+  batch089_test.bas
+  batch097_test.bas
+  batch098_test.bas
+  batch100_test.bas
+  batch101_test.bas
+  batch102_test.bas
+  batch103_test.bas
+  batch105_test.bas
+  batch108_test.bas
+  batch116_test.bas
+  batch160_test.bas
+  batch161_test.bas
+  batch162_test.bas
+  batch163_test.bas
+  batch164_test.bas
+  batch166_test.bas
+  batch167_test.bas
+  batch168_test.bas
+  batch169_test.bas
+  batch170_listview_full.bas
+  batch171_test.bas
+  batch172_test.bas
+  batch173_test.bas
+  batch174_test.bas
+  batch175_test.bas
+  batch176_test.bas
+  batch177_test.bas
+  batch178_test.bas
+  batch179_test.bas
+  batch180_test.bas
+  batch181_test.bas
+  batch182_test.bas
+  batch184_test.bas
+  batch186_test.bas
+  batch187_test.bas
+  batch188_test.bas
+  batch189_test.bas
+  batch190_test.bas
+  batch191_test.bas
+  batch192_test.bas
+  batch193_test.bas
+  batch194_test.bas
+  batch195_test.bas
+  batch196_test.bas
+  batch199c_witness.bas
+  batch201_globalmem_trace_test.bas
+  batch203_udp_loopback_test.bas
+  batch205_tcp_loopback_test.bas
+  batch206_comm_error_loud_test.bas
+  batch207_err_observability_test.bas
+  batch208_test.bas
+  batch211_test.bas
+  batch213_test.bas
+  batch215_test.bas
+  batch218_test.bas
+  batch219_test.bas
+  batch224_test.bas
+  batch225_test.bas
+  batch226_test.bas
+  batch227_test.bas
+  batch228_test.bas
+  batch229_test.bas
+  batch230_test.bas
+  batch231_test.bas
+  batch232_test.bas
+  batch233_test.bas
+  batch234_test.bas
+  batch235_test.bas
+  batch237_test.bas
+  batch239_test.bas
+  batch240_test.bas
+  batch241_test.bas
+  batch242_test.bas
+  batch243_test.bas
+  batch244_test.bas
+  batch245_test.bas
+  batch246_mb_test.bas
+  batch247_dialog_verbs.bas
+  batch248_combobox_full.bas
+  batch249_control_add_full.bas
+  batch249_test.bas
+  batch251_test.bas
+  batch252_test.bas
+  batch253_test.bas
+  batch254_test.bas
+  batch255_test.bas
+  batch256A_test.bas
+  batch256B_test.bas
+  batch256C_test.bas
+  batch257_test.bas
+  batch258_test.bas
+  batch258c_test.bas
+  batch258d_test.bas
+  batch258e_test.bas
+  batch259_test.bas
+  batch260_link_test.bas
+  batch260b_test.bas
+  batch261_cbnm_test.bas
+  batch262_clip_fallback_test.bas
+  batch263_test.bas
+  batch264_test.bas
+  batch265_test.bas
+  batch267_test.bas
+  batch268_test.bas
+  batch269_test.bas
+  batch271_test.bas
+  batch272_test.bas
+  batch273_test.bas
+  batch274_test.bas
+  batch275_test.bas
+  batch277_conversion.bas
+  batch277_conversion_host.bas
+  batch277_host_nodeclare.bas
+  batch277_lib.bas
+  batch278_nested_test.bas
+  batch278_test.bas
+  batch278b_test.bas
+  batch279_test.bas
+  batch280_test.bas
+  batch281_wstr_probe.bas
+  batch281_wstr_probe2.bas
+  batch283_mk_test.bas
+  batch283e_test.bas
+  batch284_semi.bas
+  batch284_test.bas
+  batch285_asm_cpuid_test.bas
+  batch285_asm_math_test.bas
+  batch285_asm_simd_test.bas
+  batch289_bound_test.bas
+  batch289_clsid_test.bas
+  batch289_loop_test.bas
+  batch292_cb6_test.bas
+  batch293_progid_test.bas
+  batch294_objactive_test.bas
+  batch295_variant_test.bas
+  batch296_foreach_test.bas
+  batch297_pblibmain_test.bas
+  batch297_winmain_test.bas
+  batch297b_bool_test.bas
+  batch298_prop_test.bas
+  batch300_test.bas
+  batch301_test.bas
+  batch302f2_test.bas
+  batch302f_test.bas
+  batch302o_test.bas
+  batch303v_test.bas
+  batch304_test.bas
+  batch305_test.bas
+  batch305b_test.bas
+  batch306_test.bas
+  batch307_clip_test.bas
+  batch307_test.bas
+  batch309_test.bas
+  batch310_console_test.bas
+  batch310_test.bas
+  batch311_test.bas
+  batch312_test.bas
+  batch313_test.bas
+  batch314_test.bas
+  batch316_Menu_Test - Copy.bas
+  batch316_mat_test.bas
+  batch316_misc_test.bas
+  batch316_mk_test.bas
+  batch316_test.bas
+  batch317_no_test.bas
+  batch318_test.bas
+  batch319_test.bas
+  batch320_test.bas
+  batch321_test.bas
+  batch322_test.bas
+  batch323_test.bas
+  batch324_test.bas
+  batch325_test.bas
+  batch326_test.bas
+  batch327_test.bas
+  batch329_test.bas
+  batch330_test.bas
+  batch332_test.bas
+  batch333_test.bas
+  batch334_test.bas
+  batch335_test.bas
+  batch336_test.bas
+  batch337_test.bas
+  batch339_test.bas
+  batch340_test.bas
+  batch342_test.bas
+  batch343_test.bas
+  batch344_test.bas
+  batch347_test.bas
+  batch348_test.bas
+  batch349_test.bas
+  batch350_test.bas
+  batch351_test.bas
+  batch352_test.bas
+  batch353_test.bas
+  batch355_test.bas
+  batch357_test.bas
+  batch358_test.bas
+  batch359_field_test.bas
+  batch360_test.bas
+  batch361_test.bas
+  batch362_test.bas
+  batch364_test.bas
+  batch366_test.bas
+  batch367_test.bas
+  batch369_test.bas
+  batch370_test.bas
+  batch371_test.bas
+  batch373_test.bas
+  batch374_test.bas
+  batch375_test.bas
+  batch378_exact.bas
+  batch378_handle.bas
+  batch378_lprint.bas
+  batch378_newend.bas
+  batch378_page_bounds.bas
+  batch378_redim.bas
+  batch378_remarks.bas
+  batch378_scroll4.bas
+  batch378_view.bas
+  batch379_ansi_eof.bas
+  batch379_lineinput_array.bas
+  batch379_test.bas
+  batch379_wide_seek.bas
+  batch379_wstring_array.bas
+  batch380_test.bas
+  batch381_test.bas
+  batch382_open_var.bas
+  batch384_test.bas
+  batch385_test.bas
+  batch386_test.bas
+  batch387_test.bas
+  batch388_test.bas
+  batch389_test.bas
+  batch390_test.bas
+  batch391_test.bas
+  batch392_test.bas
+  batch393_test.bas
+  batch394_test.bas
+  batch395_test.bas
+  batch396_graphic_probe.bas
+  batch397_test.bas
+  batch398_test.bas
+  batch399_test.bas
+  batch401_export.bas
+  batch401_test.bas
+  batch402_test.bas
+  batch403_gdi_lifecycle.bas
+  batch403_gdi_semantics.bas
+  batch403_get_boundary.bas
+  batch403_graphic_udt_test.bas
+  batch403_precedence.bas
+  batch403_test.bas
+  batch404_test.bas
+  batch404_user_point.bas
+  batch405_decl_test.bas
+  batch405_graphic_box.bas
+  batch405_prefix_test.bas
+  batch405_test.bas
+  batch406_test.bas
+  batch407_test.bas
+  batch408_test.bas
+  batch409_test.bas
+  batch410_test.bas
+  batch412_test.bas
+  batch413_test.bas
+  batch414_test.bas
+  batch415_test.bas
+  batch421_ext_test.bas
+  batch424_ext_thread_test.bas
+  batch426_array_static_test.bas
+  batch428_pointer_arith.bas
+  batch430_static_ptr_array.bas
+  batch432_test.bas
+  batch433_auto_ptr_return.bas
+  batch434_macro_temp_handle.bas
+  batch435_test.bas
+  batch436_test.bas
+  batch438_test.bas
+  batch439_test.bas
+  batch440_test.bas
+  batch441_test.bas
+  batch442_test.bas
+  batch443_test.bas
+  batch444_test.bas
+  batch445_test.bas
+  batch446_test.bas
+  batch447_test.bas
+  batch448_test.bas
+  batch449_test.bas
+  batch450_test.bas
+  batch451_test.bas
+  batch452_test.bas
+  batch453_test.bas
+  batch454_test.bas
+  batch455_test.bas
+  batch456_test.bas
+  batch457_test.bas
+  batch458_test.bas
+  batch459_test.bas
+  batch460_test.bas
+  batch461_test.bas
+  batch462_test.bas
+  batch463_test.bas
+  batch465_test.bas
+  binary_test.bas
+  cflow_test.bas
+  elseif_test.bas
+  equate_demo.bas
+  err_demo.bas
+  getput_test.bas
+  hex_test.bas
+  parse_test.bas
+  parse_test2.bas
+  redim_test.bas
+  tcp_echo_client.bas
+  tiny_check.bas
+
+compiler     : .\CHK_CONSOLE.EXE
+runtime obj  : .\pb_runtime_x64.obj
+selected     : 544   (of which runnable: 0)
+
+example                                        comp   run    note
+Batch316_Menu_Test.bas                         ok     skip   SKIP-INTERACTIVE (not selected)
+_b255_showstate_probe.bas                      ok     skip   SKIP-INTERACTIVE (not selected)
+_b256b2_probe.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+_b256b_probe.bas                               ok     skip   SKIP-INTERACTIVE (not selected)
+arg_trunc_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+arraysort_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+audit_control_flow.bas                         ok     skip   SKIP-INTERACTIVE (not selected)
+b307_bloat.bas                                 ok     skip   SKIP-INTERACTIVE (not selected)
+b307_comm_err.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+b307_decl_trunc.bas                            ok     skip   SKIP-INTERACTIVE (not selected)
+b307_flat_probe.bas                            ok     skip   SKIP-INTERACTIVE (not selected)
+b307_mdarr2_probe.bas                          ok     skip   SKIP-INTERACTIVE (not selected)
+b357_dialog_semantics.bas                      ok     skip   SKIP-INTERACTIVE (not selected)
+b358_probe_bits.bas                            ok     skip   SKIP-INTERACTIVE (not selected)
+b358_probe_cset.bas                            ok     skip   SKIP-INTERACTIVE (not selected)
+b358_probe_equates.bas                         ok     skip   SKIP-INTERACTIVE (not selected)
+b358_probe_fmt.bas                             ok     skip   SKIP-INTERACTIVE (LINE INPUT #)
+b358_probe_semantics.bas                       ok     skip   SKIP-INTERACTIVE (LINE INPUT #)
+b358_probe_variant.bas                         ok     skip   SKIP-INTERACTIVE (not selected)
+batch001_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$,LINE INPUT #)
+batch002_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$,LINE INPUT #)
+batch003_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch004_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch005_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch006_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch007_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch008_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch009_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch010_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch011_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch012_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch013_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch013a_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch014_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch015_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch016_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch017_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch018_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch019_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch020_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch021_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch022_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$,LINE INPUT #)
+batch023_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch024_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch025_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch026_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch027_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch028_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch029_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch029_x86_test.bas                          ok     skip   SKIP-INTERACTIVE (not selected)
+batch030_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch031_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch032_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch033_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch034_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch035_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch036_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch037_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch038_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch039_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch040_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch041_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch042_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch043_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch044_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch045_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch046_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch047_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch048_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch049_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch050_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch051_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch052_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch053_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch054_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch055_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch056_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch057_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch058_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch059_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch060_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch061_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch062_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch063_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch064_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch065_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch066_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch067_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch068_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch069_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch070_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch071_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch072_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch073_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch074_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch075_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch076_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch077_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch078_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch079_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch080_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch081_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$,INPUT)
+batch082_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch083_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch084_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch085_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch086_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch087_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch088_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch089_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch090_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch091_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch092_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch093_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch094_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch095_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch096_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch097_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch098_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch099_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch100_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch101_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch102_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch103_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch104_test.bas                              ok     skip   SKIP-INTERACTIVE (INPUT,LINE INPUT #)
+batch105_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch106_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch107_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch108_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch116_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch118_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$,DISPLAY)
+batch119_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch121_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch122_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch128_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch130_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch131_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch132_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch133_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch134_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch135_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch136_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch137_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch138_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch139_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX,MESSAGE LOOP)
+batch140_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch141_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch142_all_gui.bas                           ok     skip   SKIP-INTERACTIVE (MSGBOX,MESSAGE LOOP)
+batch143_gui.bas                               ok     skip   SKIP-INTERACTIVE (MESSAGE LOOP)
+batch144_dialog.bas                            ok     skip   SKIP-INTERACTIVE (DIALOG SHOW MODAL)
+batch145_menu.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX,DIALOG SHOW MODAL)
+batch146_frame_option.bas                      ok     skip   SKIP-INTERACTIVE (MSGBOX,DIALOG SHOW MODAL)
+batch147_gui_demo.bas                          ok     skip   SKIP-INTERACTIVE (MSGBOX,DIALOG SHOW MODAL)
+batch147_progressbar.bas                       ok     skip   SKIP-INTERACTIVE (MSGBOX,DIALOG SHOW MODAL)
+batch148_combobox.bas                          ok     skip   SKIP-INTERACTIVE (DIALOG SHOW MODAL)
+batch149_dialog.bas                            ok     skip   SKIP-INTERACTIVE (DIALOG SHOW MODAL)
+batch149_dialogtext.bas                        ok     skip   SKIP-INTERACTIVE (DIALOG SHOW MODAL)
+batch150_gettext.bas                           ok     skip   SKIP-INTERACTIVE (MSGBOX,DIALOG SHOW MODAL)
+batch150_scrollbar.bas                         ok     skip   SKIP-INTERACTIVE (MSGBOX,DIALOG SHOW MODAL)
+batch150_simple.bas                            ok     skip   SKIP-INTERACTIVE (MSGBOX,DIALOG SHOW MODAL)
+batch151_controlsettext.bas                    ok     skip   SKIP-INTERACTIVE (DIALOG SHOW MODAL)
+batch151_textbox_test.bas                      ok     skip   SKIP-INTERACTIVE (MSGBOX,DIALOG SHOW MODAL)
+batch152_controlstate.bas                      ok     skip   SKIP-INTERACTIVE (DIALOG SHOW MODAL)
+batch153_editbox_test.bas                      ok     skip   SKIP-INTERACTIVE (DIALOG SHOW MODAL)
+batch153_gettext.bas                           ok     skip   SKIP-INTERACTIVE (MSGBOX,DIALOG SHOW MODAL)
+batch154_checkbox.bas                          ok     skip   SKIP-INTERACTIVE (MSGBOX,DIALOG SHOW MODAL)
+batch155_redraw.bas                            ok     skip   SKIP-INTERACTIVE (MSGBOX,DIALOG SHOW MODAL)
+batch156_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch158_listview_treeview.bas                 ok     skip   SKIP-INTERACTIVE (MSGBOX,DIALOG SHOW MODAL)
+batch160_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch161_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch162_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch163_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch164_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch165_test.bas                              ok     skip   SKIP-INTERACTIVE (DOEVENTS)
+batch166_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch167_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch168_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch169_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch170_listview_full.bas                     ok     skip   SKIP-INTERACTIVE (not selected)
+batch171_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch172_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch173_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch174_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch175_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch176_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch177_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch178_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch179_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch180_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch181_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch182_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch183_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch184_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch185_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$,GRAPHIC INKEY,GRAPHIC LINE INPUT,GRAPHIC WAITKEY)
+batch186_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch187_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch188_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch189_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch190_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch191_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch192_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch193_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch194_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch195_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch196_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch197_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch198_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch199c_witness.bas                          ok     skip   SKIP-INTERACTIVE (not selected)
+batch200_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch201_globalmem_trace_test.bas              ok     skip   SKIP-INTERACTIVE (not selected)
+batch202_thread_create_test.bas                ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch203_udp_loopback_test.bas                 ok     skip   SKIP-INTERACTIVE (not selected)
+batch204_thread_status_test.bas                ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch205_tcp_loopback_test.bas                 ok     skip   SKIP-INTERACTIVE (not selected)
+batch206_comm_error_loud_test.bas              ok     skip   SKIP-INTERACTIVE (not selected)
+batch207_err_observability_test.bas            ok     skip   SKIP-INTERACTIVE (not selected)
+batch208_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch209_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch210_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch211_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch212_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch213_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch214_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch214b_toplevel_method.bas                  ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch215_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch216_method_fields.bas                     ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch217_method_call.bas                       ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch218_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch219_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch220_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch221_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch222_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch223_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch224_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch225_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch226_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch227_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch228_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch229_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch230_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch231_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch232_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch233_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch234_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch235_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch236_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch237_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch238_test.bas                              ok     skip   SKIP-INTERACTIVE (DIALOG SHOW MODAL)
+batch239_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch240_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch241_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch242_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch243_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch244_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch245_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch246_mb_test.bas                           ok     skip   SKIP-INTERACTIVE (not selected)
+batch247_dialog_verbs.bas                      ok     skip   SKIP-INTERACTIVE (not selected)
+batch248_combobox_full.bas                     ok     skip   SKIP-INTERACTIVE (not selected)
+batch249_control_add_full.bas                  ok     skip   SKIP-INTERACTIVE (not selected)
+batch249_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch250_test.bas                              ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch251_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch252_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch253_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch254_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch255_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch256A_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch256B_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch256C_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch257_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch258_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch258c_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch258d_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch258e_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch259_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch260_link_test.bas                         ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch260b_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch261_cbnm_test.bas                         ok     skip   SKIP-INTERACTIVE (not selected)
+batch262_clip_fallback_test.bas                ok     skip   SKIP-INTERACTIVE (not selected)
+batch263_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch264_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch265_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch266_cbnm_click.bas                        ok     skip   SKIP-INTERACTIVE (DIALOG SHOW MODAL)
+batch267_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch268_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch269_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch270_test.bas                              ok     skip   SKIP-INTERACTIVE (LINE INPUT #)
+batch271_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch272_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch273_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch274_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch275_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch276_MyDLL.bas                             ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch276_testDLL.bas                           ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch277_conversion.bas                        ok     skip   SKIP-INTERACTIVE (not selected)
+batch277_conversion_host.bas                   ok     skip   SKIP-INTERACTIVE (not selected)
+batch277_host_nodeclare.bas                    ok     skip   SKIP-INTERACTIVE (not selected)
+batch277_lib.bas                               ok     skip   SKIP-INTERACTIVE (not selected)
+batch278_nested_test.bas                       ok     skip   SKIP-INTERACTIVE (not selected)
+batch278_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch278b_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch279_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch280_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch281_wstr_probe.bas                        ok     skip   SKIP-INTERACTIVE (not selected)
+batch281_wstr_probe2.bas                       ok     skip   SKIP-INTERACTIVE (not selected)
+batch283_mk_test.bas                           ok     skip   SKIP-INTERACTIVE (not selected)
+batch283e_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch284_semi.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch284_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch285_asm_cpuid_test.bas                    ok     skip   SKIP-INTERACTIVE (not selected)
+batch285_asm_math_test.bas                     ok     skip   SKIP-INTERACTIVE (not selected)
+batch285_asm_simd_test.bas                     ok     skip   SKIP-INTERACTIVE (not selected)
+batch286_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch289_bound_test.bas                        ok     skip   SKIP-INTERACTIVE (not selected)
+batch289_clsid_test.bas                        ok     skip   SKIP-INTERACTIVE (not selected)
+batch289_loop_test.bas                         ok     skip   SKIP-INTERACTIVE (not selected)
+batch292_cb6_test.bas                          ok     skip   SKIP-INTERACTIVE (not selected)
+batch293_progid_test.bas                       ok     skip   SKIP-INTERACTIVE (not selected)
+batch294_objactive_test.bas                    ok     skip   SKIP-INTERACTIVE (not selected)
+batch295_variant_test.bas                      ok     skip   SKIP-INTERACTIVE (not selected)
+batch296_foreach_test.bas                      ok     skip   SKIP-INTERACTIVE (not selected)
+batch297_pblibmain_test.bas                    ok     skip   SKIP-INTERACTIVE (not selected)
+batch297_winmain_test.bas                      ok     skip   SKIP-INTERACTIVE (not selected)
+batch297b_bool_test.bas                        ok     skip   SKIP-INTERACTIVE (not selected)
+batch298_prop_test.bas                         ok     skip   SKIP-INTERACTIVE (not selected)
+batch299_guid_test.bas                         ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch300_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch300_variantstr_test.bas                   ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch301_me_test.bas                           ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch301_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch302_meta_test.bas                         ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch302f2_test.bas                            ok     skip   SKIP-INTERACTIVE (not selected)
+batch302f_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch302o_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch303f_test.bas                             ok     skip   SKIP-INTERACTIVE (INPUT,LINE INPUT #)
+batch303v_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch304_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch305_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch305b_test.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch306_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch307_clip_test.bas                         ok     skip   SKIP-INTERACTIVE (not selected)
+batch307_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch308_test.bas                              ok     skip   SKIP-INTERACTIVE (INPUT)
+batch309_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch310_console_test.bas                      ok     skip   SKIP-INTERACTIVE (not selected)
+batch310_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch311_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch312_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch313_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch314_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch316_Menu_Test - Copy.bas                  ok     skip   SKIP-INTERACTIVE (not selected)
+batch316_mat_test.bas                          ok     skip   SKIP-INTERACTIVE (not selected)
+batch316_misc_test.bas                         ok     skip   SKIP-INTERACTIVE (not selected)
+batch316_mk_test.bas                           ok     skip   SKIP-INTERACTIVE (not selected)
+batch316_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch317_no_test.bas                           ok     skip   SKIP-INTERACTIVE (not selected)
+batch318_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch319_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch320_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch321_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch322_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch323_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch324_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch325_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch326_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch327_test - Copy.bas                       ok     skip   SKIP-INTERACTIVE (MSGBOX)
+batch327_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch329_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch330_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch332_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch333_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch334_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch335_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch336_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch337_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch338_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch339_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch340_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch342_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch343_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch344_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch347_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch348_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch349_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch350_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch351_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch352_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch353_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch355_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch357_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch358_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch359_field_test.bas                        ok     skip   SKIP-INTERACTIVE (not selected)
+batch359_test.bas                              ok     skip   SKIP-INTERACTIVE (LINE INPUT #)
+batch360_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch361_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch362_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch363_test.bas                              ok     skip   SKIP-INTERACTIVE (INPUT,LINE INPUT #)
+batch364_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch365_test.bas                              ok     skip   SKIP-INTERACTIVE (LINE INPUT #)
+batch366_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch367_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch368_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+batch369_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch370_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch371_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch373_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch374_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch375_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch376_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$,CON.INPUT,CON.FOCUS)
+batch377_test.bas                              ok     skip   SKIP-INTERACTIVE (WAITKEY$,INPUT,CON.INPUT,CON.STDIN.LINE,CON.FOCUS)
+batch378_exact.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch378_handle.bas                            ok     skip   SKIP-INTERACTIVE (not selected)
+batch378_input.bas                             ok     skip   SKIP-INTERACTIVE (WAITKEY$,CON.INPUT)
+batch378_input_redirect.bas                    ok     skip   SKIP-INTERACTIVE (CON.INPUT)
+batch378_lprint.bas                            ok     skip   SKIP-INTERACTIVE (LINE INPUT #)
+batch378_newend.bas                            ok     skip   SKIP-INTERACTIVE (not selected)
+batch378_page_bounds.bas                       ok     skip   SKIP-INTERACTIVE (not selected)
+batch378_redim.bas                             ok     skip   SKIP-INTERACTIVE (not selected)
+batch378_remarks.bas                           ok     skip   SKIP-INTERACTIVE (not selected)
+batch378_scroll4.bas                           ok     skip   SKIP-INTERACTIVE (not selected)
+batch378_stdin.bas                             ok     skip   SKIP-INTERACTIVE (CON.STDIN.LINE)
+batch378_view.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch379_ansi_eof.bas                          ok     skip   SKIP-INTERACTIVE (LINE INPUT #)
+batch379_lineinput_array.bas                   ok     skip   SKIP-INTERACTIVE (LINE INPUT #)
+batch379_test.bas                              ok     skip   SKIP-INTERACTIVE (LINE INPUT #)
+batch379_wide_seek.bas                         ok     skip   SKIP-INTERACTIVE (LINE INPUT #)
+batch379_wstring_array.bas                     ok     skip   SKIP-INTERACTIVE (LINE INPUT #)
+batch380_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch381_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch382_open_var.bas                          ok     skip   SKIP-INTERACTIVE (LINE INPUT #)
+batch384_props.bas                             ok     skip   SKIP-INTERACTIVE (CON.FOCUS)
+batch384_stdin_console.bas                     ok     skip   SKIP-INTERACTIVE (CON.STDIN.LINE)
+batch384_stdin_edge.bas                        ok     skip   SKIP-INTERACTIVE (CON.STDIN.LINE)
+batch384_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch385_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch386_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch387_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch388_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch389_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch390_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch391_test.bas                              ok     skip   SKIP-INTERACTIVE (INPUT,LINE INPUT #)
+batch392_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch393_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch394_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch395_modal_probe.bas                       ok     skip   SKIP-INTERACTIVE (DIALOG SHOW MODAL)
+batch395_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch396_graphic_probe.bas                     ok     skip   SKIP-INTERACTIVE (not selected)
+batch396_test.bas                              ok     skip   SKIP-INTERACTIVE (DIALOG SHOW MODAL,DOEVENTS)
+batch397_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch398_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch399_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch401_export.bas                            ok     skip   SKIP-INTERACTIVE (not selected)
+batch401_line_input.bas                        ok     skip   SKIP-INTERACTIVE (GRAPHIC LINE INPUT)
+batch401_tcp_notify.bas                        ok     skip   SKIP-INTERACTIVE (DOEVENTS)
+batch401_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch402_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch403_gdi_lifecycle.bas                     ok     skip   SKIP-INTERACTIVE (not selected)
+batch403_gdi_semantics.bas                     ok     skip   SKIP-INTERACTIVE (not selected)
+batch403_get_boundary.bas                      ok     skip   SKIP-INTERACTIVE (not selected)
+batch403_graphic_test.bas                      ok     skip   SKIP-INTERACTIVE (DOEVENTS)
+batch403_graphic_udt_test.bas                  ok     skip   SKIP-INTERACTIVE (not selected)
+batch403_precedence.bas                        ok     skip   SKIP-INTERACTIVE (not selected)
+batch403_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch404_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch404_user_point.bas                        ok     skip   SKIP-INTERACTIVE (not selected)
+batch405_decl_test.bas                         ok     skip   SKIP-INTERACTIVE (not selected)
+batch405_graphic_box.bas                       ok     skip   SKIP-INTERACTIVE (not selected)
+batch405_graphic_multi.bas                     ok     skip   SKIP-INTERACTIVE (DOEVENTS)
+batch405_prefix_test.bas                       ok     skip   SKIP-INTERACTIVE (not selected)
+batch405_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch406_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch407_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch408_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch409_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch410_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch412_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch413_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch414_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch415_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch421_ext_test.bas                          ok     skip   SKIP-INTERACTIVE (not selected)
+batch424_ext_thread_test.bas                   ok     skip   SKIP-INTERACTIVE (not selected)
+batch426_array_static_test.bas                 ok     skip   SKIP-INTERACTIVE (not selected)
+batch427_test.bas                              ok     skip   SKIP-INTERACTIVE (DIALOG SHOW MODAL)
+batch428_dialog_map.bas                        ok     skip   SKIP-INTERACTIVE (DIALOG SHOW MODAL)
+batch428_pointer_arith.bas                     ok     skip   SKIP-INTERACTIVE (not selected)
+batch428_tab_callbacks.bas                     ok     skip   SKIP-INTERACTIVE (DIALOG SHOW MODAL)
+batch430_static_ptr_array.bas                  ok     skip   SKIP-INTERACTIVE (not selected)
+batch432_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch433_auto_ptr_return.bas                   ok     skip   SKIP-INTERACTIVE (not selected)
+batch434_macro_temp_handle.bas                 ok     skip   SKIP-INTERACTIVE (not selected)
+batch435_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch436_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch438_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch439_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch440_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch441_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch442_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch443_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch444_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch445_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch446_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch447_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch448_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch449_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch450_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch451_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch452_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch453_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch454_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch455_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch456_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch457_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch458_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch459_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch460_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch461_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch462_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch463_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+batch465_test.bas                              ok     skip   SKIP-INTERACTIVE (not selected)
+binary_test.bas                                ok     skip   SKIP-INTERACTIVE (not selected)
+cflow_test.bas                                 ok     skip   SKIP-INTERACTIVE (not selected)
+demo.bas                                       ok     skip   SKIP-INTERACTIVE (MSGBOX,INPUT,LINE INPUT #)
+elseif_test.bas                                ok     skip   SKIP-INTERACTIVE (not selected)
+entermov_official.bas                          ok     skip   SKIP-INTERACTIVE (MSGBOX,DIALOG SHOW MODAL)
+equate_demo.bas                                ok     skip   SKIP-INTERACTIVE (not selected)
+err_demo.bas                                   ok     skip   SKIP-INTERACTIVE (not selected)
+getput_test.bas                                ok     skip   SKIP-INTERACTIVE (not selected)
+hello.bas                                      ok     skip   SKIP-INTERACTIVE (not selected)
+hex_test.bas                                   ok     skip   SKIP-INTERACTIVE (not selected)
+meta_test.bas                                  ok     skip   SKIP-INTERACTIVE (MSGBOX)
+official_hello.bas                             ok     skip   SKIP-INTERACTIVE (MSGBOX)
+parse_test.bas                                 ok     skip   SKIP-INTERACTIVE (not selected)
+parse_test2.bas                                ok     skip   SKIP-INTERACTIVE (not selected)
+quadprint_test.bas                             ok     skip   SKIP-INTERACTIVE (LINE INPUT #)
+redim_test.bas                                 ok     skip   SKIP-INTERACTIVE (not selected)
+stmt_batch1.bas                                ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+tcp_echo_client.bas                            ok     skip   SKIP-INTERACTIVE (not selected)
+tcp_echo_server.bas                            ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+test_win.bas                                   ok     skip   SKIP-INTERACTIVE (MSGBOX)
+tiny_check.bas                                 ok     skip   SKIP-INTERACTIVE (not selected)
+tiny_demo.bas                                  ok     skip   SKIP-INTERACTIVE (MSGBOX)
+udp_echo_client.bas                            ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+udp_echo_server.bas                            ok     skip   SKIP-INTERACTIVE (WAITKEY$)
+
+=== compiled ok 544, compile failed 0 | ran ok 0, run failed 0, timed out 0 | no-exe 0 | not run 544 (interactive 171, compile-only mode 373) ===

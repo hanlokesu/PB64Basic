@@ -3019,6 +3019,11 @@ impl Compiler {
     fn array_elem_ir(pb_type: &PbType) -> IrType {
         match pb_type {
             PbType::FixedWString(n, _) => IrType::Array(*n, Box::new(IrType::I16)),
+            // Fixed-length ANSI strings are inline byte buffers, exactly like
+            // a STRING*N TYPE field.  Treating them as Ptr made `DIM v(..)
+            // AS STRING*1` a pointer array: `v(1)` advanced 8 bytes and PARSE
+            // wrote BSTR pointers into a byte overlay (batch13 0196).
+            PbType::FixedString(n) | PbType::AsciiZ(n) => IrType::Array(*n, Box::new(IrType::I8)),
             other => Self::ir_type_for(other),
         }
     }
@@ -3486,6 +3491,45 @@ impl Compiler {
             ],
             false,
         );
+        // Win64 subclassing: SetWindowLong cannot store a 64-bit WNDPROC in a
+        // LONG, so the compiler hands the real procedure pointer to this pair
+        // of runtime helpers and stores a small synthetic id instead.
+        self.module.declare_function(
+            "pb_set_window_proc",
+            &IrType::I64,
+            &[IrType::Ptr, IrType::I64],
+            false,
+        );
+        self.module.declare_function(
+            "pb_call_window_proc",
+            &IrType::I64,
+            &[
+                IrType::I64,
+                IrType::Ptr,
+                IrType::I32,
+                IrType::I64,
+                IrType::I64,
+            ],
+            false,
+        );
+        // Fixed-length-string destination: `PARSE src, s(), delim` where
+        // s() is STRING*N / ASCIIZ*N.  pb_parse_array writes BSTR pointers
+        // (8 bytes each), which corrupts a byte-per-element overlay such as
+        // Gary Beene 0196's `DIM v(SIZEOF(udt)) AS STRING*1 AT VARPTR(...)`.
+        // This variant copies the field bytes directly into elem_size slots.
+        self.module.declare_function(
+            "pb_parse_array_fixed",
+            &IrType::Void,
+            &[
+                IrType::Ptr,
+                IrType::Ptr,
+                IrType::I32,
+                IrType::Ptr,
+                IrType::I32,
+                IrType::I32,
+            ],
+            false,
+        );
         self.module.declare_function(
             "pb_replace",
             &IrType::Void,
@@ -3572,6 +3616,12 @@ impl Compiler {
             "pb_join",
             &IrType::Ptr,
             &[IrType::Ptr, IrType::I64, IrType::Ptr],
+            false,
+        );
+        self.module.declare_function(
+            "pb_join_fixed",
+            &IrType::Ptr,
+            &[IrType::Ptr, IrType::I64, IrType::I32, IrType::Ptr],
             false,
         );
         // batch 281: WSTRING (UTF-16 BSTR) string-function helpers
@@ -11368,7 +11418,7 @@ impl Compiler {
         for it in &ed.items {
             let member = normalize_name(&it.name).trim_start_matches('%').to_string();
             let v = if let Some(expr) = &it.value {
-                Self::eval_const_expr(expr).unwrap_or(0)
+                self.eval_const_expr(expr).unwrap_or(0)
             } else if ed.bits {
                 if first {
                     0
@@ -12560,8 +12610,8 @@ impl Compiler {
         let mut dims = Vec::new();
         let mut total = 1usize;
         for bound in &dim.bounds {
-            let lower = Self::eval_const_expr(&bound.lower).unwrap_or(0);
-            let upper = Self::eval_const_expr(&bound.upper).unwrap_or(0);
+            let lower = self.eval_const_expr(&bound.lower).unwrap_or(0);
+            let upper = self.eval_const_expr(&bound.upper).unwrap_or(0);
             let count = (upper - lower + 1) as usize;
             dims.push((lower, count as i64));
             total *= count;
@@ -13149,10 +13199,20 @@ impl Compiler {
                     );
                     continue;
                 }
+                // BYREF: parameter IS a pointer.  Fixed-length strings are
+                // inline [N x i8] buffers; typing the pointer as a BSTR slot
+                // made `BYREF a AS STRING*4` load the first four characters
+                // as an address and crash in ARRAY SORT CALL (batch268).
+                let byref_ir = match &p.pb_type {
+                    PbType::FixedString(n) | PbType::AsciiZ(n) => {
+                        IrType::Array(*n, Box::new(IrType::I8))
+                    }
+                    _ => Self::ir_type_for(&p.pb_type),
+                };
                 self.symbols.insert_local(
                     p.name.clone(),
                     format!("%{}", p.name),
-                    Self::ir_type_for(&p.pb_type),
+                    byref_ir,
                     p.pb_type.clone(),
                 );
             }
@@ -15439,6 +15499,29 @@ impl Compiler {
                         let src = value;
                         let slen = fb.call(&IrType::I32, "pb_str_len", std::slice::from_ref(&src));
                         fb.call_void("pb_str_assign_copy", &[elem_ptr, src, slen]);
+                    } else if matches!(arr_info.pb_type, PbType::FixedString(_) | PbType::AsciiZ(_))
+                        && value.ty == IrType::Ptr
+                    {
+                        // Fixed-length STRING element: the slot is an inline
+                        // [N x i8] buffer, not a BSTR pointer slot.  Storing
+                        // the pointer overwrote the first 8 bytes of a byte
+                        // overlay (batch13 0196: `DIM v(...) AS STRING*1 AT
+                        // VARPTR(udt.name)`).
+                        match &arr_info.pb_type {
+                            PbType::FixedString(n) => {
+                                fb.call_void(
+                                    "pb_type_set_str",
+                                    &[elem_ptr, value, fb.const_i32(*n as i32)],
+                                );
+                            }
+                            PbType::AsciiZ(n) => {
+                                fb.call_void(
+                                    "pb_copy_bstr_to_asciiz",
+                                    &[elem_ptr, value, fb.const_i64(*n as i64)],
+                                );
+                            }
+                            _ => unreachable!(),
+                        }
                     } else {
                         let converted = self.convert_value(
                             fb,
@@ -16480,8 +16563,8 @@ impl Compiler {
             total = fb.mul(&total, &count);
             live_dims.push((lo, base_count));
             match (
-                Self::eval_const_expr(&bound.lower),
-                Self::eval_const_expr(&bound.upper),
+                self.eval_const_expr(&bound.lower),
+                self.eval_const_expr(&bound.upper),
             ) {
                 (Ok(l), Ok(u)) => dims.push((l, u - l + 1)),
                 (Ok(l), _) => dims.push((l, 0)),
@@ -16586,7 +16669,12 @@ impl Compiler {
     fn prescan_threaded_arrays(&mut self, program: &Program) -> PbResult<()> {
         // name -> list of (dims, total) observed across every body.
         let mut shapes: ThreadedShapeMap = HashMap::new();
-        fn walk(stmts: &[Statement], symbols: &SymbolTable, shapes: &mut ThreadedShapeMap) {
+        fn walk(
+            stmts: &[Statement],
+            symbols: &SymbolTable,
+            compiler: &Compiler,
+            shapes: &mut ThreadedShapeMap,
+        ) {
             for stmt in stmts {
                 match stmt {
                     Statement::Dim(d) | Statement::Redim(d) if !d.bounds.is_empty() => {
@@ -16599,8 +16687,8 @@ impl Compiler {
                             let mut dims = Vec::new();
                             let mut total = 1usize;
                             for b in &d.bounds {
-                                let lo = Compiler::eval_const_expr(&b.lower).unwrap_or(0);
-                                let up = Compiler::eval_const_expr(&b.upper).unwrap_or(0);
+                                let lo = compiler.eval_const_expr(&b.lower).unwrap_or(0);
+                                let up = compiler.eval_const_expr(&b.upper).unwrap_or(0);
                                 let count = (up - lo + 1) as usize;
                                 dims.push((lo, count as i64));
                                 total *= count;
@@ -16608,7 +16696,7 @@ impl Compiler {
                             shapes.entry(n).or_default().push((dims, total));
                         }
                     }
-                    Statement::Block(inner) => walk(inner, symbols, shapes),
+                    Statement::Block(inner) => walk(inner, symbols, compiler, shapes),
                     _ => {}
                 }
             }
@@ -16616,10 +16704,15 @@ impl Compiler {
         for item in &program.items {
             match item {
                 TopLevel::DimDecl(dim) => {
-                    walk(&[Statement::Dim(dim.clone())], &self.symbols, &mut shapes);
+                    walk(
+                        &[Statement::Dim(dim.clone())],
+                        &self.symbols,
+                        self,
+                        &mut shapes,
+                    );
                 }
-                TopLevel::SubDecl(sd) => walk(&sd.body, &self.symbols, &mut shapes),
-                TopLevel::FunctionDecl(fd) => walk(&fd.body, &self.symbols, &mut shapes),
+                TopLevel::SubDecl(sd) => walk(&sd.body, &self.symbols, self, &mut shapes),
+                TopLevel::FunctionDecl(fd) => walk(&fd.body, &self.symbols, self, &mut shapes),
                 _ => {}
             }
         }
@@ -16687,12 +16780,11 @@ impl Compiler {
 
         // Pass 2: max element count per array across all REDIM statements.
         let mut max_total: HashMap<String, (PbType, usize)> = HashMap::new();
-        let eval_const = Self::eval_const_expr;
         fn collect_dims(
             stmts: &[Statement],
             elem_types: &HashMap<String, PbType>,
             map: &mut HashMap<String, (PbType, usize)>,
-            eval_const: fn(&Expr) -> Result<i64, &'static str>,
+            compiler: &Compiler,
         ) {
             for st in stmts {
                 match st {
@@ -16705,8 +16797,8 @@ impl Compiler {
                         };
                         let mut total = 1usize;
                         for b in &d.bounds {
-                            let lo = eval_const(&b.lower).unwrap_or(0);
-                            let up = eval_const(&b.upper).unwrap_or(0);
+                            let lo = compiler.eval_const_expr(&b.lower).unwrap_or(0);
+                            let up = compiler.eval_const_expr(&b.upper).unwrap_or(0);
                             total *= (up - lo + 1) as usize;
                         }
                         let pt = pb_type.clone();
@@ -16715,12 +16807,12 @@ impl Compiler {
                             *e = (pt, total);
                         }
                     }
-                    Statement::Block(b) => collect_dims(b, elem_types, map, eval_const),
+                    Statement::Block(b) => collect_dims(b, elem_types, map, compiler),
                     _ => {}
                 }
             }
         }
-        collect_dims(body, &elem_types, &mut max_total, eval_const);
+        collect_dims(body, &elem_types, &mut max_total, self);
 
         // Pass 3: arrays targeted by ARRAY REDIM INCR/DECR need a heap-backed
         // descriptor.  The runtime descriptor owns the data pointer and live
@@ -16730,7 +16822,7 @@ impl Compiler {
         fn collect_dynamic_names(
             stmts: &[Statement],
             set: &mut HashSet<String>,
-            eval_const: fn(&Expr) -> Result<i64, &'static str>,
+            compiler: &Compiler,
         ) {
             for st in stmts {
                 match st {
@@ -16752,23 +16844,24 @@ impl Compiler {
                     `REDIM sLines(1 TO LineCount)`). */
                     Statement::Redim(d) if !d.bounds.is_empty() => {
                         let runtime_bound = d.bounds.iter().any(|b| {
-                            eval_const(&b.lower).is_err() || eval_const(&b.upper).is_err()
+                            compiler.eval_const_expr(&b.lower).is_err()
+                                || compiler.eval_const_expr(&b.upper).is_err()
                         });
                         if runtime_bound {
                             set.insert(normalize_name(&d.name));
                         }
                     }
-                    Statement::Block(b) => collect_dynamic_names(b, set, eval_const),
+                    Statement::Block(b) => collect_dynamic_names(b, set, compiler),
                     _ => {}
                 }
             }
         }
-        collect_dynamic_names(body, &mut dynamic_names, eval_const);
+        collect_dynamic_names(body, &mut dynamic_names, self);
 
         fn shape_of(
             d: &DimStatement,
             elem_types: &HashMap<String, PbType>,
-            eval_const: fn(&Expr) -> Result<i64, &'static str>,
+            compiler: &Compiler,
         ) -> (PbType, Vec<(i64, i64)>, usize) {
             let n = normalize_name(&d.name);
             let pb_type = if matches!(d.pb_type, PbType::Variant) {
@@ -16779,8 +16872,8 @@ impl Compiler {
             let mut dims = Vec::new();
             let mut total = 1usize;
             for b in &d.bounds {
-                let lo = eval_const(&b.lower).unwrap_or(0);
-                let up = eval_const(&b.upper).unwrap_or(0);
+                let lo = compiler.eval_const_expr(&b.lower).unwrap_or(0);
+                let up = compiler.eval_const_expr(&b.upper).unwrap_or(0);
                 let count = (up - lo + 1) as usize;
                 dims.push((lo, count as i64));
                 total *= count;
@@ -16793,22 +16886,22 @@ impl Compiler {
             stmts: &[Statement],
             target: &str,
             elem_types: &HashMap<String, PbType>,
-            eval_const: fn(&Expr) -> Result<i64, &'static str>,
+            compiler: &Compiler,
         ) -> Option<(PbType, Vec<(i64, i64)>, usize)> {
             for st in stmts {
                 match st {
                     Statement::Dim(d)
                         if normalize_name(&d.name) == target && !d.bounds.is_empty() =>
                     {
-                        return Some(shape_of(d, elem_types, eval_const));
+                        return Some(shape_of(d, elem_types, compiler));
                     }
                     Statement::Redim(d)
                         if normalize_name(&d.name) == target && !d.bounds.is_empty() =>
                     {
-                        return Some(shape_of(d, elem_types, eval_const));
+                        return Some(shape_of(d, elem_types, compiler));
                     }
                     Statement::Block(b) => {
-                        if let Some(shape) = find_shape(b, target, elem_types, eval_const) {
+                        if let Some(shape) = find_shape(b, target, elem_types, compiler) {
                             return Some(shape);
                         }
                     }
@@ -16824,7 +16917,7 @@ impl Compiler {
             {
                 continue;
             }
-            let (pb_type, dims, total) = find_shape(body, name, &elem_types, eval_const)
+            let (pb_type, dims, total) = find_shape(body, name, &elem_types, self)
                 .unwrap_or_else(|| (PbType::Long, Vec::new(), 0usize));
             let elem_ir = Self::array_elem_ir(&pb_type);
             let array_ir = IrType::Array(total, Box::new(elem_ir.clone()));
@@ -17035,7 +17128,7 @@ impl Compiler {
             && dim.is_array
             && !dim.bounds.is_empty()
             && dim.bounds.iter().all(|b| {
-                Self::eval_const_expr(&b.lower).is_ok() && Self::eval_const_expr(&b.upper).is_ok()
+                self.eval_const_expr(&b.lower).is_ok() && self.eval_const_expr(&b.upper).is_ok()
             });
         if dim.scope == DimScope::Static && dim.is_array && !dim.bounds.is_empty() && !static_fixed
         {
@@ -17057,8 +17150,8 @@ impl Compiler {
             let mut dims = Vec::new();
             let mut total = 1usize;
             for bound in &dim.bounds {
-                let lower = Self::eval_const_expr(&bound.lower).unwrap_or(0);
-                let upper = Self::eval_const_expr(&bound.upper).unwrap_or(0);
+                let lower = self.eval_const_expr(&bound.lower).unwrap_or(0);
+                let upper = self.eval_const_expr(&bound.upper).unwrap_or(0);
                 let count = (upper - lower + 1).max(0) as usize;
                 dims.push((lower, count as i64));
                 total *= count;
@@ -17187,8 +17280,8 @@ impl Compiler {
                     total = fb.mul(&total, &count);
                     live_dims.push((lo, base_count));
                     match (
-                        Self::eval_const_expr(&bound.lower),
-                        Self::eval_const_expr(&bound.upper),
+                        self.eval_const_expr(&bound.lower),
+                        self.eval_const_expr(&bound.upper),
                     ) {
                         (Ok(l), Ok(u)) => dims.push((l, u - l + 1)),
                         (Ok(l), _) => dims.push((l, 0)),
@@ -17272,8 +17365,8 @@ impl Compiler {
             let mut dims = Vec::new();
             let mut total = 1usize;
             for bound in &dim.bounds {
-                let lower = Self::eval_const_expr(&bound.lower).unwrap_or(0);
-                let upper = Self::eval_const_expr(&bound.upper).unwrap_or(0);
+                let lower = self.eval_const_expr(&bound.lower).unwrap_or(0);
+                let upper = self.eval_const_expr(&bound.upper).unwrap_or(0);
                 let count = (upper - lower + 1) as usize;
                 dims.push((lower, count as i64));
                 total *= count;
@@ -17323,7 +17416,7 @@ impl Compiler {
             // IF/FOR reaches here without one.  Build the descriptor now and
             // size it from the evaluated bounds.
             let runtime_bound = dim.bounds.iter().any(|b| {
-                Self::eval_const_expr(&b.lower).is_err() || Self::eval_const_expr(&b.upper).is_err()
+                self.eval_const_expr(&b.lower).is_err() || self.eval_const_expr(&b.upper).is_err()
             });
             let already_dynamic = self
                 .symbols
@@ -17373,8 +17466,8 @@ impl Compiler {
                     total = fb.mul(&total, &count);
                     live_dims.push((lo, base_count));
                     match (
-                        Self::eval_const_expr(&bound.lower),
-                        Self::eval_const_expr(&bound.upper),
+                        self.eval_const_expr(&bound.lower),
+                        self.eval_const_expr(&bound.upper),
                     ) {
                         (Ok(l), Ok(u)) => dims.push((l, u - l + 1)),
                         (Ok(l), _) => dims.push((l, 0)),
@@ -17455,8 +17548,8 @@ impl Compiler {
                 let mut dims = Vec::new();
                 let mut total = 1usize;
                 for bound in &dim.bounds {
-                    let lower = Self::eval_const_expr(&bound.lower).unwrap_or(0);
-                    let upper = Self::eval_const_expr(&bound.upper).unwrap_or(0);
+                    let lower = self.eval_const_expr(&bound.lower).unwrap_or(0);
+                    let upper = self.eval_const_expr(&bound.upper).unwrap_or(0);
                     let count = (upper - lower + 1) as usize;
                     dims.push((lower, count as i64));
                     total *= count;
@@ -17596,8 +17689,8 @@ impl Compiler {
             let mut dims = Vec::new();
             let mut total = 1usize;
             for bound in &dim.bounds {
-                let lower = Self::eval_const_expr(&bound.lower).unwrap_or(0);
-                let upper = Self::eval_const_expr(&bound.upper).unwrap_or(0);
+                let lower = self.eval_const_expr(&bound.lower).unwrap_or(0);
+                let upper = self.eval_const_expr(&bound.upper).unwrap_or(0);
                 let count = (upper - lower + 1) as usize;
                 dims.push((lower, count as i64));
                 total *= count;
@@ -21736,7 +21829,17 @@ impl Compiler {
                     let base = self.array_base(fb, &info);
                     let cap64 = self.array_total(fb, &info);
                     let cap = self.to_i32(fb, &cap64);
-                    fb.call_void("pb_parse_array", &[start, delim, mode, base, cap]);
+                    match &info.pb_type {
+                        PbType::FixedString(n) | PbType::AsciiZ(n) => {
+                            fb.call_void(
+                                "pb_parse_array_fixed",
+                                &[start, delim, mode, base, cap, fb.const_i32(*n as i32)],
+                            );
+                        }
+                        _ => {
+                            fb.call_void("pb_parse_array", &[start, delim, mode, base, cap]);
+                        }
+                    }
                 }
                 return Ok(());
             }
@@ -21958,7 +22061,35 @@ impl Compiler {
                             let v = self.compile_expr(fb, val_expr)?;
                             let converted =
                                 self.convert_value(fb, &v, &ti.elem_ir_type, &ti.pb_type);
-                            let flat = fb.const_i32(v_idx as i32);
+                            // CHW ARRAY ASSIGN fills successive elements in
+                            // column-major order: the FIRST subscript varies
+                            // fastest ("c ","a ","b " in 0241 are column 0,
+                            // rows 0/1/2).  Internal element addressing is
+                            // row-major, so map the assignment ordinal to the
+                            // row-major flat slot explicitly.
+                            let flat_idx = if ti.dims.len() >= 2 {
+                                let mut ord = v_idx as i64;
+                                let mut coords = Vec::with_capacity(ti.dims.len());
+                                for (_, count) in &ti.dims {
+                                    let c = if *count > 0 { ord % *count } else { 0 };
+                                    coords.push(c);
+                                    if *count > 0 {
+                                        ord /= *count;
+                                    }
+                                }
+                                let mut strides = vec![1i64; ti.dims.len()];
+                                for d in (0..ti.dims.len() - 1).rev() {
+                                    strides[d] = strides[d + 1] * ti.dims[d + 1].1.max(1);
+                                }
+                                coords
+                                    .iter()
+                                    .zip(strides.iter())
+                                    .map(|(c, s)| c * s)
+                                    .sum::<i64>()
+                            } else {
+                                v_idx as i64
+                            };
+                            let flat = fb.const_i32(flat_idx as i32);
                             let elem_ptr = fb.gep_array(&ti.array_ir_type, &base, &flat);
                             if ti.dynamic || ti.indirect_base {
                                 // Dynamic arrays use their live descriptor count;
@@ -34176,6 +34307,48 @@ impl Compiler {
             }
             Expr::FunctionCall(name, args) => {
                 let raw_upper = name.to_uppercase();
+                /* PBWin sources store the old window procedure in a LONG.
+                On x64 a real WNDPROC address does not fit, so route the
+                GWL_WNDPROC form through a synthetic reference table and
+                resolve it in CALLWINDOWPROC.  0990 subclasses a Graphic
+                control and calls the old procedure after every message. */
+                if (raw_upper == "SETWINDOWLONG" || raw_upper == "SETWINDOWLONGW")
+                    && args.len() == 3
+                    && (self.eval_const_expr(&args[1]).ok() == Some(-4)
+                        || matches!(&args[1], Expr::PercentConst(n) if n.trim_start_matches('%').eq_ignore_ascii_case("GWL_WNDPROC"))
+                        || matches!(&args[1], Expr::Variable(n) if n.trim_start_matches('%').eq_ignore_ascii_case("GWL_WNDPROC")))
+                {
+                    let h = self.compile_expr(fb, &args[0])?;
+                    let h = self.convert_value(
+                        fb,
+                        &h,
+                        &IrType::Ptr,
+                        &PbType::Pointer(Box::new(PbType::Byte)),
+                    );
+                    let p = self.compile_expr(fb, &args[2])?;
+                    let p = self.convert_value(fb, &p, &IrType::I64, &PbType::Quad);
+                    return Ok(fb.call(&IrType::I32, "pb_set_window_proc", &[h, p]));
+                }
+                if (raw_upper == "CALLWINDOWPROC" || raw_upper == "CALLWINDOWPROCW")
+                    && args.len() == 5
+                {
+                    let r = self.compile_expr(fb, &args[0])?;
+                    let r = self.convert_value(fb, &r, &IrType::I64, &PbType::Quad);
+                    let h = self.compile_expr(fb, &args[1])?;
+                    let h = self.convert_value(
+                        fb,
+                        &h,
+                        &IrType::Ptr,
+                        &PbType::Pointer(Box::new(PbType::Byte)),
+                    );
+                    let m = self.compile_expr(fb, &args[2])?;
+                    let m = self.convert_value(fb, &m, &IrType::I32, &PbType::Long);
+                    let w = self.compile_expr(fb, &args[3])?;
+                    let w = self.convert_value(fb, &w, &IrType::I64, &PbType::Quad);
+                    let l = self.compile_expr(fb, &args[4])?;
+                    let l = self.convert_value(fb, &l, &IrType::I64, &PbType::Quad);
+                    return Ok(fb.call(&IrType::I64, "pb_call_window_proc", &[r, h, m, w, l]));
+                }
                 if raw_upper == "TEXTOUT" || raw_upper == "TEXTOUTW" {
                     self.compile_textout_args(fb, args, raw_upper == "TEXTOUTW")?;
                     return Ok(fb.const_i32(0));
@@ -34475,6 +34648,19 @@ impl Compiler {
                     let flat_idx = self.compute_flat_index(fb, &compiled_indices, &arr_info);
                     let base = self.array_base(fb, &arr_info);
                     let elem_ptr = fb.gep_array(&arr_info.array_ir_type, &base, &flat_idx);
+                    if let PbType::FixedString(n) = &arr_info.pb_type {
+                        // Value context: fixed-string elements are inline
+                        // [N x i8] buffers (batch 0196), but string builtins
+                        // (RTRIM$/LEN/comparison) take BSTR pointers.  Decay
+                        // to a BSTR instead of passing the array by value,
+                        // which crashed pb_rtrim (batch268).
+                        let n64 = fb.const_i64(*n as i64);
+                        return Ok(fb.call(&IrType::Ptr, "pb_fixed_to_bstr", &[elem_ptr, n64]));
+                    }
+                    if let PbType::AsciiZ(n) = &arr_info.pb_type {
+                        let n64 = fb.const_i64(*n as i64);
+                        return Ok(fb.call(&IrType::Ptr, "pb_asciiz_to_bstr", &[elem_ptr, n64]));
+                    }
                     if let PbType::FixedWString(n, _) = &arr_info.pb_type {
                         let n64 = fb.const_i64(*n as i64);
                         return Ok(fb.call(&IrType::Ptr, "pb_fixedw_to_bstr", &[elem_ptr, n64]));
@@ -34665,6 +34851,19 @@ impl Compiler {
                     let flat_idx = self.compute_flat_index(fb, &compiled_indices, &arr_info);
                     let base = self.array_base(fb, &arr_info);
                     let elem_ptr = fb.gep_array(&arr_info.array_ir_type, &base, &flat_idx);
+                    if let PbType::FixedString(n) = &arr_info.pb_type {
+                        // Value context: fixed-string elements are inline
+                        // [N x i8] buffers (batch 0196), but string builtins
+                        // (RTRIM$/LEN/comparison) take BSTR pointers.  Decay
+                        // to a BSTR instead of passing the array by value,
+                        // which crashed pb_rtrim (batch268).
+                        let n64 = fb.const_i64(*n as i64);
+                        return Ok(fb.call(&IrType::Ptr, "pb_fixed_to_bstr", &[elem_ptr, n64]));
+                    }
+                    if let PbType::AsciiZ(n) = &arr_info.pb_type {
+                        let n64 = fb.const_i64(*n as i64);
+                        return Ok(fb.call(&IrType::Ptr, "pb_asciiz_to_bstr", &[elem_ptr, n64]));
+                    }
                     if let PbType::FixedWString(n, _) = &arr_info.pb_type {
                         let n64 = fb.const_i64(*n as i64);
                         return Ok(fb.call(&IrType::Ptr, "pb_fixedw_to_bstr", &[elem_ptr, n64]));
@@ -37914,7 +38113,7 @@ impl Compiler {
                 }
                 let a = self.compile_expr(fb, &args[0]);
                 let b = self.compile_expr(fb, &args[1]);
-                let bits = Self::eval_const_expr(&args[2]).unwrap_or(32);
+                let bits = self.eval_const_expr(&args[2]).unwrap_or(32);
                 let mask = if bits >= 32 {
                     0xFFFFFFFFi64
                 } else {
@@ -38489,7 +38688,7 @@ impl Compiler {
         };
         // Constant dimension path (including the default dimension 1).
         let const_dim: Option<i64> = match dim_expr {
-            Some(d) => Self::eval_const_expr(d).ok(),
+            Some(d) => self.eval_const_expr(d).ok(),
             None => Some(1),
         };
         if let Some(cd) = const_dim {
@@ -38594,7 +38793,7 @@ impl Compiler {
                 )
             })?;
         let attr = if args.len() >= 2 {
-            Self::eval_const_expr(&args[1]).unwrap_or(0)
+            self.eval_const_expr(&args[1]).unwrap_or(0)
         } else {
             0
         };
@@ -38668,7 +38867,7 @@ impl Compiler {
                 self.current_line,
             ));
         }
-        let dt = Self::eval_const_expr(&args[0]).unwrap_or(0);
+        let dt = self.eval_const_expr(&args[0]).unwrap_or(0);
         let v = self.compile_expr(fb, &args[1])?;
         let vi = self.to_i64(fb, &v);
         let res = match dt {
@@ -39957,7 +40156,14 @@ impl Compiler {
         let count = self.array_total(fb, &arr_info);
         let delim = self.compile_expr(fb, &args[1])?;
         let delim_ptr = self.convert_value(fb, &delim, &IrType::Ptr, &PbType::String);
-        Ok(fb.call(&IrType::Ptr, "pb_join", &[base, count, delim_ptr]))
+        match &arr_info.pb_type {
+            PbType::FixedString(n) | PbType::AsciiZ(n) => Ok(fb.call(
+                &IrType::Ptr,
+                "pb_join_fixed",
+                &[base, count, fb.const_i32(*n as i32), delim_ptr],
+            )),
+            _ => Ok(fb.call(&IrType::Ptr, "pb_join", &[base, count, delim_ptr])),
+        }
     }
 
     fn builtin_shell(&mut self, fb: &mut FunctionBuilder, args: &[Expr]) -> PbResult<Val> {
@@ -42149,16 +42355,33 @@ impl Compiler {
     // ========== Array helpers ==========
 
     /// Evaluate a constant expression at compile time (for array bounds).
-    fn eval_const_expr(expr: &Expr) -> Result<i64, &'static str> {
+    /// Evaluate a compile-time array bound.  `SIZEOF(type)`/`SIZEOF(var)`
+    /// is part of the constant expression grammar in PBWin: official samples
+    /// dimension absolute overlays with `DIM v(SIZEOF(udt)) AS ... AT ...`
+    /// (batch13 0196).  The old evaluator only accepted literals and
+    /// +-*/, so that bound silently became 0 and the overlay held one
+    /// element, making the following PARSE write past the UDT (Error 9 /
+    /// access violation).  Resolve SIZEOF here with the same layout rules
+    /// as the runtime SIZEOF builtin.
+    fn eval_const_expr(&self, expr: &Expr) -> Result<i64, &'static str> {
         match expr {
             Expr::IntegerLit(n) => Ok(*n),
             Expr::FloatLit(f, _, _) => Ok(*f as i64),
+            Expr::Variable(name) => {
+                // Bare `%CONST` was already folded by the parser; a bare
+                // identifier here can still be a type name inside SIZEOF.
+                let n = normalize_name(name);
+                if let Some(layout) = self.type_layouts.get(&n) {
+                    return Ok(layout.size as i64);
+                }
+                Err("non-constant expression in array bounds")
+            }
             Expr::Negate(inner) | Expr::UnaryOp(UnaryOp::Neg, inner) => {
-                Ok(-Self::eval_const_expr(inner)?)
+                Ok(-self.eval_const_expr(inner)?)
             }
             Expr::BinaryOp(op, left, right) => {
-                let l = Self::eval_const_expr(left)?;
-                let r = Self::eval_const_expr(right)?;
+                let l = self.eval_const_expr(left)?;
+                let r = self.eval_const_expr(right)?;
                 match op {
                     BinaryOp::Add => Ok(l + r),
                     BinaryOp::Sub => Ok(l - r),
@@ -42166,8 +42389,103 @@ impl Compiler {
                     _ => Err("unsupported op in const expr"),
                 }
             }
+            Expr::FunctionCall(name, args)
+                if normalize_name(name) == "SIZEOF" && !args.is_empty() =>
+            {
+                Ok(self.const_sizeof_expr(&args[0]) as i64)
+            }
             _ => Err("non-constant expression in array bounds"),
         }
+    }
+
+    /// Compile-time SIZEOF for the forms accepted in a constant bound.
+    /// Mirrors the runtime builtin's layout decisions for scalars, UDTs,
+    /// fixed strings and array elements.  Unknown forms return 0, matching
+    /// the historical fallback.
+    fn const_sizeof_expr(&self, arg: &Expr) -> i32 {
+        let ptrw = if self.module.is_32bit() { 4i32 } else { 8i32 };
+        match arg {
+            Expr::Variable(name) => {
+                let n = normalize_name(name);
+                if let Some(info) = self.symbols.lookup(&n) {
+                    return self.const_sizeof_pb_type(&info.pb_type);
+                }
+                if let Some(layout) = self.type_layouts.get(&n) {
+                    return layout.size as i32;
+                }
+                if let Some(ty) = Self::builtin_type_by_name(&n) {
+                    return Self::pb_scalar_size(&ty, self.module.is_32bit());
+                }
+                ptrw
+            }
+            Expr::FunctionCall(name, _) => {
+                let n = normalize_name(name);
+                if let Some(ai) = self.symbols.lookup_array(&n) {
+                    return self.const_sizeof_pb_type(&ai.pb_type);
+                }
+                ptrw
+            }
+            Expr::ArrayAccess(name, _) => {
+                let n = normalize_name(name);
+                if let Some(ai) = self.symbols.lookup_array(&n) {
+                    return self.const_sizeof_pb_type(&ai.pb_type);
+                }
+                if let Some(info) = self.symbols.lookup(&n) {
+                    return self.const_sizeof_pb_type(&info.pb_type);
+                }
+                ptrw
+            }
+            Expr::TypeMember(base, member) => {
+                if let Expr::Variable(vname) = base.as_ref() {
+                    let n = normalize_name(vname);
+                    if let Some(info) = self.symbols.lookup(&n) {
+                        if let PbType::UserDefined(tn) = &info.pb_type {
+                            let tn = normalize_name(tn);
+                            if let Some(layout) = self.type_layouts.get(&tn) {
+                                if let Some(idx) = layout.field_map.get(member) {
+                                    return self.const_sizeof_pb_type(&layout.fields[*idx].pb_type);
+                                }
+                            }
+                        }
+                    }
+                }
+                ptrw
+            }
+            _ => 0,
+        }
+    }
+
+    fn const_sizeof_pb_type(&self, ty: &PbType) -> i32 {
+        match ty {
+            PbType::UserDefined(tn) => {
+                let tn = normalize_name(tn);
+                self.type_layouts
+                    .get(&tn)
+                    .map(|l| l.size as i32)
+                    .unwrap_or(0)
+            }
+            other => Self::pb_scalar_size(other, self.module.is_32bit()),
+        }
+    }
+
+    fn builtin_type_by_name(name: &str) -> Option<PbType> {
+        Some(match name {
+            "BYTE" => PbType::Byte,
+            "WORD" => PbType::Word,
+            "INTEGER" => PbType::Integer,
+            "LONG" => PbType::Long,
+            "DWORD" => PbType::Dword,
+            "SINGLE" => PbType::Single,
+            "DOUBLE" => PbType::Double,
+            "EXT" => PbType::Ext,
+            "QUAD" => PbType::Quad,
+            "CUR" => PbType::Cur,
+            "CUX" | "CURX" => PbType::CurX,
+            "STRING" => PbType::String,
+            "WSTRING" => PbType::WString,
+            "VARIANT" | "ANY" => PbType::Variant,
+            _ => return None,
+        })
     }
 
     /// Convert any value to i64 (for GEP indices).
@@ -42389,8 +42707,8 @@ impl Compiler {
         let mut dims = Vec::new();
         let mut total = 1usize;
         for bound in bounds {
-            let lower = Self::eval_const_expr(&bound.lower).unwrap_or(0);
-            let upper = Self::eval_const_expr(&bound.upper).unwrap_or(0);
+            let lower = self.eval_const_expr(&bound.lower).unwrap_or(0);
+            let upper = self.eval_const_expr(&bound.upper).unwrap_or(0);
             let count = (upper - lower + 1) as usize;
             dims.push((lower, count as i64));
             total *= count;
