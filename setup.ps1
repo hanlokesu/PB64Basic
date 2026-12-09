@@ -325,11 +325,29 @@ function Install-MsvcBuildTools {
 }
 
 function Get-WindowsSdkInfo {
-    $roots = @(
+    # Prefer the registered install root: a standalone SDK or a Visual Studio
+    # SDK component can live outside the two legacy hard-coded paths (Walt
+    # Decker's machine reported "failed to find the win sdk files").  Read
+    # both registry views because Windows Kits writes the key under WOW64 on
+    # 64-bit Windows, and honour an inherited WindowsSdkDir.
+    $roots = New-Object System.Collections.Generic.List[string]
+    foreach ($regPath in @(
+        'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots'
+    )) {
+        try {
+            $key = Get-ItemProperty -LiteralPath $regPath -ErrorAction Stop
+            if ($key.KitsRoot10) { $roots.Add(([string]$key.KitsRoot10).TrimEnd('\')) }
+        } catch { }
+    }
+    if ($env:WindowsSdkDir) { $roots.Add(([string]$env:WindowsSdkDir).TrimEnd('\')) }
+    foreach ($root in @(
         'C:\Program Files (x86)\Windows Kits\10',
         'C:\Program Files\Windows Kits\10'
-    )
-    foreach ($root in $roots) {
+    )) { $roots.Add($root) }
+
+    foreach ($root in ($roots | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
         $libRoot = Join-Path $root 'Lib'
         if (-not (Test-Path -LiteralPath $libRoot)) { continue }
         $versions = Get-ChildItem -LiteralPath $libRoot -Directory -ErrorAction SilentlyContinue |

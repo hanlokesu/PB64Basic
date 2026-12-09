@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 465 (v0.2.249). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 466 (v0.2.250). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 466 (v0.2.250) - Walt Decker's CLONE_DRAW_017.BAS (PUMP tid=142 pid=1309): fixed LOF/LOC/SEEK optional #, CASE IS equality shorthand, chained $ string equates, EXE.INST, MAKWRD/MAKDWD, and 40 PBWin built-in constants; missing #INCLUDE is now a hard error and missing #RESOURCE files warn. setup.ps1 finds the Windows SDK through both registry views and WindowsSdkDir. batch466_test covers the parser/runtime paths.
 > batch 465 (v0.2.249) - Gary Beene batch 13: 50 new samples, 50/50 compile on both compilers, 49/50 windows plus 1 console-only, 45 identical / 3 near / 1 diff. Fixed `DIM ... AT` absolute arrays, PB-layout `NMTREEVIEWW` W-code notifications, `HDS_FILTERBAR` two-row headers, `CONTROL ADD GRAPHIC` auto-attach, real `HIMAGELIST` handles, inclusive bitmap stretch, x64 `GWL_WNDPROC` thunks, and 2-D `ARRAY ASSIGN` column-major order. `CHK_CONSOLE.EXE` full example sweep is recorded in `docs/archive/dev-notes/2026-12-09-chk-console-sweep.md`.
 > batch 464 (v0.2.248) - CHK_CONSOLE packaging: the official zip now carries `CHK_CONSOLE.EXE`; `compile.bat`, `setup.bat` and `jkide/JKIDE.ini` use it. Full-sweep fixes: the wrapper puts the PB/Win include directory ahead of an empty local `win32api.inc` stub and removes an empty ported copy, resolves relative `#LINK`/`OBJEXTERN` paths after porting, handles non-UTF-8 sources, and supplies a default output path and runtime object. i686 now defaults to `pb_runtime_x86.obj`; 32-bit JK-IDE writes `_x86.exe`. x64: 543 standalone sources, 537 passed first pass and all six failures passed after targeted reruns. i686: 528/543 first pass, 10 of 15 failures passed after reruns; the remaining five are x64-only fixtures or a known i686 SLL export-name issue, so i686 is not claimed 543/543.
 > batch 462 (v0.2.247) - Official CHM A-Z statement audit: 374 pages, 794 syntax blocks, 1,940 sample blocks; 478 deduplicated sample lines parsed, 449 PASS / 29 FAIL, all 29 FAILs are block headers, hard-wrapped fragments or prose, not swallowed statements. Fixed `IF expr GOTO/GOSUB` (parser plus stale `ret_addr` at the GOSUB return point), anonymous `INTEGER ARRAY` parameters in `DECLARE`, `CALL ProcName(UDTVar AS STRING)` (UDT bytes copied to a VT_BSTR Variant), call-site `BYREF`, and optional `[, expression]` in `ARRAY INSERT`. `batch462_test` and `batch463_test` compile and run on x64 and i686. Boundary: single-level GOSUB only; 198 CHM pages carry no sample; the 29 FAILs were classified manually as harness fragments, not a 100% semantic run of every official sentence.
@@ -1299,6 +1300,24 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.250 (2026-12-09)
+
+Walt Decker's `CLONE_DRAW_017.BAS` (PUMP tid=142 pid=1309) produced 11 `unexpected token in expression: hash` errors under v0.2.249. The source was not malformed: the compiler lacked several PB/Win forms that the file uses. This release fixes the parser and codegen paths, not the user's file.
+
+- **`LOF` / `LOC` / `SEEK` accept the optional file-number `#`.** `LOF(#OpnFile)` and `SEEK(#1)` are PB/Win forms; the expression parser previously rejected `#` as `Token::Hash`. Both `LOF(#n)` and `LOF(n)` now parse.
+- **`CASE IS <expr>` is equality shorthand.** `CASE IS 0.0!` now means `CASE IS = 0.0!`; the parser only consumes a relation token when one is actually present, so the first operand is no longer swallowed.
+- **Chained `$` string equates resolve to their literal value.** `$TOOLTIPS_CLASS = $TOOLTIPS_CLASSA` now expands to `"tooltips_class32"` instead of the unresolved name. The CHW built-in string equates (`$NUL`, `$CRLF`, `$TAB`, `$SPC`, `$DQ`, ...) are seeded as ordinary string equates.
+- **`EXE.INST` is implemented in codegen** as the running module handle (`pb_get_hinstance`), matching `EXE.PATH$` / `EXE.NAME$`.
+- **Legacy `MAKWRD` and `MAKDWD` are implemented**: two bytes to a word and two words to a dword. The existing `MAK` path is unchanged.
+- **40 PB/Win built-in numeric and RGB equates are defined without `#INCLUDE`**: `%MAX_PATH`, `%HALFTONE`, `%MF_*`, `%SB_*`, `%SC_*`, `%SW_*`, `%WM_*`, `%WS_EX_*`, `%DS_*`, `%BS_*`, and the `%RGB_*` colours used by this source.
+- **Missing `#INCLUDE` is now a hard preprocessor error** with file and line, instead of a warning followed by `rc=0`. Missing `#RESOURCE BITMAP` / `ICON` / `RES` / `PBR` files now print a warning naming the file instead of being silently ignored.
+- **`setup.ps1` finds the Windows SDK through the registered `KitsRoot10`** in both registry views and through `WindowsSdkDir`, then falls back to the two legacy paths. This addresses the `failed to find the win sdk files` report without asking the user to reinstall the SDK.
+
+Verification:
+
+- `examples/batch466_test.bas` compiles and exits 0 on x64; it covers `LOF(#n)`, `SEEK(#n)`, `CASE IS 0.0!`, a chained `$` equate, `EXE.INST`, `MAKWRD`, and built-in `%` constants.
+- The full `CLONE_DRAW_017.BAS` (7,980 preprocessed lines, 827 top-level items) parses and links `GFX_DRAW.exe` with v0.2.250 when the missing `DllCreateWindowsDll.inc` and BMP resources are supplied from the user's project. The ZIP attached to the forum report contains neither the include nor the BMP files, so those warnings are expected until the complete project directory is present.
+- Full x64 `--compile-all`: **545 compiled, 0 failed**. i686 `--compile-all`: **540 compiled, 5 failed** (`batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test` and its `- Copy` duplicate); these are the same pre-existing x64-only or SLL export-name fixtures recorded for v0.2.248, and `batch466_test` itself compiles on i686.
 ### v0.2.249 (2026-12-09)
 
 Gary Beene batch 13 — 50 new samples (none used in batches 1–12), both compilers 50/50 compile; 49/50 windows launched plus one console-only sample; pixel result **45 identical / 3 near / 1 diff**, and a 48 s comparison MP4 is attached.

@@ -17092,7 +17092,16 @@ impl Parser {
                     Token::Neq => CaseOp::Neq,
                     _ => CaseOp::Eq,
                 };
-                self.advance();
+                // PBWin accepts `CASE IS 0.0!` as shorthand for
+                // `CASE IS = 0.0!`.  Only consume a token when it really is a
+                // relation operator; otherwise the first operand token must
+                // reach parse_expression (batch 466, CLONE_DRAW_017).
+                if matches!(
+                    self.peek(),
+                    Token::Lt | Token::Gt | Token::Lte | Token::Gte | Token::Eq | Token::Neq
+                ) {
+                    self.advance();
+                }
                 let expr = self.parse_expression()?;
                 patterns.push(CasePattern::Is(op, expr));
             // CASE < expr, CASE > expr, CASE <= expr, CASE >= expr (without IS keyword)
@@ -20715,6 +20724,25 @@ impl Parser {
                 } else {
                     Ok(Expr::Variable("EOF".to_string()))
                 }
+            }
+            // CHW LOF_function.htm / LOC_function.htm / SEEK_function.htm:
+            // the file-number argument may be written `#n` or plain `n`.
+            // PBWin samples use both (`LOF(#OpnFile)`, `SEEK(#1)`); the
+            // generic argument parser rejects '#' at expression start, so
+            // accept the optional number sign here (Walt Decker, batch 466).
+            Token::Identifier(name)
+                if matches!(name.to_uppercase().as_str(), "LOF" | "LOC" | "SEEK")
+                    && self.peek_at(1) == Some(&Token::LParen) =>
+            {
+                let fn_name = name.to_uppercase();
+                self.advance();
+                self.expect(&Token::LParen)?;
+                if self.peek() == &Token::Hash {
+                    self.advance();
+                }
+                let arg = self.parse_expression()?;
+                self.expect(&Token::RParen)?;
+                Ok(Expr::FunctionCall(fn_name, vec![arg]))
             }
             Token::Identifier(name) if name.eq_ignore_ascii_case("DIR$") => {
                 // DIR$(NEXT), DIR$(mask [, [ONLY] attr] [, TO DirData]) — the

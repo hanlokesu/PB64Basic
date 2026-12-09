@@ -217,6 +217,49 @@ fn utf8_char_len(b: u8) -> usize {
     }
 }
 
+/// Resolve a string-equate right-hand side against the equates already
+/// defined.  PBWin permits chains such as
+/// `$TOOLTIPS_CLASS = $TOOLTIPS_CLASSA`, and the final source text must be
+/// the literal value, not another `$name`.  Recursion is bounded by the map
+/// size so a self-referential definition cannot loop forever.
+fn resolve_equate_value(value: &str, map: &HashMap<String, String>) -> String {
+    let mut resolved = value.to_string();
+    for _ in 0..=map.len() {
+        let next = substitute_equates_fast(&resolved, map);
+        if next == resolved {
+            break;
+        }
+        resolved = next;
+    }
+    resolved
+}
+
+/// CHW `Built-in_string_equates.htm`: the compiler-provided ANSI equates.
+/// They are ordinary string equates, so seeding the table here makes them
+/// expand exactly like user-defined ones.
+fn builtin_string_equates() -> HashMap<String, String> {
+    HashMap::from([
+        ("$NUL".to_string(), "CHR$(0)".to_string()),
+        ("$BEL".to_string(), "CHR$(7)".to_string()),
+        ("$BS".to_string(), "CHR$(8)".to_string()),
+        ("$TAB".to_string(), "CHR$(9)".to_string()),
+        ("$LF".to_string(), "CHR$(10)".to_string()),
+        ("$VT".to_string(), "CHR$(11)".to_string()),
+        ("$FF".to_string(), "CHR$(12)".to_string()),
+        ("$CR".to_string(), "CHR$(13)".to_string()),
+        ("$CRLF".to_string(), "CHR$(13,10)".to_string()),
+        ("$EOF".to_string(), "CHR$(26)".to_string()),
+        ("$ESC".to_string(), "CHR$(27)".to_string()),
+        ("$SPC".to_string(), "CHR$(32)".to_string()),
+        ("$DQ".to_string(), "CHR$(34)".to_string()),
+        ("$DQ2".to_string(), "CHR$(34,34)".to_string()),
+        ("$SQ".to_string(), "CHR$(39)".to_string()),
+        ("$SQ2".to_string(), "CHR$(39,39)".to_string()),
+        ("$QCQ".to_string(), "CHR$(34, 44, 34)".to_string()),
+        ("$WHITESPACE".to_string(), "CHR$(32, 9, 13, 10)".to_string()),
+    ])
+}
+
 /// Preprocessor: resolves #INCLUDE, %CONSTANTS, MACRO blocks, and strips directives.
 pub struct Preprocessor {
     constants: HashMap<String, i64>,
@@ -338,8 +381,52 @@ impl Preprocessor {
                 // to 0 until set_target runs; this is not an official PBWin
                 // constant, so headers must guard it with %DEF.
                 ("%PB64_TARGET_64".to_string(), 0),
+                // CHW Built-in_numeric_equates.htm / Built_In_RGB_Color_Equates.htm:
+                // PBWin supplies these without any #INCLUDE.  CLONE_DRAW_017
+                // (Walt Decker) uses them, so they must be present before the
+                // source is parsed (batch 466).
+                ("%MAX_PATH".to_string(), 260),
+                ("%HALFTONE".to_string(), 4),
+                ("%BS_AUTORADIOBUTTON".to_string(), 0x0000_0009),
+                ("%BS_PUSHLIKE".to_string(), 0x0000_1000),
+                ("%DS_SYSMODAL".to_string(), 0x0000_0002),
+                ("%DS_CONTROL".to_string(), 0x0000_0400),
+                ("%MF_ENABLED".to_string(), 0x0000_0000),
+                ("%MF_GRAYED".to_string(), 0x0000_0001),
+                ("%MF_CHECKED".to_string(), 0x0000_0008),
+                ("%SB_HORZ".to_string(), 0),
+                ("%SB_VERT".to_string(), 1),
+                ("%SB_LINEUP".to_string(), 0),
+                ("%SB_LINEDOWN".to_string(), 1),
+                ("%SB_PAGEUP".to_string(), 2),
+                ("%SB_PAGEDOWN".to_string(), 3),
+                ("%SB_THUMBPOSITION".to_string(), 4),
+                ("%SB_TOP".to_string(), 6),
+                ("%SB_BOTTOM".to_string(), 7),
+                ("%SC_CLOSE".to_string(), 0x0000_F060),
+                ("%SC_RESTORE".to_string(), 0x0000_F120),
+                ("%SW_MINIMIZE".to_string(), 6),
+                ("%SW_NORMAL".to_string(), 1),
+                ("%SW_RESTORE".to_string(), 9),
+                ("%WM_DRAWITEM".to_string(), 0x002B),
+                ("%WM_HSCROLL".to_string(), 0x0114),
+                ("%WM_VSCROLL".to_string(), 0x0115),
+                ("%WM_NCACTIVATE".to_string(), 0x0086),
+                ("%WM_NCLBUTTONDOWN".to_string(), 0x00A1),
+                ("%WM_RBUTTONDOWN".to_string(), 0x0204),
+                ("%WM_RBUTTONUP".to_string(), 0x0205),
+                ("%WS_EX_APPWINDOW".to_string(), 0x0004_0000),
+                ("%WS_EX_NOPARENTNOTIFY".to_string(), 0x0000_0004),
+                ("%RGB_AQUAMARINE".to_string(), 0x00D4_FF7F),
+                ("%RGB_DIMGRAY".to_string(), 0x0069_6969),
+                ("%RGB_IVORY".to_string(), 0x00F0_FFFF),
+                ("%RGB_MOCCASIN".to_string(), 0x00B5_E4FF),
+                ("%RGB_PALEGOLDENROD".to_string(), 0x00AA_E8EE),
+                ("%RGB_PAPAYAWHIP".to_string(), 0x00D5_EFFF),
+                ("%RGB_SKYBLUE".to_string(), 0x00EB_CE87),
+                ("%RGB_STEELBLUE".to_string(), 0x00B4_8246),
             ]),
-            string_constants: HashMap::new(),
+            string_constants: builtin_string_equates(),
             included: HashSet::new(),
             collect_included: HashSet::new(),
             canonical_paths: HashMap::new(),
@@ -977,18 +1064,26 @@ impl Preprocessor {
                 if !res_id.is_empty() {
                     if let Some(res_path) = extract_string(raw_path) {
                         let resolved = file.parent().unwrap_or(Path::new(".")).join(&res_path);
-                        if resolved.exists() && !self.collect_only {
-                            let type_kind = match *kind_word {
-                                "BITMAP" => RawResType::Bitmap,
-                                "RCDATA" => RawResType::RcData,
-                                "WAVE" => RawResType::Wave,
-                                _ => RawResType::TypeLib,
-                            };
-                            self.raw_resources.push(RawResource {
-                                id: res_id,
-                                type_kind,
-                                path: resolved,
-                            });
+                        if resolved.exists() {
+                            if !self.collect_only {
+                                let type_kind = match *kind_word {
+                                    "BITMAP" => RawResType::Bitmap,
+                                    "RCDATA" => RawResType::RcData,
+                                    "WAVE" => RawResType::Wave,
+                                    _ => RawResType::TypeLib,
+                                };
+                                self.raw_resources.push(RawResource {
+                                    id: res_id,
+                                    type_kind,
+                                    path: resolved,
+                                });
+                            }
+                        } else if !self.collect_only {
+                            eprintln!(
+                                "[PB64Basic] warning: #RESOURCE {} file not found: {}",
+                                kind_word,
+                                resolved.display()
+                            );
                         }
                     }
                 }
@@ -1028,11 +1123,19 @@ impl Preprocessor {
                     .trim();
                 if let Some(res_path) = extract_string(rest) {
                     let resolved = file.parent().unwrap_or(Path::new(".")).join(&res_path);
-                    if resolved.exists() && !self.collect_only {
-                        self.res_files.push(ResFileEntry {
-                            path: resolved,
-                            is_pbr,
-                        });
+                    if resolved.exists() {
+                        if !self.collect_only {
+                            self.res_files.push(ResFileEntry {
+                                path: resolved,
+                                is_pbr,
+                            });
+                        }
+                    } else if !self.collect_only {
+                        eprintln!(
+                            "[PB64Basic] warning: #RESOURCE {} file not found: {}",
+                            if is_pbr { "PBR" } else { "RES" },
+                            resolved.display()
+                        );
                     }
                 }
                 i += 1;
@@ -1056,11 +1159,18 @@ impl Preprocessor {
                     let lower = res_path.to_ascii_lowercase();
                     if lower.ends_with(".pbr") || lower.ends_with(".res") {
                         let resolved = file.parent().unwrap_or(Path::new(".")).join(&res_path);
-                        if resolved.exists() && !self.collect_only {
-                            self.res_files.push(ResFileEntry {
-                                path: resolved,
-                                is_pbr: lower.ends_with(".pbr"),
-                            });
+                        if resolved.exists() {
+                            if !self.collect_only {
+                                self.res_files.push(ResFileEntry {
+                                    path: resolved,
+                                    is_pbr: lower.ends_with(".pbr"),
+                                });
+                            }
+                        } else if !self.collect_only {
+                            eprintln!(
+                                "[PB64Basic] warning: #RESOURCE file not found: {}",
+                                resolved.display()
+                            );
                         }
                         i += 1;
                         continue;
@@ -1104,8 +1214,15 @@ impl Preprocessor {
                 if !res_id.is_empty() {
                     if let Some(icon_path) = extract_string(raw_path) {
                         let resolved = file.parent().unwrap_or(Path::new(".")).join(&icon_path);
-                        if resolved.exists() && !self.collect_only {
-                            self.resources.push((res_id, resolved));
+                        if resolved.exists() {
+                            if !self.collect_only {
+                                self.resources.push((res_id, resolved));
+                            }
+                        } else if !self.collect_only {
+                            eprintln!(
+                                "[PB64Basic] warning: #RESOURCE ICON file not found: {}",
+                                resolved.display()
+                            );
                         }
                     }
                 }
@@ -1217,7 +1334,11 @@ impl Preprocessor {
                             lines.extend(inc_lines);
                         }
                         Err(e) => {
-                            eprintln!("Warning: failed to include {}: {}", resolved.display(), e);
+                            return Err(PbError::preprocessor(
+                                format!("#INCLUDE \"{}\" cannot be opened: {}", inc_path, e),
+                                file.to_str(),
+                                i + 1,
+                            ));
                         }
                     }
                 }
@@ -1235,9 +1356,9 @@ impl Preprocessor {
                 if let Some(eq_pos) = trimmed_full.find('=') {
                     let name = trimmed_full[..eq_pos].trim().to_uppercase();
                     if name.starts_with('$') && name.len() > 1 {
-                        let val_str = strip_comment(trimmed_full[eq_pos + 1..].trim());
-                        self.string_constants
-                            .insert(name.clone(), val_str.to_string());
+                        let raw_val = strip_comment(trimmed_full[eq_pos + 1..].trim());
+                        let val_str = resolve_equate_value(&raw_val, &self.string_constants);
+                        self.string_constants.insert(name.clone(), val_str);
                     }
                 }
                 i += 1;

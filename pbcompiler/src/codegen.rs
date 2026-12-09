@@ -87,6 +87,48 @@ const PB_BUILTIN_EQUATES: &[(&str, i64)] = &[
     ("%RGB_WHITE", 0x00FFFFFF),
     ("%RGB_PALETURQUOISE", 0x00EEEEAF),
     ("%GRAY", 0x00808080),
+    /* Additional PBWin built-in colour equates used by CLONE_DRAW_017. */
+    ("%RGB_AQUAMARINE", 0x00D4FF7F),
+    ("%RGB_DIMGRAY", 0x00696969),
+    ("%RGB_IVORY", 0x00F0FFFF),
+    ("%RGB_MOCCASIN", 0x00B5E4FF),
+    ("%RGB_PALEGOLDENROD", 0x00AAE8EE),
+    ("%RGB_PAPAYAWHIP", 0x00D5EFFF),
+    ("%RGB_SKYBLUE", 0x00EBCE87),
+    ("%RGB_STEELBLUE", 0x00B48246),
+    /* PBWin built-in Win32 constants (no #INCLUDE needed). */
+    ("%MAX_PATH", 260),
+    ("%HALFTONE", 4),
+    ("%BS_AUTORADIOBUTTON", 0x00000009),
+    ("%BS_PUSHLIKE", 0x00001000),
+    ("%DS_SYSMODAL", 0x00000002),
+    ("%DS_CONTROL", 0x00000400),
+    ("%MF_ENABLED", 0x00000000),
+    ("%MF_GRAYED", 0x00000001),
+    ("%MF_CHECKED", 0x00000008),
+    ("%SB_HORZ", 0),
+    ("%SB_VERT", 1),
+    ("%SB_LINEUP", 0),
+    ("%SB_LINEDOWN", 1),
+    ("%SB_PAGEUP", 2),
+    ("%SB_PAGEDOWN", 3),
+    ("%SB_THUMBPOSITION", 4),
+    ("%SB_TOP", 6),
+    ("%SB_BOTTOM", 7),
+    ("%SC_CLOSE", 0x0000F060),
+    ("%SC_RESTORE", 0x0000F120),
+    ("%SW_MINIMIZE", 6),
+    ("%SW_NORMAL", 1),
+    ("%SW_RESTORE", 9),
+    ("%WM_DRAWITEM", 0x002B),
+    ("%WM_HSCROLL", 0x0114),
+    ("%WM_VSCROLL", 0x0115),
+    ("%WM_NCACTIVATE", 0x0086),
+    ("%WM_NCLBUTTONDOWN", 0x00A1),
+    ("%WM_RBUTTONDOWN", 0x0204),
+    ("%WM_RBUTTONUP", 0x0205),
+    ("%WS_EX_APPWINDOW", 0x00040000),
+    ("%WS_EX_NOPARENTNOTIFY", 0x00000004),
     /* PBWin also exposes the short colour names. */
     ("%BLACK", 0x00000000),
     ("%BLUE", 0x00FF0000),
@@ -34273,7 +34315,7 @@ impl Compiler {
                     Some(v) => v,
                     None => {
                         self.warnings
-                            .push(format!("unknown equate %{} treated as 0", upper));
+                            .push(format!("unknown equate {} treated as 0", upper));
                         0
                     }
                 };
@@ -35169,6 +35211,11 @@ impl Compiler {
                     let mn = normalize_name(member);
                     if bn == "EXE" && mn == "PATH" {
                         return Ok(fb.call(&IrType::Ptr, "pb_exe_path", &[]));
+                    }
+                    if bn == "EXE" && mn == "INST" {
+                        // CHW EXE.INST: the instance handle of the running
+                        // executable.  Same value PBMAIN/WINMAIN receives.
+                        return Ok(fb.call(&IrType::Ptr, "pb_get_hinstance", &[]));
                     }
                     if bn == "EXE" && (mn == "NAME" || mn == "FULL") {
                         return Ok(fb.call(&IrType::Ptr, "pb_exe_name", &[]));
@@ -37778,6 +37825,24 @@ impl Compiler {
                     }
                 }
                 Some(Ok(fb.const_i32(size)))
+            }
+            "MAKWRD" => {
+                // Legacy PB function: MAKWRD(lowbyte, highbyte) -> WORD.
+                // CHW MAK_function.htm notes MAK supersedes it, but old
+                // sources (CLONE_DRAW_017) still call it.
+                let lo = self.compile_expr(fb, &args[0]);
+                let hi = self.compile_expr(fb, &args[1]);
+                match (lo, hi) {
+                    (Ok(lo), Ok(hi)) => {
+                        let lo = self.to_i32(fb, &lo);
+                        let hi = self.to_i32(fb, &hi);
+                        let lo = fb.and(&lo, &fb.const_i32(0xFF));
+                        let hi = fb.and(&hi, &fb.const_i32(0xFF));
+                        let hi = fb.shl(&hi, &fb.const_i32(8));
+                        Some(Ok(fb.or(&lo, &hi)))
+                    }
+                    (Err(e), _) | (_, Err(e)) => Some(Err(e)),
+                }
             }
             "ENVIRON" => {
                 let var_name = self.compile_expr(fb, &args[0]);
