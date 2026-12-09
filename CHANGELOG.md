@@ -5,6 +5,27 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.254 (2026-12-09)
+
+**Verification and packaging release. No compiler language change.** This release closes the batch 14 pixel audit, adds a DIM ... AT regression sample, and re-verifies that the console-aware wrapper is actually inside the downloaded zip.
+
+- **batch 14 final tally: 48 identical / 1 `pb64_extra` / 1 console-only `no_pair` / 0 `near` / 0 `diff`.** This corrects the 46 identical / 3 near figure in v0.2.253. The two former `near` samples were harness artifacts, not compiler output differences: `0233` and `0349` each differed by one 1×13-pixel caret line, an orange XOR caret drawn only when the target edit control held focus. The comparison harness now normalizes focus/selection on both sides and waits for the caret XOR phase before `PrintWindow`; both samples now measure 0.000%.
+- **`0422` is classified as `pb64_extra`, not `near`.** PB64 renders the 16×16 bitmap loaded by `GRAPHIC BITMAP LOAD`, while PBWin10 leaves that toolbar button blank (its own source comment says "file is loaded, but not visible"). The PBWin region has one flat color; the PB64 region has 227 colors. The report keeps this visible as a PB64-only rendering instead of claiming pixel identity.
+- **`CHK_CONSOLE.EXE` is explicitly packaged and verified.** `build-release-v2.ps1` copies it next to `PB64Basic.exe`, and the zip check treats it as a legal root binary. The wrapper keeps GUI applications GUI: `pbPacMan` builds with PE subsystem 2 (GUI), and the scanner ignores DDT `GRAPHIC PRINT` / `TXT PRINT` and `PRINT #file`. `compile.bat` and `jkide/JKIDE.ini` use `CHK_CONSOLE.EXE`.
+- **`examples/batch469_test.bas` covers absolute arrays again.** The sample uses `DIM m(10) AS DWORD AT VARPTR(s)` with `MKL$`/`MID$` and asserts every element; it compiles and runs with `FAILURES: 0` on x64 and i686.
+- **Version-locked examples were refreshed to v0.2.254.** The sixteen `batch445`–`batch460` samples assert the compiler version string; they were updated together with `VERSION`, so the x64 headless sweep stays at 0 run failures.
+- **`jkide/JKIDE.ini` defaults now point at `D:\PB64Basic-Enhanced-v0.2.254-x64\`.** `Pb64Exe`, `Pb64Cwd` and `AndroidPb64Exe` no longer contain the old development-checkout path.
+
+Verification:
+
+- x64 PB64 `--compile-all`: **548 compiled / 0 failed**.
+- x64 PB64 `--all-headless`: **385 compiled / 0 failed, 381 run OK / 0 failed, 4 no-exe**.
+- i686 PB64 `--compile-all`: **543 compiled / 5 failed** (the same five pre-existing fixtures: `batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test`, `batch327_test - Copy`).
+- CHK_CONSOLE wrapper sweep: x64 **548 compiled / 0 failed**, x64 headless **385 compiled / 381 run OK / 0 failed / 4 no-exe**, i686 **543 compiled / 5 known fixtures failed**.
+- batch 14: 50/50 compile on both compilers; 49 window pairs and 1 console-only pair.
+- `batch469_test`: x64 and i686 compile rc=0, run rc=0, `FAILURES: 0`.
+- Release zip: `CHK_CONSOLE.EXE` present at the package root; `verify_release_zip.py --smoke` passes.
+
 ### v0.2.253 (2026-12-09)
 
 Gary Beene batch 14 — 50 samples that did not appear in batches 1–13. Both compilers build all 50; 49 launch a window and one is console-only. The final pixel result is **46 identical / 3 near / 0 diff / 1 console-only**, with a maximum difference of 0.202% across the 49 window pairs. A 42 s comparison MP4 is attached.

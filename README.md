@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 468 (v0.2.253). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 469 (v0.2.254). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 469 (v0.2.254) - verification/packaging release: batch14 final 48 identical / 1 pb64_extra / 1 console-only / 0 near; CHK_CONSOLE.EXE explicitly packaged and PE-checked; batch469 DIM AT test x64+i686.
 > batch 468 (v0.2.253) - batch14 Gary Beene 50-sample dual-compile/dual-run; 46 identical / 3 near / 0 diff / 1 console-only no_pair. Fixed GRAPHIC(VIEW.X/Y) parse+codegen. x64 compile-all 547/0; x64 headless 384 compiled / 380 ran / 4 no-exe; i686 542/5 known fixtures. CHK_CONSOLE.EXE included; MP4 42.0 s.
 > batch 467 (v0.2.252) - follow-up to v0.2.251. `CHK_CONSOLE.EXE` no longer mistakes DDT `GRAPHIC PRINT` (and `TXT PRINT`) for console `PRINT`, and now canonicalizes the original source directory before rewriting relative `#RESOURCE` paths in the ported copy. Without that, `.\examples\batch178_test.bas` rewrote its icon path under the temp port directory; the compiler warned that the icon was missing and the IMAGEX 48x48 check failed. The scanner accepts `PRINT` only at statement start or directly after `THEN`/`ELSE`, skips `PRINT #file`, and preserves explicit `#CONSOLE ON`/`#CONSOLE OFF`. `batch178_test`, `batch367_test`, `batch467_test`, and the version-locked batch445-batch460 checks pass.
 > batch 466 (v0.2.250) - Walt Decker's CLONE_DRAW_017.BAS (PUMP tid=142 pid=1309): fixed LOF/LOC/SEEK optional #, CASE IS equality shorthand, chained $ string equates, EXE.INST, MAKWRD/MAKDWD, and 40 PBWin built-in constants; missing #INCLUDE is now a hard error and missing #RESOURCE files warn. setup.ps1 finds the Windows SDK through both registry views and WindowsSdkDir. batch466_test covers the parser/runtime paths.
@@ -1276,9 +1277,9 @@ The same PowerBASIC source, compiled twice: PB/Win 10 on the left and PB64Basic 
 | [Batch 11](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.242/pb64basic-vs-pbwin10-batch11.mp4) | 50 fresh samples on v0.2.242. | 50/50 identical | 53 s |
 | [Batch 12](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.244/pb64basic-vs-pbwin10-batch12.mp4) | 50 fresh samples on v0.2.244. | 42 identical / 1 near / 7 diff | 54 s |
 | [Batch 13](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.249/pb64basic-vs-pbwin10-batch13.mp4) | 50 fresh samples on v0.2.249. | 45 identical / 3 near / 1 diff / 1 console-only | 48 s |
-| [Batch 14](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.253/pb64basic-vs-pbwin10-batch14.mp4) | 50 fresh samples on v0.2.253. | 46 identical / 3 near / 0 diff / 1 console-only | 42 s |
+| [Batch 14](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.253/pb64basic-vs-pbwin10-batch14.mp4) | 50 fresh samples on v0.2.253; final semantics after the v0.2.254 re-audit. | 48 identical / 1 PB64-only / 1 console-only (v0.2.253 report: 46 / 3 / 1) | 42 s |
 
-All videos are 1920x1080 H.264 MP4. Same-name duplicate assets are linked to the newest release: `pb64basic-vs-pbwin10-batch12.mp4` is attached to both v0.2.243 and v0.2.244, and the v0.2.244 copy is linked above. Batch 8 initial (55 s) and Batch 8 re-run (52 s) are different runs, so both are listed. Batch 9's skipped sample is documented in its release notes; batch 10's three skipped samples and six diff pairs, batch 12's one near and seven diff pairs, batch 13's three near / one diff / one console-only sample, and batch 14's three near / one console-only sample plus its archived runtime gaps are documented in `CHANGELOG.md` and the release notes. Batches 1-2 are not claimed as pixel-proven because no standalone pixel-pair set is stored in this repository.
+All videos are 1920x1080 H.264 MP4. Same-name duplicate assets are linked to the newest release: `pb64basic-vs-pbwin10-batch12.mp4` is attached to both v0.2.243 and v0.2.244, and the v0.2.244 copy is linked above. Batch 8 initial (55 s) and Batch 8 re-run (52 s) are different runs, so both are listed. Batch 9's skipped sample is documented in its release notes; batch 10's three skipped samples and six diff pairs, batch 12's one near and seven diff pairs, batch 13's three near / one diff / one console-only sample, and batch 14's former three near samples (two caret artifacts now identical, one PB64-only bitmap) plus one console-only sample and its archived runtime gaps are documented in `CHANGELOG.md` and the release notes. Batches 1-2 are not claimed as pixel-proven because no standalone pixel-pair set is stored in this repository.
 
 ## Credits & License
 
@@ -1303,6 +1304,28 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+
+### v0.2.254 (2026-12-09)
+
+**Verification and packaging release. No compiler language change.** This release closes the batch 14 pixel audit, adds a DIM ... AT regression sample, and re-verifies that the console-aware wrapper is actually inside the downloaded zip.
+
+- **batch 14 final tally: 48 identical / 1 `pb64_extra` / 1 console-only `no_pair` / 0 `near` / 0 `diff`.** This corrects the 46 identical / 3 near figure in v0.2.253. The two former `near` samples were harness artifacts, not compiler output differences: `0233` and `0349` each differed by one 1×13-pixel caret line, an orange XOR caret drawn only when the target edit control held focus. The comparison harness now normalizes focus/selection on both sides and waits for the caret XOR phase before `PrintWindow`; both samples now measure 0.000%.
+- **`0422` is classified as `pb64_extra`, not `near`.** PB64 renders the 16×16 bitmap loaded by `GRAPHIC BITMAP LOAD`, while PBWin10 leaves that toolbar button blank (its own source comment says "file is loaded, but not visible"). The PBWin region has one flat color; the PB64 region has 227 colors. The report keeps this visible as a PB64-only rendering instead of claiming pixel identity.
+- **`CHK_CONSOLE.EXE` is explicitly packaged and verified.** `build-release-v2.ps1` copies it next to `PB64Basic.exe`, and the zip check treats it as a legal root binary. The wrapper keeps GUI applications GUI: `pbPacMan` builds with PE subsystem 2 (GUI), and the scanner ignores DDT `GRAPHIC PRINT` / `TXT PRINT` and `PRINT #file`. `compile.bat` and `jkide/JKIDE.ini` use `CHK_CONSOLE.EXE`.
+- **`examples/batch469_test.bas` covers absolute arrays again.** The sample uses `DIM m(10) AS DWORD AT VARPTR(s)` with `MKL$`/`MID$` and asserts every element; it compiles and runs with `FAILURES: 0` on x64 and i686.
+- **Version-locked examples were refreshed to v0.2.254.** The sixteen `batch445`–`batch460` samples assert the compiler version string; they were updated together with `VERSION`, so the x64 headless sweep stays at 0 run failures.
+- **`jkide/JKIDE.ini` defaults now point at `D:\PB64Basic-Enhanced-v0.2.254-x64\`.** `Pb64Exe`, `Pb64Cwd` and `AndroidPb64Exe` no longer contain the old development-checkout path.
+
+Verification:
+
+- x64 PB64 `--compile-all`: **548 compiled / 0 failed**.
+- x64 PB64 `--all-headless`: **385 compiled / 0 failed, 381 run OK / 0 failed, 4 no-exe**.
+- i686 PB64 `--compile-all`: **543 compiled / 5 failed** (the same five pre-existing fixtures: `batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test`, `batch327_test - Copy`).
+- CHK_CONSOLE wrapper sweep: x64 **548 compiled / 0 failed**, x64 headless **385 compiled / 381 run OK / 0 failed / 4 no-exe**, i686 **543 compiled / 5 known fixtures failed**.
+- batch 14: 50/50 compile on both compilers; 49 window pairs and 1 console-only pair.
+- `batch469_test`: x64 and i686 compile rc=0, run rc=0, `FAILURES: 0`.
+- Release zip: `CHK_CONSOLE.EXE` present at the package root; `verify_release_zip.py --smoke` passes.
+
 ### v0.2.253 (2026-12-09)
 
 Gary Beene batch 14 — 50 samples that did not appear in batches 1–13. Both compilers build all 50; 49 launch a window and one is console-only. The final pixel result is **46 identical / 3 near / 0 diff / 1 console-only**, with a maximum difference of 0.202% across the 49 window pairs. A 42 s comparison MP4 is attached.
