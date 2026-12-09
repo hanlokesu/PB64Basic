@@ -1307,6 +1307,7 @@ Follow-up packaging fix for v0.2.251. `CHK_CONSOLE.EXE` now canonicalizes the or
 
 - Full x64 `--compile-all` on the fixed wrapper: **546 compiled, 0 failed**. i686 `--compile-all`: **541 compiled, 5 failed** (the same five pre-existing x64-only or SLL export-name fixtures). The x64 headless sweep on the fixed wrapper is **383 compiled / 0 failed, 379 run OK / 0 failed, 4 no-exe**. The compiler code is unchanged between that sweep and the final v0.2.252 stamp; the post-version-stamp targeted run is **19/19** (`batch178`, `batch367`, `batch467`, and batch445-batch460).
 - Version-locked examples batch445-batch460 now assert `v0.2.252`.
+- `jkide/JKIDE.ini` defaults now point at `D:\PB64Basic-Enhanced-v0.2.252-x64\CHK_CONSOLE.EXE`, with `Pb64Cwd` in the same folder. The v0.2.251 package still carried the stale v0.2.249 default; the 32-bit target uses the same `Pb64Exe` and differs only by `Pb64RuntimeX86`.
 
 ### v0.2.251 (2026-12-09)
 
