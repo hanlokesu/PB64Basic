@@ -12,7 +12,9 @@
    literals are ignored) and looks for:
    - `#CONSOLE ON`
    - `#CONSOLE OFF`
-   - `PRINT` / `PRINT AT` (but not `PRINT #file`)
+   - a real console `PRINT` / `PRINT AT`: it must start a statement or follow
+     `THEN` / `ELSE`. `GRAPHIC PRINT` and `TXT PRINT` are GUI drawing methods,
+     not console output, and are ignored. `PRINT #file` is also ignored.
 3. If `PRINT` is present and no `#CONSOLE` directive is present, appends
    `--console` so the linked EXE uses the console subsystem.
 4. Chooses the runtime object next to the wrapper first (the release package
@@ -57,8 +59,12 @@ redistributable dependency.
 
 - Only the source file named on the command line is scanned; `#INCLUDE` files
   are not followed.
-- `DDT` is not given a separate MessageBox path. A source that contains both
-  `PRINT` and `DDT` follows the same `#CONSOLE` rule as any other source.
+- A `PRINT` token is treated as console output only when it starts a statement
+  or follows `THEN` / `ELSE`. `GRAPHIC PRINT` and `TXT PRINT` are excluded;
+  `PRINT #file` is excluded.
+- `DDT` is not given a separate MessageBox path. A source that contains both a
+  real console `PRINT` and `DDT` follows the same `#CONSOLE` rule as any other
+  source.
 - `--dll`, `--obj-only`, `--parse-only` and `--emit-llvm` builds never receive
   an automatic `--console`.
 - The wrapper does not change compiler semantics; it only chooses the

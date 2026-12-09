@@ -642,8 +642,10 @@ fn run(exe: &Path, args: &[String]) -> i32 {
 }
 
 fn scan_console(path: &Path) -> ConsoleNeed {
-    let text = read_source(path);
+    scan_text(&read_source(path))
+}
 
+fn scan_text(text: &str) -> ConsoleNeed {
     let mut on = false;
     let mut off = false;
     let mut print = false;
@@ -667,7 +669,15 @@ fn scan_console(path: &Path) -> ConsoleNeed {
                     }
                 }
                 if words[i].eq_ignore_ascii_case("PRINT") {
-                    if i > 0 && words[i - 1].eq_ignore_ascii_case("TXT") {
+                    // Only a real console PRINT starts a statement: either the
+                    // first word, or directly after THEN / ELSE.  This excludes
+                    // DDT methods such as `GRAPHIC PRINT` and `TXT PRINT`,
+                    // which are GUI drawing commands, not console output.
+                    let statement_start = i == 0
+                        || words.get(i - 1).is_some_and(|prev| {
+                            prev.eq_ignore_ascii_case("THEN") || prev.eq_ignore_ascii_case("ELSE")
+                        });
+                    if !statement_start {
                         continue;
                     }
                     if let Some(next) = words.get(i + 1) {
@@ -745,4 +755,50 @@ fn words(s: &str) -> Vec<String> {
         out.push(cur);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{scan_text, ConsoleNeed};
+
+    #[test]
+    fn graphic_print_is_not_console() {
+        assert_eq!(scan_text("GRAPHIC PRINT s;\n"), ConsoleNeed::None);
+    }
+
+    #[test]
+    fn txt_print_is_not_console() {
+        assert_eq!(scan_text("TXT PRINT s;\n"), ConsoleNeed::None);
+    }
+
+    #[test]
+    fn plain_print_needs_console() {
+        assert_eq!(scan_text("PRINT \"hello\"\n"), ConsoleNeed::Heuristic);
+    }
+
+    #[test]
+    fn print_after_then_needs_console() {
+        assert_eq!(
+            scan_text("IF x THEN PRINT \"hello\"\n"),
+            ConsoleNeed::Heuristic
+        );
+    }
+
+    #[test]
+    fn print_to_file_does_not_need_console() {
+        assert_eq!(scan_text("PRINT #f, FORMAT$(gHiScore)\n"), ConsoleNeed::None);
+    }
+
+    #[test]
+    fn explicit_off_wins_over_graphic_print() {
+        assert_eq!(
+            scan_text("#CONSOLE OFF\nGRAPHIC PRINT s;\n"),
+            ConsoleNeed::Off
+        );
+    }
+
+    #[test]
+    fn explicit_on_wins() {
+        assert_eq!(scan_text("#CONSOLE ON\nPRINT \"hello\"\n"), ConsoleNeed::On);
+    }
 }

@@ -86,3 +86,33 @@ This also fixes the apparent "run failed" when output is piped: `PRINT` writes t
 non-runnable SLL source, so `batch277_conversion_host` failed to link. The
 non-runnable branch now keeps `.sll`/`.dll` and removes only
 `.exe/_x64.exe/_x86.exe/.ll/.obj/.log`.
+
+## v0.2.251: DDT `GRAPHIC PRINT` was misread as console output
+
+`pbPacMan.bas` lines 637 and 640 use `GRAPHIC PRINT s;` to draw the oval button
+captions. The old scanner flagged every standalone word `PRINT` except `TXT
+PRINT` and `PRINT #file`. It therefore appended `--console`, the PE subsystem
+became 3 (CUI), Windows opened a CMD window, and closing that window killed the
+game. The wrapper never inserts `#CONSOLE ON` into the source; it only changes
+the compiler command line.
+
+The scanner now requires `PRINT` to be the first word of a statement, or to
+follow `THEN` / `ELSE`. Any other preceding word (`GRAPHIC`, `TXT`, or another
+method name) is not a console PRINT. `PRINT #file` stays excluded, and explicit
+`#CONSOLE ON` / `#CONSOLE OFF` still take precedence.
+
+Evidence:
+
+- `tools/chk_console/chk_console.rs`: 7 unit tests passed, including
+  `GRAPHIC PRINT`, `TXT PRINT`, plain `PRINT`, `IF ... THEN PRINT`,
+  `PRINT #file`, explicit OFF, and explicit ON.
+- `examples/batch467_test.bas`: DDT dialog with `GRAPHIC PRINT`; x64 compile
+  rc=0, PE subsystem 2, run exit 0.
+- `pbPacMan.bas`: before the fix the log contained `PRINT found ... add
+  --console` and the EXE had subsystem 3; after the fix the message is absent
+  and the EXE has subsystem 2 (404,992 B).
+- A true-positive console probe with `PRINT "console probe"` still prints the
+  message and produces subsystem 3.
+- Full sweep: x64 **546 compiled / 0 failed**; i686 **541 compiled / 5 failed**
+  (the five known x64-only / SLL fixtures).
+
