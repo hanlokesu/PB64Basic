@@ -50,6 +50,35 @@ Explicit `#CONSOLE ON` or `#CONSOLE OFF` always wins over the `PRINT` heuristic.
 If both directives are present, the wrapper warns and does not add `--console`
 (`OFF` wins).
 
+## Orphan console handling (v0.2.255)
+
+`CHK_CONSOLE.EXE` stays a console-subsystem program because it uses
+`println!` / `eprintln!` and must keep a valid stdout handle. When a GUI parent
+(Explorer, JK-IDE, a desktop shortcut) starts it directly, Windows may create a
+console window that no one can read; closing that window can also look like it
+kills the build.
+
+At startup the wrapper checks `GetConsoleProcessList`. If this wrapper is the
+only process attached to the console:
+
+- classic `conhost` (`ConsoleWindowClass`): hides the window through
+  `GetConsoleWindow()` + `ShowWindow(SW_HIDE)`;
+- Windows Terminal (`PseudoConsoleWindow`): hides the separate
+  `CASCADIA_HOSTING_WINDOW_CLASS` top-level window only when its process was
+  created within 30 seconds of the wrapper. That guard avoids hiding an
+  already-running terminal that may have other tabs. The hide is repeated for
+  about 1.6 seconds because Windows Terminal can re-show its host once during
+  startup.
+
+If the wrapper is started from an existing shell (`cmd.exe`, PowerShell,
+Windows Terminal), `GetConsoleProcessList` returns more than one process and
+nothing is hidden. A short flash of the Windows Terminal host is still possible
+before the first hide; it is not a steady black window.
+
+Set `CHK_CONSOLE_TRACE=<path>` to append a one-line diagnostic record
+(`count`, PIDs, HWND, class, host PID, host freshness). The variable is unset in
+normal use and the trace code has no effect.
+
 ## Build
 
 ```powershell
@@ -73,3 +102,6 @@ redistributable dependency.
   an automatic `--console`.
 - The wrapper does not change compiler semantics; it only chooses the
   subsystem flag, the runtime object and the port path.
+- Orphan-console hiding is best effort: it only acts when the wrapper owns the
+  console, and it deliberately leaves an older Windows Terminal process alone
+  to protect other tabs.

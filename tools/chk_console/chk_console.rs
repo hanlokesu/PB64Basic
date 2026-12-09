@@ -13,6 +13,7 @@ enum ConsoleNeed {
 }
 
 fn main() {
+    hide_orphan_console();
     let current = env::current_exe().unwrap_or_else(|_| PathBuf::from("CHK_CONSOLE.EXE"));
     let home = current
         .parent()
@@ -183,6 +184,227 @@ fn main() {
     let code = run(&real, &args);
     exit(code);
 }
+
+#[cfg(windows)]
+fn hide_orphan_console() {
+    use std::ffi::c_void;
+    use std::io::Write;
+
+    #[repr(C)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        #[link_name = "GetConsoleProcessList"]
+        fn get_console_process_list(list: *mut u32, count: u32) -> u32;
+        #[link_name = "GetConsoleWindow"]
+        fn get_console_window() -> *mut c_void;
+        #[link_name = "GetConsoleTitleW"]
+        fn get_console_title_w(title: *mut u16, count: u32) -> u32;
+        #[link_name = "OpenProcess"]
+        fn open_process(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        #[link_name = "GetProcessTimes"]
+        fn get_process_times(
+            process: *mut c_void,
+            creation: *mut FileTime,
+            exit: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
+        #[link_name = "CloseHandle"]
+        fn close_handle(handle: *mut c_void) -> i32;
+        #[link_name = "GetCurrentProcess"]
+        fn get_current_process() -> *mut c_void;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        #[link_name = "ShowWindow"]
+        fn show_window(hwnd: *mut c_void, cmd_show: i32) -> i32;
+        #[link_name = "IsWindowVisible"]
+        fn is_window_visible(hwnd: *mut c_void) -> i32;
+        #[link_name = "GetClassNameW"]
+        fn get_class_name(hwnd: *mut c_void, name: *mut u16, count: i32) -> i32;
+        #[link_name = "FindWindowW"]
+        fn find_window_w(class: *const u16, title: *const u16) -> *mut c_void;
+        #[link_name = "GetWindowThreadProcessId"]
+        fn get_window_thread_process_id(hwnd: *mut c_void, pid: *mut u32) -> u32;
+        #[link_name = "IsWindow"]
+        fn is_window(hwnd: *mut c_void) -> i32;
+    }
+
+    fn hide_host_later() {
+        std::thread::spawn(|| {
+            let mut checked: Option<usize> = None;
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                let mut title = [0u16; 512];
+                let title_len =
+                    unsafe { get_console_title_w(title.as_mut_ptr(), title.len() as u32) };
+                if title_len == 0 {
+                    continue;
+                }
+                let class = wide("CASCADIA_HOSTING_WINDOW_CLASS");
+                let host = unsafe { find_window_w(class.as_ptr(), title.as_ptr()) };
+                if host.is_null() {
+                    continue;
+                }
+                let bits = host as usize;
+                if checked != Some(bits) {
+                    let (fresh, _) = host_is_fresh(host);
+                    if !fresh {
+                        continue;
+                    }
+                    checked = Some(bits);
+                }
+                unsafe {
+                    if is_window(host) != 0 {
+                        show_window(host, 0);
+                    }
+                }
+            }
+        });
+    }
+
+    fn wide(value: &str) -> Vec<u16> {
+        value.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn filetime_value(value: &FileTime) -> u64 {
+        ((value.high as u64) << 32) | value.low as u64
+    }
+
+    unsafe fn process_creation_time(handle: *mut c_void) -> Option<u64> {
+        if handle.is_null() {
+            return None;
+        }
+        let mut creation = FileTime { low: 0, high: 0 };
+        let mut exit = FileTime { low: 0, high: 0 };
+        let mut kernel = FileTime { low: 0, high: 0 };
+        let mut user = FileTime { low: 0, high: 0 };
+        let ok = get_process_times(
+            handle,
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        );
+        (ok != 0).then_some(filetime_value(&creation))
+    }
+
+    fn current_creation_time() -> Option<u64> {
+        unsafe { process_creation_time(get_current_process()) }
+    }
+
+    fn host_is_fresh(host: *mut c_void) -> (bool, u32) {
+        let mut pid = 0u32;
+        unsafe {
+            get_window_thread_process_id(host, &mut pid);
+        }
+        if pid == 0 {
+            return (false, pid);
+        }
+        let current = match current_creation_time() {
+            Some(value) => value,
+            None => return (false, pid),
+        };
+        let handle = unsafe { open_process(0x1000, 0, pid) }; // PROCESS_QUERY_LIMITED_INFORMATION
+        if handle.is_null() {
+            return (false, pid);
+        }
+        let created = unsafe { process_creation_time(handle) };
+        unsafe {
+            close_handle(handle);
+        }
+        let fresh = created
+            .map(|value| value.saturating_add(30 * 10_000_000) >= current)
+            .unwrap_or(false);
+        (fresh, pid)
+    }
+
+    // A console application started by a GUI parent gets a console of its
+    // own.  If this wrapper is the only process attached to that console,
+    // nobody can read it and closing it can look like a stray black window.
+    // Hide it instead of switching the wrapper to the GUI subsystem: the
+    // wrapper still uses println!/eprintln! and needs a valid stdout handle.
+    //
+    // Classic conhost exposes the visible frame through GetConsoleWindow().
+    // Windows Terminal (the default on Windows 11) instead exposes a
+    // PseudoConsoleWindow; the visible tab/window is a separate
+    // CASCADIA_HOSTING_WINDOW_CLASS top-level window.  Only hide that host
+    // when its process was created at the same time as this wrapper, so an
+    // already-running terminal with other tabs is never hidden.
+    let mut processes = [0u32; 4];
+    let count = unsafe { get_console_process_list(processes.as_mut_ptr(), processes.len() as u32) };
+    let hwnd = unsafe { get_console_window() };
+    let mut class = [0u16; 256];
+    let class_len = if hwnd.is_null() {
+        0
+    } else {
+        unsafe { get_class_name(hwnd, class.as_mut_ptr(), class.len() as i32) }
+    };
+    let class_name = String::from_utf16_lossy(&class[..class_len.max(0) as usize]);
+    let visible_before = if hwnd.is_null() {
+        -1
+    } else {
+        unsafe { is_window_visible(hwnd) }
+    };
+    let mut shown = -1;
+    if count == 1 && !hwnd.is_null() {
+        shown = unsafe { show_window(hwnd, 0) }; // SW_HIDE
+    }
+    let visible_after = if hwnd.is_null() {
+        -1
+    } else {
+        unsafe { is_window_visible(hwnd) }
+    };
+
+    let mut host = std::ptr::null_mut();
+    let mut host_pid = 0u32;
+    let mut host_fresh = false;
+    let mut host_after = -1;
+    if count == 1 && (hwnd.is_null() || class_name.eq_ignore_ascii_case("PseudoConsoleWindow")) {
+        hide_host_later();
+        let mut title = [0u16; 512];
+        let title_len = unsafe { get_console_title_w(title.as_mut_ptr(), title.len() as u32) };
+        if title_len > 0 {
+            let class = wide("CASCADIA_HOSTING_WINDOW_CLASS");
+            host = unsafe { find_window_w(class.as_ptr(), title.as_ptr()) };
+            if !host.is_null() {
+                let (fresh, pid) = host_is_fresh(host);
+                host_pid = pid;
+                host_fresh = fresh;
+                if fresh {
+                    unsafe {
+                        show_window(host, 0);
+                    }
+                    host_after = unsafe { is_window_visible(host) };
+                }
+            }
+        }
+    }
+
+    if let Some(path) = env::var_os("CHK_CONSOLE_TRACE") {
+        if let Ok(mut file) = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(
+                file,
+                "count={count} pids={:?} hwnd={hwnd:?} class={:?} visible_before={visible_before} shown={shown} visible_after={visible_after} host={host:?} host_pid={host_pid} host_fresh={host_fresh} host_after={host_after}",
+                &processes[..(count as usize).min(processes.len())],
+                class_name
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn hide_orphan_console() {}
 
 fn same_path(a: &Path, b: &Path) -> bool {
     let ca = fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());

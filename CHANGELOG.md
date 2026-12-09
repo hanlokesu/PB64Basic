@@ -5,6 +5,32 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.255 (2026-12-09)
+
+**Wrapper and packaging release. No compiler language change.** `CHK_CONSOLE.EXE` now hides the blank console window created when a GUI parent starts it, and the release packager can no longer silently omit the wrapper or ship the stale test build of `compile.bat`.
+
+- **Orphan console hiding.** When `GetConsoleProcessList` reports that this wrapper is the only process attached to its console, the wrapper hides the window instead of leaving a black frame that appears to own the build. Classic `conhost` is hidden through `GetConsoleWindow()` + `ShowWindow(SW_HIDE)`. Windows Terminal is handled separately: its `PseudoConsoleWindow` proxy is not the visible frame, so the wrapper finds the `CASCADIA_HOSTING_WINDOW_CLASS` top-level window by console title and hides it.
+- **Existing terminals are protected.** The Windows Terminal host is hidden only when its process was created within 30 seconds of the wrapper, so an older terminal that may contain other tabs is left alone. When the wrapper is launched from `cmd.exe`, PowerShell or an existing Windows Terminal tab, `GetConsoleProcessList` returns more than one process and no window is hidden. A short startup flash of the Windows Terminal host is still possible; it is not a steady black window.
+- **The wrapper stays a console program.** It was not switched to the GUI subsystem: `println!` / `eprintln!` still need a valid stdout handle. `CHK_CONSOLE_TRACE=<path>` remains available as an opt-in diagnostic; normal runs do not write a trace.
+- **Packaging drift closed.** `build-release-v2.ps1` now copies `CHK_CONSOLE.EXE` from the repository root unconditionally (and throws if it is missing), adds it to the legal-binary list, and copies the tested repository `compile.bat` instead of the older inline template that called `PB64Basic.exe` directly. `verify_release_zip.py` now requires four core binaries (`PB64Basic.exe`, `CHK_CONSOLE.EXE`, both runtime objects) and checks that the packaged `compile.bat`, `setup.bat` and `jkide/JKIDE.ini` all reference the wrapper.
+- **`run_examples.py` learned the wrapper's target suffix.** `CHK_CONSOLE.EXE` writes `_x64.exe` / `_x86.exe` for an explicit `--target`, while the harness only accepted `.exe` / `_x64.exe`. The first i686 sweep therefore reported `5 ok / 544 failed` although every failing log ended in `[PB64Basic] Success`; the artifacts were `_x86.exe`. The harness now accepts `_x86.exe` in the compile check and selects it for the run, so an i686 build is no longer a false failure.
+- **`examples/batch470_test.bas`** re-runs the `DIM m(10) AS DWORD AT VARPTR(s)` absolute-array path with 11 `MKL$`/`MID$` values. It compiles and runs with `FAILURES: 0` on both x64 and i686, and is the release smoke test for this wrapper-only change.
+
+- **Version-locked examples** `batch445`–`batch460` were refreshed from `v0.2.254` to `v0.2.255` together with `VERSION`; `jkide/JKIDE.ini` defaults now point at `D:\PB64Basic-Enhanced-v0.2.255-x64\`.
+- **`CHK_CONSOLE.EXE` size and hash changed** because the window-hiding code uses Win32 FFI and a short background re-hide loop. The rebuilt binary is 411,648 B with SHA256 `A74157148267A1EC669BBD6A9821CE381A66587E9664612BD24A1B5430AFA841`; it remains PE subsystem 3 (console).
+
+Verification:
+
+- `CHK_CONSOLE.EXE` unit tests: **7 passed / 0 failed**.
+- `pbPacMan.bas` built through the new wrapper: compile rc=0, `pbPacMan_v255e.exe` 404,992 B, PE subsystem 2 (GUI); a 20 ms window monitor saw **0 visible `CASCADIA_HOSTING_WINDOW_CLASS` samples** during the build.
+- Running the produced `pbPacMan_v255e.exe`: game window `PBWIN10 Pac-Man` present, **no console window**.
+- x64 wrapper `--compile-all`: **549 compiled / 0 failed**.
+- x64 wrapper `--all-headless`: **386 compiled / 382 run OK / 0 failed / 4 no-exe**.
+- i686 wrapper `--compile-all`: **544 compiled / 5 failed** (the same five pre-existing fixtures: `batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test`, `batch327_test - Copy`).
+- i686 wrapper `--all-headless`: **382 compiled / 4 compile-failed / 369 run OK / 9 run-failed / 4 no-exe**; the 9 failures are the known i686 GUI/exception fixtures (`batch068`, `batch164`, `batch167`, `batch168`, `batch172`, `batch189`, `batch273`, `batch304`, `batch316_mk`), not new compiler regressions.
+- `batch470_test`: x64 compile rc=0, run rc=0, `FAILURES: 0`.
+- Release zip: `CHK_CONSOLE.EXE` at package root; `verify_release_zip.py --smoke` passes with the new four-core-binary and wrapper-entry checks.
+
 ### v0.2.254 (2026-12-09)
 
 **Verification and packaging release. No compiler language change.** This release closes the batch 14 pixel audit, adds a DIM ... AT regression sample, and re-verifies that the console-aware wrapper is actually inside the downloaded zip.
