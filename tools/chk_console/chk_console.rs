@@ -408,7 +408,15 @@ fn port_source(source: &Path, home: &Path) -> Result<(PathBuf, PathBuf), String>
     }
     undo_empty_win32api_include(&ported, &temp_dir)?;
     restore_type_callback_fields(source, &ported)?;
-    absolutize_link_paths(&ported, source.parent().unwrap_or(home))?;
+    // The wrapper may be invoked with a relative source path
+    // (.\examples\foo.bas).  Resolving #RESOURCE paths against that relative
+    // parent puts them under the temp port directory, so the compiler cannot
+    // find the file.  Canonicalize the source directory first.
+    let source_dir = source
+        .parent()
+        .map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()))
+        .unwrap_or_else(|| home.to_path_buf());
+    absolutize_link_paths(&ported, &source_dir)?;
     Ok((ported, temp_dir))
 }
 

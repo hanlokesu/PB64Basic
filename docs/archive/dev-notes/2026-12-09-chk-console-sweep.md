@@ -116,3 +116,33 @@ Evidence:
 - Full sweep: x64 **546 compiled / 0 failed**; i686 **541 compiled / 5 failed**
   (the five known x64-only / SLL fixtures).
 
+## v0.2.252: relative `#RESOURCE` path after port
+
+The first v0.2.251 full x64 headless run exposed a second wrapper defect.
+`CHK_CONSOLE.EXE` was often invoked with a relative source path
+(`.\examples\batch178_test.bas`). `absolutize_link_paths()` joined the raw
+`#RESOURCE ICON, 100, "batch173_test.ico"` path to `source.parent()`, which was
+also relative (`.\examples`), and then wrote that relative path into the ported
+copy under `%TEMP%\chk_console\...`. The compiler searched
+`%TEMP%\chk_console\...\examples\batch173_test.ico`, warned that the icon file
+was missing, and `batch178_test` failed the IMAGEX 102 48x48 box check with
+`42 39`.
+
+Fix: canonicalize `source.parent()` before calling `absolutize_link_paths()`.
+The ported copy now contains the absolute original path
+`C:\...\pbsrc\examples\batch173_test.ico`, and the icon embeds normally.
+
+Evidence:
+
+- `batch178_test`: compile rc=0, `[PB64Basic] Embedded 1 icon resource(s)`,
+  `IMAGEX 102 keeps the requested box (48x48)`, `FAILURES: 0`.
+- `batch367_test` (`#RESOURCE PBR`): exit 0.
+- x64 full `--all-headless` with the fixed wrapper: **383 compiled / 0 failed,
+  379 ran OK / 0 failed, 4 no-exe**.
+- i686 full `--all-headless`: **379 compiled / 4 failed, 366 ran OK / 9 failed,
+  4 no-exe**; the 9 failures are the historical GUI/runtime set
+  (`batch068`, `batch164`, `batch167`, `batch168`, `batch172`, `batch189`,
+  `batch273`, `batch304`, `batch316_mk`), unchanged by this fix.
+- Version-locked `batch445`-`batch460` now assert `v0.2.252`; the targeted
+  19-example run is 19/19.
+

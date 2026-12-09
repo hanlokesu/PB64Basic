@@ -29,6 +29,10 @@
      at `Win32Api.inc`, so the real PB/Win header is not shadowed.
    - Relative `#LINK` / `OBJEXTERN` / file-backed `#RESOURCE` paths in the
      ported copy are rewritten to absolute paths beside the original source.
+     The original source directory is canonicalized first, so a relative
+     invocation such as `.\examples\foo.bas` still resolves
+     `#RESOURCE ICON, 100, "foo.ico"` against the real `examples` folder, not
+     against the temp port directory.
      `#RESOURCE STRING, id, "text"` is literal text, not a file path, and is
      left unchanged; rewriting it broke `RESOURCE$(STRING, 1)` in
      `batch329_test`.
