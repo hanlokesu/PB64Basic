@@ -21416,6 +21416,27 @@ impl Parser {
                         Expr::FunctionCall(format!("GRAPHIC_POS_{}", axis), Vec::new())
                     } else if name.eq_ignore_ascii_case("GRAPHIC")
                         && matches!(self.peek(), Token::Identifier(k)
+                                    if k.eq_ignore_ascii_case("VIEW"))
+                        && matches!(self.peek_at(1), Some(Token::Dot))
+                        && matches!(self.peek_at(2), Some(Token::Identifier(k))
+                                    if k.eq_ignore_ascii_case("X") || k.eq_ignore_ascii_case("Y"))
+                        && matches!(self.peek_at(3), Some(Token::RParen))
+                    {
+                        // GRAPHIC(VIEW.X) / GRAPHIC(VIEW.Y) — current virtual
+                        // viewport origin (function form of GRAPHIC GET VIEW,
+                        // gbSnippets 0363).  VIEW is a graphic method keyword,
+                        // not a variable, so OPTION EXPLICIT must not see it.
+                        self.advance(); // VIEW
+                        self.advance(); // .
+                        let axis = match self.peek() {
+                            Token::Identifier(k) => k.to_uppercase(),
+                            _ => "X".to_string(),
+                        };
+                        self.advance(); // X / Y
+                        self.expect(&Token::RParen)?;
+                        Expr::FunctionCall(format!("GRAPHIC_VIEW_{}", axis), Vec::new())
+                    } else if name.eq_ignore_ascii_case("GRAPHIC")
+                        && matches!(self.peek(), Token::Identifier(k)
                                     if k.eq_ignore_ascii_case("CLIENT")
                                     || k.eq_ignore_ascii_case("CANVAS"))
                         && matches!(self.peek_at(1), Some(Token::Dot))

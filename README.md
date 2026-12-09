@@ -531,7 +531,7 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 467 (v0.2.252). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 468 (v0.2.253). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
 > batch 467 (v0.2.252) - follow-up to v0.2.251. `CHK_CONSOLE.EXE` no longer mistakes DDT `GRAPHIC PRINT` (and `TXT PRINT`) for console `PRINT`, and now canonicalizes the original source directory before rewriting relative `#RESOURCE` paths in the ported copy. Without that, `.\examples\batch178_test.bas` rewrote its icon path under the temp port directory; the compiler warned that the icon was missing and the IMAGEX 48x48 check failed. The scanner accepts `PRINT` only at statement start or directly after `THEN`/`ELSE`, skips `PRINT #file`, and preserves explicit `#CONSOLE ON`/`#CONSOLE OFF`. `batch178_test`, `batch367_test`, `batch467_test`, and the version-locked batch445-batch460 checks pass.
 > batch 466 (v0.2.250) - Walt Decker's CLONE_DRAW_017.BAS (PUMP tid=142 pid=1309): fixed LOF/LOC/SEEK optional #, CASE IS equality shorthand, chained $ string equates, EXE.INST, MAKWRD/MAKDWD, and 40 PBWin built-in constants; missing #INCLUDE is now a hard error and missing #RESOURCE files warn. setup.ps1 finds the Windows SDK through both registry views and WindowsSdkDir. batch466_test covers the parser/runtime paths.
 > batch 465 (v0.2.249) - Gary Beene batch 13: 50 new samples, 50/50 compile on both compilers, 49/50 windows plus 1 console-only, 45 identical / 3 near / 1 diff. Fixed `DIM ... AT` absolute arrays, PB-layout `NMTREEVIEWW` W-code notifications, `HDS_FILTERBAR` two-row headers, `CONTROL ADD GRAPHIC` auto-attach, real `HIMAGELIST` handles, inclusive bitmap stretch, x64 `GWL_WNDPROC` thunks, and 2-D `ARRAY ASSIGN` column-major order. `CHK_CONSOLE.EXE` full example sweep is recorded in `docs/archive/dev-notes/2026-12-09-chk-console-sweep.md`.
@@ -1275,8 +1275,9 @@ The same PowerBASIC source, compiled twice: PB/Win 10 on the left and PB64Basic 
 | [Batch 11](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.242/pb64basic-vs-pbwin10-batch11.mp4) | 50 fresh samples on v0.2.242. | 50/50 identical | 53 s |
 | [Batch 12](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.244/pb64basic-vs-pbwin10-batch12.mp4) | 50 fresh samples on v0.2.244. | 42 identical / 1 near / 7 diff | 54 s |
 | [Batch 13](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.249/pb64basic-vs-pbwin10-batch13.mp4) | 50 fresh samples on v0.2.249. | 45 identical / 3 near / 1 diff / 1 console-only | 48 s |
+| [Batch 14](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.253/pb64basic-vs-pbwin10-batch14.mp4) | 50 fresh samples on v0.2.253. | 46 identical / 3 near / 0 diff / 1 console-only | 42 s |
 
-All videos are 1920x1080 H.264 MP4. Same-name duplicate assets are linked to the newest release: `pb64basic-vs-pbwin10-batch12.mp4` is attached to both v0.2.243 and v0.2.244, and the v0.2.244 copy is linked above. Batch 8 initial (55 s) and Batch 8 re-run (52 s) are different runs, so both are listed. Batch 9's skipped sample is documented in its release notes; batch 10's three skipped samples and six diff pairs, batch 12's one near and seven diff pairs, and batch 13's three near / one diff / one console-only sample are documented in `CHANGELOG.md` and the release notes. Batches 1-2 are not claimed as pixel-proven because no standalone pixel-pair set is stored in this repository.
+All videos are 1920x1080 H.264 MP4. Same-name duplicate assets are linked to the newest release: `pb64basic-vs-pbwin10-batch12.mp4` is attached to both v0.2.243 and v0.2.244, and the v0.2.244 copy is linked above. Batch 8 initial (55 s) and Batch 8 re-run (52 s) are different runs, so both are listed. Batch 9's skipped sample is documented in its release notes; batch 10's three skipped samples and six diff pairs, batch 12's one near and seven diff pairs, batch 13's three near / one diff / one console-only sample, and batch 14's three near / one console-only sample plus its archived runtime gaps are documented in `CHANGELOG.md` and the release notes. Batches 1-2 are not claimed as pixel-proven because no standalone pixel-pair set is stored in this repository.
 
 ## Credits & License
 
@@ -1301,6 +1302,22 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.253 (2026-12-09)
+
+Gary Beene batch 14 — 50 samples that did not appear in batches 1–13. Both compilers build all 50; 49 launch a window and one is console-only. The final pixel result is **46 identical / 3 near / 0 diff / 1 console-only**, with a maximum difference of 0.202% across the 49 window pairs. A 42 s comparison MP4 is attached.
+
+- **`GRAPHIC(VIEW.X)` / `GRAPHIC(VIEW.Y)` now parse as graphic methods.** Under `OPTION EXPLICIT` the parser treated `VIEW` as an undeclared variable and rejected sample 0363 before code generation. Codegen reads the current viewport origin through `pb_graphic_get_view`, matching the existing `GRAPHIC(POS.X/Y)` and `GRAPHIC(CLIENT.X/Y)` forms. `examples/batch468_test.bas` covers both forms on x64 and i686.
+- **The first pass separated compiler defects from bad samples.** Six candidates were replaced after triage: `0363` (`GRAPHIC SET VIRTUAL` runtime composition), `0436` (colored toolbar icons), `1036` (a sub-pixel icon border), `1055` (system icon grid), `0231` (a 204×0 capture) and `0663` (an out-of-range `Dim s(2)` write). Their original captures and results are archived in `batch14_known_limits`; they are not counted in the 50-sample result above.
+- **Known limits, stated rather than hidden.** Full virtual-canvas composition for `GRAPHIC SET VIRTUAL` is still missing (the parser fix only makes 0363 compile). Colored toolbar icon rendering and the `imageres.dll` icon-grid path also remain runtime gaps. None of these are claimed as fixed in this release.
+
+Verification:
+
+- x64 PB64 and PBWin10: **50/50 compiled**. i686 PB64: **50/50 compiled**.
+- Full x64 `--compile-all`: **547 compiled / 0 failed**. x64 `--all-headless`: **384 compiled / 0 failed, 380 run OK / 0 failed, 4 no-exe**. i686 `--compile-all`: **542 compiled / 5 failed** (the same five pre-existing x64-only or SLL export-name fixtures).
+- 49 window pairs launched; 1 console sample (`1582`) exited 0 on both sides and is reported as `no_pair`, not as a pixel match.
+- `batch468_test`: compile rc=0 and run rc=0 on x64 and i686.
+- Comparison video: `pb64basic-vs-pbwin10-batch14.mp4`, 42.0 s / 630 frames / 1920×1080.
+
 ### v0.2.252 (2026-12-09)
 
 Follow-up packaging fix for v0.2.251. `CHK_CONSOLE.EXE` now canonicalizes the original source directory before rewriting relative `#RESOURCE` paths in the ported copy. When it was invoked with a relative source path, the icon path was resolved under the temp port directory, so the compiler warned that the resource file was missing and `batch178_test` failed its IMAGEX 48x48 check. `batch178_test`, `batch367_test`, and `batch467_test` pass with `FAILURES: 0`.

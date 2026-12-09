@@ -34429,6 +34429,19 @@ impl Compiler {
                     };
                     return Ok(fb.load(&IrType::I32, &slot));
                 }
+                if raw_upper == "GRAPHIC_VIEW_X" || raw_upper == "GRAPHIC_VIEW_Y" {
+                    // GRAPHIC(VIEW.X/Y): virtual viewport origin.  The runtime
+                    // returns SINGLE page units, matching GRAPHIC GET VIEW.
+                    let x_slot = fb.alloca(&IrType::Float);
+                    let y_slot = fb.alloca(&IrType::Float);
+                    fb.call_void("pb_graphic_get_view", &[x_slot.clone(), y_slot.clone()]);
+                    let slot = if raw_upper == "GRAPHIC_VIEW_X" {
+                        x_slot
+                    } else {
+                        y_slot
+                    };
+                    return Ok(fb.load(&IrType::Float, &slot));
+                }
                 if raw_upper == "GRAPHIC_CLIENT_X" || raw_upper == "GRAPHIC_CLIENT_Y" {
                     // GRAPHIC(CLIENT.X/Y): client-area extents of the current
                     // graphic target (function form of GRAPHIC GET CLIENT).

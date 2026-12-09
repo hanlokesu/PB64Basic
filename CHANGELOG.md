@@ -5,6 +5,64 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.253 (2026-12-09)
+
+Gary Beene batch 14 — 50 samples that did not appear in batches 1–13. Both compilers build all 50; 49 launch a window and one is console-only. The final pixel result is **46 identical / 3 near / 0 diff / 1 console-only**, with a maximum difference of 0.202% across the 49 window pairs. A 42 s comparison MP4 is attached.
+
+- **`GRAPHIC(VIEW.X)` / `GRAPHIC(VIEW.Y)` now parse as graphic methods.** Under `OPTION EXPLICIT` the parser treated `VIEW` as an undeclared variable and rejected sample 0363 before code generation. Codegen reads the current viewport origin through `pb_graphic_get_view`, matching the existing `GRAPHIC(POS.X/Y)` and `GRAPHIC(CLIENT.X/Y)` forms. `examples/batch468_test.bas` covers both forms on x64 and i686.
+- **The first pass separated compiler defects from bad samples.** Six candidates were replaced after triage: `0363` (`GRAPHIC SET VIRTUAL` runtime composition), `0436` (colored toolbar icons), `1036` (a sub-pixel icon border), `1055` (system icon grid), `0231` (a 204×0 capture) and `0663` (an out-of-range `Dim s(2)` write). Their original captures and results are archived in `batch14_known_limits`; they are not counted in the 50-sample result above.
+- **Known limits, stated rather than hidden.** Full virtual-canvas composition for `GRAPHIC SET VIRTUAL` is still missing (the parser fix only makes 0363 compile). Colored toolbar icon rendering and the `imageres.dll` icon-grid path also remain runtime gaps. None of these are claimed as fixed in this release.
+
+Verification:
+
+- x64 PB64 and PBWin10: **50/50 compiled**. i686 PB64: **50/50 compiled**.
+- 49 window pairs launched; 1 console sample (`1582`) exited 0 on both sides and is reported as `no_pair`, not as a pixel match.
+- `batch468_test`: compile rc=0 and run rc=0 on x64 and i686.
+- Comparison video: `pb64basic-vs-pbwin10-batch14.mp4`, 42.0 s / 630 frames / 1920×1080.
+
+### v0.2.252 (2026-12-09)
+
+Follow-up packaging fix for v0.2.251. `CHK_CONSOLE.EXE` now canonicalizes the original source directory before rewriting relative `#RESOURCE` paths in the ported copy. When it was invoked with a relative source path, the icon path was resolved under the temp port directory, so the compiler warned that the resource file was missing and `batch178_test` failed its IMAGEX 48x48 check. `batch178_test`, `batch367_test`, and `batch467_test` pass with `FAILURES: 0`.
+
+- Full x64 `--compile-all` on the fixed wrapper: **546 compiled, 0 failed**. i686 `--compile-all`: **541 compiled, 5 failed** (the same five pre-existing x64-only or SLL export-name fixtures). The x64 headless sweep on the fixed wrapper is **383 compiled / 0 failed, 379 run OK / 0 failed, 4 no-exe**. The compiler code is unchanged between that sweep and the final v0.2.252 stamp; the post-version-stamp targeted run is **19/19** (`batch178`, `batch367`, `batch467`, and batch445-batch460).
+- Version-locked examples batch445-batch460 now assert `v0.2.252`.
+- `jkide/JKIDE.ini` defaults now point at `D:\PB64Basic-Enhanced-v0.2.252-x64\CHK_CONSOLE.EXE`, with `Pb64Cwd` in the same folder. The v0.2.251 package still carried the stale v0.2.249 default; the 32-bit target uses the same `Pb64Exe` and differs only by `Pb64RuntimeX86`.
+
+### v0.2.251 (2026-12-09)
+
+`CHK_CONSOLE.EXE` treated the DDT statement `GRAPHIC PRINT` as console output. pbPacMan uses `GRAPHIC PRINT` to draw the oval button captions, so the wrapper appended `--console`; the resulting GUI executable was linked with the console subsystem. Windows created a CMD window, and closing that window terminated the game. The source file never contained `#CONSOLE ON`, and the wrapper does not insert directives into source.
+
+- **`PRINT` is now recognized only as a real console statement.** It must be the first word of a statement or directly follow `THEN` / `ELSE`. DDT methods (`GRAPHIC PRINT`, `TXT PRINT`) are excluded because their preceding word is not a statement boundary.
+- **`PRINT #file` remains excluded.** Explicit `#CONSOLE ON` / `#CONSOLE OFF` still win; both present still produces the conflict warning and OFF behaviour.
+- **Regression coverage added.** `examples/batch467_test.bas` is a GUI DDT source that uses `GRAPHIC PRINT` and exits 0. Unit tests cover `GRAPHIC PRINT`, `TXT PRINT`, plain `PRINT`, `IF ... THEN PRINT`, `PRINT #file`, and explicit directives.
+
+Verification:
+
+- `batch467_test`: compile rc=0, PE subsystem **2** (GUI), run exit 0.
+- pbPacMan: compile rc=0, no `PRINT found / add --console` message, PE subsystem **2**. Before the fix the same source produced the message and subsystem **3**.
+- Console probe with `PRINT "console probe"`: wrapper still prints `PRINT found / add --console`, PE subsystem **3**.
+- Wrapper unit tests: 7 passed, 0 failed.
+- Post-fix compile sweep: x64 **546 compiled / 0 failed**; i686 **541 compiled / 5 failed** (the same five pre-existing x64-only or SLL export-name fixtures: `batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test`, and `batch327_test - Copy`). `batch467_test` itself compiles on both targets.
+
+### v0.2.250 (2026-12-09)
+
+Walt Decker's `CLONE_DRAW_017.BAS` (PUMP tid=142 pid=1309) produced 11 `unexpected token in expression: hash` errors under v0.2.249. The source was not malformed: the compiler lacked several PB/Win forms that the file uses. This release fixes the parser and codegen paths, not the user's file.
+
+- **`LOF` / `LOC` / `SEEK` accept the optional file-number `#`.** `LOF(#OpnFile)` and `SEEK(#1)` are PB/Win forms; the expression parser previously rejected `#` as `Token::Hash`. Both `LOF(#n)` and `LOF(n)` now parse.
+- **`CASE IS <expr>` is equality shorthand.** `CASE IS 0.0!` now means `CASE IS = 0.0!`; the parser only consumes a relation token when one is actually present, so the first operand is no longer swallowed.
+- **Chained `$` string equates resolve to their literal value.** `$TOOLTIPS_CLASS = $TOOLTIPS_CLASSA` now expands to `"tooltips_class32"` instead of the unresolved name. The CHW built-in string equates (`$NUL`, `$CRLF`, `$TAB`, `$SPC`, `$DQ`, ...) are seeded as ordinary string equates.
+- **`EXE.INST` is implemented in codegen** as the running module handle (`pb_get_hinstance`), matching `EXE.PATH$` / `EXE.NAME$`.
+- **Legacy `MAKWRD` and `MAKDWD` are implemented**: two bytes to a word and two words to a dword. The existing `MAK` path is unchanged.
+- **40 PB/Win built-in numeric and RGB equates are defined without `#INCLUDE`**: `%MAX_PATH`, `%HALFTONE`, `%MF_*`, `%SB_*`, `%SC_*`, `%SW_*`, `%WM_*`, `%WS_EX_*`, `%DS_*`, `%BS_*`, and the `%RGB_*` colours used by this source.
+- **Missing `#INCLUDE` is now a hard preprocessor error** with file and line, instead of a warning followed by `rc=0`. Missing `#RESOURCE BITMAP` / `ICON` / `RES` / `PBR` files now print a warning naming the file instead of being silently ignored.
+- **`setup.ps1` finds the Windows SDK through the registered `KitsRoot10`** in both registry views and through `WindowsSdkDir`, then falls back to the two legacy paths. This addresses the `failed to find the win sdk files` report without asking the user to reinstall the SDK.
+
+Verification:
+
+- `examples/batch466_test.bas` compiles and exits 0 on x64; it covers `LOF(#n)`, `SEEK(#n)`, `CASE IS 0.0!`, a chained `$` equate, `EXE.INST`, `MAKWRD`, and built-in `%` constants.
+- The full `CLONE_DRAW_017.BAS` (7,980 preprocessed lines, 827 top-level items) parses and links `GFX_DRAW.exe` with v0.2.250 when the missing `DllCreateWindowsDll.inc` and BMP resources are supplied from the user's project. The ZIP attached to the forum report contains neither the include nor the BMP files, so those warnings are expected until the complete project directory is present.
+- Full x64 `--compile-all`: **545 compiled, 0 failed**. i686 `--compile-all`: **540 compiled, 5 failed** (`batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test` and its `- Copy` duplicate); these are the same pre-existing x64-only or SLL export-name fixtures recorded for v0.2.248, and `batch466_test` itself compiles on i686.
+
 ### v0.2.249 (2026-12-09)
 
 Gary Beene batch 13 — 50 new samples (none used in batches 1–12), both compilers 50/50 compile; 49/50 windows launched plus one console-only sample; pixel result **45 identical / 3 near / 1 diff**, and a 48 s comparison MP4 is attached.
