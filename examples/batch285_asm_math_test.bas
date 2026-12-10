@@ -59,8 +59,13 @@ FUNCTION PBMAIN() AS LONG
     q = q \ 2
     #ELSE
     q = 1000000000000
+    #IF %TARGET_64
     ! ADD q, 1
     ! SHR q, 1
+    #ELSE
+    q = q + 1
+    q = q \ 2
+    #ENDIF
     #ENDIF
     IF q = 500000000000 THEN pass = pass + 1 ELSE fail = fail + 1
     PRINT #1, "s5 " + "q="; q

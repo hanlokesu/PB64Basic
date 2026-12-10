@@ -6,7 +6,11 @@
 ' double-click; the dual-run harness feeds DEVNULL stdin, so WAITKEY$ returns
 ' at once and the output is still captured and checked.
 #COMPILE EXE
+#IF %TARGET_32
+#LINK "sum_x86.obj"
+#ELSE
 #LINK "sum.obj"
+#ENDIF
 DECLARE FUNCTION sum ALIAS "sum" (BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
 
 DECLARE FUNCTION AllocConsole LIB "KERNEL32.DLL" ALIAS "AllocConsole" () AS LONG

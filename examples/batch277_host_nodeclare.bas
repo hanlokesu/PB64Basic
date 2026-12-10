@@ -1,7 +1,11 @@
 #COMPILE EXE
 #DIM ALL
 
+#IF %TARGET_32
+#LINK "batch277_lib_x86.sll"
+#ELSE
 #LINK "batch277_lib.sll"
+#ENDIF
 
 FUNCTION PBMAIN () AS LONG
   LOCAL t AS LONG

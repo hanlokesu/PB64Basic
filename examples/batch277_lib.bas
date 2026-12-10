@@ -5,10 +5,10 @@
 ' COMMON descriptor (SLL sharing): accepted by fork, no behavioural
 ' difference (static link makes all symbols visible).
 
-FUNCTION MyAdd (a AS LONG, b AS LONG) COMMON AS LONG
+FUNCTION MyAdd CDECL (a AS LONG, b AS LONG) COMMON AS LONG
     FUNCTION = a + b
 END FUNCTION
 
-FUNCTION MyMul (a AS LONG, b AS LONG) COMMON AS LONG
+FUNCTION MyMul CDECL (a AS LONG, b AS LONG) COMMON AS LONG
     FUNCTION = a * b
 END FUNCTION
