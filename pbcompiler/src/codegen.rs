@@ -31353,6 +31353,20 @@ impl Compiler {
                     } else {
                         val
                     };
+                    // A BYVAL QUAD/INTEGER64 parameter must receive an i64
+                    // argument.  A literal such as `0` is naturally i32; the
+                    // old tail below inttoptr'd every i32 to a pointer, which
+                    // is 8 bytes on x64 (accidentally ABI-compatible) but only
+                    // 4 bytes on i686.  On i686 the 4-byte slot shifted every
+                    // following argument by one stack slot, so
+                    // `binarysplittingRamanujanPI 0, k, p, q, r` read a bad
+                    // pointer and crashed at line 2256 (batch471/Johan).
+                    let val =
+                        if target_ir == IrType::I64 && val.ty.is_int() && val.ty != IrType::I64 {
+                            self.convert_value(fb, &val, &IrType::I64, &param.pb_type)
+                        } else {
+                            val
+                        };
                     // x64 ABI: every 4-byte BYVAL arg must occupy the full 8-byte
                     // register/stack slot.  A bare i32 leaves garbage in the upper
                     // 32 bits of a stack slot (WriteFile's lpOverlapped was the

@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 471 (v0.2.256). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 472 (v0.2.257). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 472 (v0.2.257): i686 BYVAL QUAD/INTEGER64 literal-0 ABI fix. A 32-bit literal was converted to a pointer and pushed as 4 bytes, shifting later arguments; `binarysplittingRamanujanPI 0, k, p, q, r` crashed at line 2256. `batch472_test` recursively calls a QUAD/BYREF SUB with literal 0; x86 and x64 both PASS. Retains v0.2.256 pointer-dereference stores and correct BigFloat Pi/ln2/asin/acos.
 > batch 471 (v0.2.256) - pointer-dereference assignment now stores through `@p` / `@p[i]` (previously silently dropped); DWORD values from user functions and DWORD arithmetic are zero-extended/unsigned; BigFloat_PB Pi, ln2, asin and acos now print correct values. x64 549/0 compile, 386/382 run; i686 544/5 known fixtures.
 > batch 470 (v0.2.255) - wrapper-only release: CHK_CONSOLE hides an orphan console (classic conhost and Windows Terminal CASCADIA host); build-release-v2.ps1 now copies CHK_CONSOLE.EXE and the tested compile.bat, and verify_release_zip.py requires four core binaries plus wrapper entry points. batch470 DIM AT smoke.
 > batch 469 (v0.2.254) - verification/packaging release: batch14 final 48 identical / 1 pb64_extra / 1 console-only / 0 near; CHK_CONSOLE.EXE explicitly packaged and PE-checked; batch469 DIM AT test x64+i686.
@@ -1306,6 +1307,13 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.257 (2026-12-10)
+
+- Fixed an i686 ABI bug for `BYVAL QUAD` / 64-bit integer parameters: a 32-bit literal such as `0` was lowered to `inttoptr` and pushed as a 4-byte pointer, shifting every following stack argument. The recursive call `binarysplittingRamanujanPI 0, k, p, q, r` therefore read a bad pointer and crashed at line 2256 (`C0000005`).
+- Added `examples/batch472_test.bas`: a recursive `SUB Rec(BYVAL a AS QUAD, BYVAL b AS QUAD, BYREF p AS QUAD, BYREF q AS QUAD)` invoked with literal `0`; x86 and x64 both print `28 36` and `PASS`.
+- Retains the v0.2.256 pointer-dereference fix: `@p =` / `@p[i] =` now emit real stores, so `BigFloat_PB` produces correct Pi, ln2, asin and acos values instead of `NaN`.
+- The old v0.2.256 x86 compiler crashes on `batch472_test.bas` at `Rec` line 7; v0.2.257 passes. This isolates the regression to argument width, not `BigFloat` arithmetic.
+
 ### v0.2.256 (2026-12-10)
 
 **Compiler codegen release. Fixes pointer-dereference assignment and DWORD arithmetic semantics; no runtime ABI change.**
