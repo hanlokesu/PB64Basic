@@ -5,6 +5,26 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.259 (2026-12-10)
+
+**Tooling and fixture release. No compiler language or runtime ABI change.** The five i686 fixtures that had failed in every 32-bit sweep now build for the architecture they actually target, so the i686 compile sweep is clean.
+
+- **`batch260_link_test`** linked an x64 `sum.obj` into a 32-bit build. New `examples/sum_x86.c` builds a `stdcall` companion (`sum_x86.obj`, exports `_sum@8`), selected with `#IF %TARGET_32`.
+- **`batch277_host_nodeclare`** called `MYADD`, but the x86 SLL exported the stdcall-decorated `_MYADD@8`. `batch277_lib.bas` now declares `CDECL`, so both targets export the undecorated name; the fixture picks the library per target.
+- **`batch285_asm_math_test`** used 64-bit inline assembly (`ADD q, 1` / `SHR q, 1`) under i686; the QUAD section now uses equivalent PB arithmetic on 32-bit.
+- **`batch327_test`** and **`batch327_test - Copy`** needed `batch327_data_x86.obj`. New `examples/batch327_data_x86.c` provides the 32-bit data block.
+- **`examples/build_x86_objs.bat`** rebuilds both 32-bit companion objects in one step. They stay out of the repository because `.gitignore` excludes `*.obj` and `*.sll`.
+
+Verification:
+
+- x64 `--compile-all`: **552 compiled / 0 failed**.
+- x64 `--all-headless`: **389 compiled / 385 ran OK / 0 failed / 4 no-exe (16 version-lock self-checks re-run after the version bump)**.
+- i686 `--compile-all`: **552 compiled / 0 failed** (was 547 / 5).
+- `cargo fmt --check` rc=0; `cargo clippy --all-targets -D warnings` rc=0; `cargo test --release -p pbcompiler`: 4 passed / 0 failed.
+- The attached `pb64basic-v0.2.259-cqud-fix.mp4` was rendered from the released x64 and i686 binaries.
+
+Boundary: this release does not change code generation. The `CQUD` fix landed in v0.2.258 (see `CHANGELOG.md`) and is re-verified here on both targets, not re-implemented.
+
 ### v0.2.258 (2026-12-10)
 
 **Compiler codegen release. No runtime ABI change.** `CQUD()` of a `DWORD` element inside a UDT member array is now zero-extended instead of sign-extended, so BigFloat rounding no longer corrupts adjacent limbs.

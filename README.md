@@ -1283,6 +1283,14 @@ The same PowerBASIC source, compiled twice: PB/Win 10 on the left and PB64Basic 
 | [Batch 13](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.249/pb64basic-vs-pbwin10-batch13.mp4) | 50 fresh samples on v0.2.249. | 45 identical / 3 near / 1 diff / 1 console-only | 48 s |
 | [Batch 14](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.253/pb64basic-vs-pbwin10-batch14.mp4) | 50 fresh samples on v0.2.253; final semantics after the v0.2.254 re-audit. | 48 identical / 1 PB64-only / 1 console-only (v0.2.253 report: 46 / 3 / 1) | 42 s |
 
+### Defect evidence videos
+
+These are not side-by-side comparisons. Each one records one defect and the captured output of its fix.
+
+| Video | Covers | Captures | Length |
+|---|---|---|---|
+| [v0.2.259 CQUD fix](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.259/pb64basic-v0.2.259-cqud-fix.mp4) | `CQUD()` on a `DWORD` member-array element, x64 and i686, captured from the released binaries. | `4232428902` plus the 7-limb carry chain, `FAILURES: 0` on both targets | 39 s |
+
 All videos are 1920x1080 H.264 MP4. Same-name duplicate assets are linked to the newest release: `pb64basic-vs-pbwin10-batch12.mp4` is attached to both v0.2.243 and v0.2.244, and the v0.2.244 copy is linked above. Batch 8 initial (55 s) and Batch 8 re-run (52 s) are different runs, so both are listed. Batch 9's skipped sample is documented in its release notes; batch 10's three skipped samples and six diff pairs, batch 12's one near and seven diff pairs, batch 13's three near / one diff / one console-only sample, and batch 14's former three near samples (two caret artifacts now identical, one PB64-only bitmap) plus one console-only sample and its archived runtime gaps are documented in `CHANGELOG.md` and the release notes. Batches 1-2 are not claimed as pixel-proven because no standalone pixel-pair set is stored in this repository.
 
 ## Credits & License
@@ -1309,23 +1317,24 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
-### v0.2.258 (2026-12-10)
+### v0.2.259 (2026-12-10)
 
-**Compiler codegen release. No runtime ABI change.** `CQUD()` of a `DWORD` element inside a UDT member array is now zero-extended instead of sign-extended, so BigFloat rounding no longer corrupts adjacent limbs.
+**Tooling and fixture release. No compiler language or runtime ABI change.** The five i686 fixtures that had failed in every 32-bit sweep now build for the architecture they actually target, so the i686 compile sweep is clean.
 
-- **Root cause.** `F.aSig(i)` reaches code generation as `MethodCall { base: F, name: "aSig", args: [i] }`. `expr_pb_type` resolved scalar members and plain arrays, but not an indexed UDT member array. `CQUD` therefore fell back to `to_i64` and emitted `sext i32`. A limb such as `0xFC45BD66` became `0xFFFFFFFFFC45BD66`, and `SigRoundIncrement` produced alternating `+1/-1` limbs.
-- **Fix.** `expr_pb_type` now resolves a `MethodCall` with arguments to the member element `pb_type` when the field has dimensions. `CQUD(DWORD member-array element)` emits `zext`; the scalar DWORD path is unchanged.
-- **Regression test.** `examples/batch473_test.bas` checks `CQUD(&HFC45BD66) = 4232428902`, then fills seven `DWORD` limbs with `&HFFFFFFFF` and verifies the increment leaves seven zero limbs and reports `overflow = 1`. x64 and i686 both print `PASS`.
-- **Original report.** A fresh `_bak\johan-30257\BigFloat_PB_fileout.bas` build prints `ln(123) = 4.8121843553724174952620086099599332930239010272220510853539572439018` on x64 and i686, matching the PB/Win reference; both runs exit 0 and the i686 PE machine is `0x14c`.
+- **`batch260_link_test`** linked an x64 `sum.obj` into a 32-bit build. New `examples/sum_x86.c` builds a `stdcall` companion (`sum_x86.obj`, exports `_sum@8`), selected with `#IF %TARGET_32`.
+- **`batch277_host_nodeclare`** called `MYADD`, but the x86 SLL exported the stdcall-decorated `_MYADD@8`. `batch277_lib.bas` now declares `CDECL`, so both targets export the undecorated name; the fixture picks the library per target.
+- **`batch285_asm_math_test`** used 64-bit inline assembly (`ADD q, 1` / `SHR q, 1`) under i686; the QUAD section now uses equivalent PB arithmetic on 32-bit.
+- **`batch327_test`** and **`batch327_test - Copy`** needed `batch327_data_x86.obj`. New `examples/batch327_data_x86.c` provides the 32-bit data block.
+- **`examples/build_x86_objs.bat`** rebuilds both 32-bit companion objects in one step. They stay out of the repository because `.gitignore` excludes `*.obj` and `*.sll`.
 
 Verification:
 
 - x64 `--compile-all`: **552 compiled / 0 failed**.
-- x64 `--all-headless`: **389 compiled / 385 ran OK / 0 failed / 4 no-exe**.
-- i686 `--compile-all`: **547 compiled / 5 failed** (the five pre-existing fixtures: `batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test`, `batch327_test - Copy`).
-- `batch473_test`: x64 and i686 compile rc=0, run rc=0, `PASS`.
-- `cargo fmt --check`: rc=0; `cargo clippy -D warnings`: rc=0; `cargo test --release -p pbcompiler`: 4 passed / 0 failed.
+- x64 `--all-headless`: **389 compiled / 385 ran OK / 0 failed / 4 no-exe (16 version-lock self-checks re-run after the version bump)**.
+- i686 `--compile-all`: **552 compiled / 0 failed** (was 547 / 5).
+- `cargo fmt --check` rc=0; `cargo clippy --all-targets -D warnings` rc=0; `cargo test --release -p pbcompiler`: 4 passed / 0 failed.
+- The attached `pb64basic-v0.2.259-cqud-fix.mp4` was rendered from the released x64 and i686 binaries.
 
-Boundary: this fixes the reported `ln(123)` path and the DWORD member-array widening defect. It does not claim that every BigFloat value or every precision case has been verified.
+Boundary: this release does not change code generation. The `CQUD` fix landed in v0.2.258 (see `CHANGELOG.md`) and is re-verified here on both targets, not re-implemented.
 
 The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).
