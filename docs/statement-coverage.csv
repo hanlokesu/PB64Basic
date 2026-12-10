@@ -1,4 +1,4 @@
-# Last updated from batch 470 (v0.2.255) - 2026-12-09,,,,
+# Last updated from batch 471 (v0.2.256) - 2026-12-10,,,,
 "# Status key: Implemented=this project emits real code. Established=mature in the OFFICIAL PB docs (NOT ""implemented by upstream""). Not implemented=official keyword this fork does not implement yet. FORK EXTENSION=implemented here but not an official PB keyword.",,,
 #ALIGN,STATEMENT,PB/Win only,Implemented
 #BLOAT,STATEMENT,PB/Win only,Implemented

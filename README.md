@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 470 (v0.2.255). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 471 (v0.2.256). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 471 (v0.2.256) - pointer-dereference assignment now stores through `@p` / `@p[i]` (previously silently dropped); DWORD values from user functions and DWORD arithmetic are zero-extended/unsigned; BigFloat_PB Pi, ln2, asin and acos now print correct values. x64 549/0 compile, 386/382 run; i686 544/5 known fixtures.
 > batch 470 (v0.2.255) - wrapper-only release: CHK_CONSOLE hides an orphan console (classic conhost and Windows Terminal CASCADIA host); build-release-v2.ps1 now copies CHK_CONSOLE.EXE and the tested compile.bat, and verify_release_zip.py requires four core binaries plus wrapper entry points. batch470 DIM AT smoke.
 > batch 469 (v0.2.254) - verification/packaging release: batch14 final 48 identical / 1 pb64_extra / 1 console-only / 0 near; CHK_CONSOLE.EXE explicitly packaged and PE-checked; batch469 DIM AT test x64+i686.
 > batch 468 (v0.2.253) - batch14 Gary Beene 50-sample dual-compile/dual-run; 46 identical / 3 near / 0 diff / 1 console-only no_pair. Fixed GRAPHIC(VIEW.X/Y) parse+codegen. x64 compile-all 547/0; x64 headless 384 compiled / 380 ran / 4 no-exe; i686 542/5 known fixtures. CHK_CONSOLE.EXE included; MP4 42.0 s.
@@ -1305,6 +1306,25 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.256 (2026-12-10)
+
+**Compiler codegen release. Fixes pointer-dereference assignment and DWORD arithmetic semantics; no runtime ABI change.**
+
+`@ptr = value` and `@ptr[index] = value` were parsed correctly but silently dropped during code generation. The assignment target had no `Deref` arm, so `BigFloat_DoubleFromParts` wrote nothing and every `BigFloat_ToDouble` returned 0, which turned `BigFloat_Sqrt` into NaN. The compiler now stores through the dereferenced address and through the `PEEKPTR` lvalue used for indexed pointer writes.
+
+- **Pointer assignment.** `Expr::Deref` is handled as an lvalue: the pointer value is loaded from its slot and the converted value is stored at the pointed-to address. `@p[i] = value` resolves to the same `i * SIZEOF(pointee)` address as the read path.
+- **DWORD semantics.** Values returned by user `FUNCTION`s declared `AS DWORD` are now known as `DWORD` in expressions; `CQUD`, binary promotion, comparisons, `+`/`-`/`*`, integer division and `MOD` use unsigned zero-extension and wrap-around for `DWORD`. This removes the spurious `Error 6: Overflow` in `RoundExactLimbs` (`ShlD(1, 31) - 1`) and the signed-compare failures in `LeadingZeroBits32`.
+- **BigFloat_PB from the forum report now runs to completion.** Pi prints `3.1415926535897932384626433832795028841971693993751058209749445923076`, ln(2) prints `6.9314718055994530941723212145817656807550013436025525412068000949333e-1`, and the reported `NaN` values are gone. This is a code-generation fix, not a change to the sample.
+- **`examples/batch471_test.bas`** covers `DIM m(10) AS DWORD AT VARPTR(s)`, `@p = 123`, `@p[1] = &H40200000` and whole-QUAD/DWORD pointer stores. It prints `0..10`, `long=123`, `quad=456`, `double=8` on x64 and i686.
+
+Verification:
+
+- x64 `--compile-all`: **549 compiled / 0 failed**.
+- x64 `--all-headless`: **386 compiled / 382 ran OK / 0 failed / 4 no-exe**.
+- i686 `--compile-all`: **544 compiled / 5 failed** (the five pre-existing fixtures: `batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test`, `batch327_test - Copy`).
+- `batch471_test`: x64 and i686 compile rc=0, run rc=0, expected values.
+- `cargo fmt --check`: rc=0; `cargo clippy --release -- -D warnings`: rc=0.
+
 ### v0.2.255 (2026-12-09)
 
 **Wrapper and packaging release. No compiler language change.** `CHK_CONSOLE.EXE` now hides the blank console window created when a GUI parent starts it, and the release packager can no longer silently omit the wrapper or ship the stale test build of `compile.bat`.

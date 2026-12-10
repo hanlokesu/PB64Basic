@@ -2144,6 +2144,11 @@ struct Compiler {
     // Function/sub declarations collected during first pass
     functions: HashMap<String, FuncInfo>,
     subs: HashMap<String, FuncInfo>,
+    /// PB return type of every user FUNCTION, keyed by normalized name.
+    /// `FuncInfo::ret_type` only carries the LLVM width, where LONG and
+    /// DWORD are both i32; widening a DWORD result to QUAD needs the
+    /// unsigned source type.
+    function_return_pb_types: HashMap<String, PbType>,
     /// IR symbol names that have a real `define` body in this module
     /// (batch 260: a no-LIB DECLARE is registered as an external symbol but
     /// NOT declared up front, because clang rejects `declare` + `define` of
@@ -2555,6 +2560,7 @@ impl Compiler {
             current_line: 0,
             functions: HashMap::new(),
             subs: HashMap::new(),
+            function_return_pb_types: HashMap::new(),
             defined_ir: std::collections::HashSet::new(),
             sort_comparators: std::collections::HashSet::new(),
             codptr_thunks: HashSet::new(),
@@ -11622,6 +11628,8 @@ impl Compiler {
                 is_callback: fd.is_callback,
             },
         );
+        self.function_return_pb_types
+            .insert(name, fd.return_type.clone());
     }
 
     fn register_sub(&mut self, sd: &SubDecl) {
@@ -15277,7 +15285,14 @@ impl Compiler {
                         } else {
                             value
                         };
-                        let converted = self.convert_value(fb, &v, &target_ir, &target_pb);
+                        let src_pb = self.expr_pb_type(&assign.value);
+                        let converted = self.convert_value_from(
+                            fb,
+                            &v,
+                            &target_ir,
+                            &target_pb,
+                            src_pb.as_ref(),
+                        );
                         let ptr = Val::new(ptr_name, IrType::Ptr);
                         fb.store(&converted, &ptr);
                     }
@@ -15374,6 +15389,26 @@ impl Compiler {
                     fb.store(&converted, &ptr);
                     self.symbols.insert_local(name, ptr.name, ir_type, pb_type);
                 }
+            }
+            Expr::Deref(_) => {
+                // `@ptr = value`: compile_lvalue_ptr returns the pointed-to
+                // storage; store the converted value there.  Without this arm
+                // the assignment fell through and was silently discarded,
+                // which broke pointer-based constructors such as
+                // `@p = wLo : @p[1] = wHi`.
+                let (ptr, target_pb) = self.compile_lvalue_ptr(fb, &assign.target)?;
+                let target_ir = Self::ir_type_for(&target_pb);
+                let converted = self.convert_value(fb, &value, &target_ir, &target_pb);
+                fb.store(&converted, &ptr);
+            }
+            Expr::FunctionCall(name, _) if name.eq_ignore_ascii_case("PEEKPTR") => {
+                // `@p[i] = value` — parser lowers the indexed dereference
+                // target to PEEKPTR(p, i).  Store through the same address
+                // form used by the read path.
+                let (ptr, target_pb) = self.compile_lvalue_ptr(fb, &assign.target)?;
+                let target_ir = Self::ir_type_for(&target_pb);
+                let converted = self.convert_value(fb, &value, &target_ir, &target_pb);
+                fb.store(&converted, &ptr);
             }
             Expr::ArrayAccess(arr_name, indices) | Expr::FunctionCall(arr_name, indices) => {
                 let name = normalize_name(arr_name);
@@ -15951,7 +15986,19 @@ impl Compiler {
                     _ => None,
                 }
             }
-            Expr::FunctionCall(name, idxs) if !idxs.is_empty() => self.array_elem_pb_type(name),
+            Expr::FunctionCall(name, idxs) => {
+                // A user FUNCTION call carries its declared PB return type
+                // (needed for DWORD results widened to QUAD).  Otherwise the
+                // parser may represent `a(i)` as FunctionCall and the element
+                // type comes from the array table.
+                if let Some(t) = self.function_return_pb_types.get(&normalize_name(name)) {
+                    return Some(t.clone());
+                }
+                if !idxs.is_empty() {
+                    return self.array_elem_pb_type(name);
+                }
+                None
+            }
             // `@p` has the type of the pointee, not of the pointer variable.
             // Without the unwrap `(@P * 0.299)` on a `BYTE PTR` looked like a
             // pointer multiplication and raised Error 477 (gbSnippets 0927).
@@ -16244,6 +16291,46 @@ impl Compiler {
             }
             Expr::ArrayAccess(arr_name, indices) | Expr::FunctionCall(arr_name, indices) => {
                 let name = normalize_name(arr_name);
+                if name.eq_ignore_ascii_case("PEEKPTR") {
+                    // `@p[i]` indexed dereference target.
+                    if indices.len() != 2 {
+                        return Err(PbError::runtime(
+                            "PEEKPTR requires a pointer and an index".to_string(),
+                        ));
+                    }
+                    let base = self.compile_expr(fb, &indices[0])?;
+                    let base_ptr = if base.ty == IrType::Ptr {
+                        base
+                    } else {
+                        let b64 = self.to_i64(fb, &base);
+                        fb.inttoptr(&b64)
+                    };
+                    let idx_val = self.compile_expr(fb, &indices[1])?;
+                    let idx = self.to_i64(fb, &idx_val);
+                    let pointee = match self.expr_pb_type(&indices[0]) {
+                        Some(PbType::Pointer(inner)) => Some(*inner),
+                        _ => None,
+                    };
+                    let (byte_off, byte_pb) = match &pointee {
+                        Some(inner) => {
+                            let elem_ir = Self::ir_type_for(inner);
+                            let elem_size = self.ir_size_bytes(&elem_ir);
+                            let off = if elem_size > 1 {
+                                fb.mul(&idx, &fb.const_i64(elem_size as i64))
+                            } else {
+                                idx
+                            };
+                            (off, inner.clone())
+                        }
+                        None => (idx, PbType::Byte),
+                    };
+                    let addr_reg = fb.next_reg();
+                    fb.raw_line(&format!(
+                        "{} = getelementptr i8, ptr {}, i64 {}",
+                        addr_reg, base_ptr.name, byte_off.name
+                    ));
+                    return Ok((Val::new(addr_reg, IrType::Ptr), byte_pb));
+                }
                 if let Some(arr_info) = self.symbols.lookup_array(&name).cloned() {
                     let mut compiled_indices = Vec::new();
                     for idx in indices {
@@ -17931,7 +18018,8 @@ impl Compiler {
                 .clone()
                 .unwrap_or((PbType::Long, IrType::I32));
             let value = self.compile_expr(fb, &fr.value)?;
-            let converted = self.convert_value(fb, &value, ir_type, pb_type);
+            let src_pb = self.expr_pb_type(&fr.value);
+            let converted = self.convert_value_from(fb, &value, ir_type, pb_type, src_pb.as_ref());
             let ptr = Val::new(retval_ptr.name, IrType::Ptr);
             fb.store(&converted, &ptr);
         }
@@ -35669,10 +35757,18 @@ impl Compiler {
         }
 
         // Integer: promote to same width
-        let (l, r) = self.promote_ints(fb, lhs, rhs);
+        let (l, r) = self.promote_ints_from(fb, lhs, rhs, lhs_pb.as_ref(), rhs_pb.as_ref());
 
         match op {
             BinaryOp::Add => {
+                // DWORD arithmetic is unsigned and wraps; PBWin10 does not
+                // raise Overflow for `&H80000000 - 1` or `&HFFFFFFFF + 1`.
+                // Keep signed overflow checks for LONG/QUAD only.
+                if matches!(lhs_pb.as_ref(), Some(PbType::Dword))
+                    || matches!(rhs_pb.as_ref(), Some(PbType::Dword))
+                {
+                    return Ok(fb.add(&l, &r));
+                }
                 // Signed integer overflow -> Error 6 (PBWin Overflow).
                 let w = l.ty.bit_width();
                 if w == 32 || w == 64 {
@@ -35707,6 +35803,12 @@ impl Compiler {
                 }
             }
             BinaryOp::Sub => {
+                // DWORD subtraction wraps (see Add above).
+                if matches!(lhs_pb.as_ref(), Some(PbType::Dword))
+                    || matches!(rhs_pb.as_ref(), Some(PbType::Dword))
+                {
+                    return Ok(fb.sub(&l, &r));
+                }
                 // Signed integer overflow -> Error 6 (PBWin Overflow).
                 let w = l.ty.bit_width();
                 if w == 32 || w == 64 {
@@ -35741,6 +35843,12 @@ impl Compiler {
                 }
             }
             BinaryOp::Mul => {
+                // DWORD multiplication wraps (see Add above).
+                if matches!(lhs_pb.as_ref(), Some(PbType::Dword))
+                    || matches!(rhs_pb.as_ref(), Some(PbType::Dword))
+                {
+                    return Ok(fb.mul(&l, &r));
+                }
                 // Signed integer overflow -> Error 6 (PBWin Overflow).
                 // Only for i32/i64 (LONG/QUAD); i8/i16 promote before arithmetic.
                 let w = l.ty.bit_width();
@@ -35795,6 +35903,17 @@ impl Compiler {
                 fb.label(&l_err);
                 fb.raise_error(11);
                 fb.label(&l_ok);
+                // DWORD `\` is unsigned; widen both sides to i64 so the
+                // signed sdiv helper does not reinterpret &H80000000 as
+                // negative, then truncate back to 32 bits.
+                if matches!(lhs_pb.as_ref(), Some(PbType::Dword))
+                    || matches!(rhs_pb.as_ref(), Some(PbType::Dword))
+                {
+                    let l64 = fb.zext(&l, &IrType::I64);
+                    let r64 = fb.zext(&r, &IrType::I64);
+                    let q64 = fb.sdiv(&l64, &r64);
+                    return Ok(fb.trunc(&q64, &l.ty));
+                }
                 // INT_MIN / -1 overflow check (i32 and i64 only).
                 let w = l.ty.bit_width();
                 if w == 32 || w == 64 {
@@ -35831,6 +35950,15 @@ impl Compiler {
                 fb.label(&l_err);
                 fb.raise_error(11);
                 fb.label(&l_ok);
+                // DWORD MOD is unsigned; same widening as IntDiv.
+                if matches!(lhs_pb.as_ref(), Some(PbType::Dword))
+                    || matches!(rhs_pb.as_ref(), Some(PbType::Dword))
+                {
+                    let l64 = fb.zext(&l, &IrType::I64);
+                    let r64 = fb.zext(&r, &IrType::I64);
+                    let r64 = fb.srem(&l64, &r64);
+                    return Ok(fb.trunc(&r64, &l.ty));
+                }
                 let w = l.ty.bit_width();
                 if w == 32 || w == 64 {
                     let int_min = if w == 32 {
@@ -35877,10 +36005,46 @@ impl Compiler {
             }
             BinaryOp::Eq => Ok(fb.icmp("eq", &l, &r)),
             BinaryOp::Neq => Ok(fb.icmp("ne", &l, &r)),
-            BinaryOp::Lt => Ok(fb.icmp("slt", &l, &r)),
-            BinaryOp::Gt => Ok(fb.icmp("sgt", &l, &r)),
-            BinaryOp::Lte => Ok(fb.icmp("sle", &l, &r)),
-            BinaryOp::Gte => Ok(fb.icmp("sge", &l, &r)),
+            BinaryOp::Lt => Ok(fb.icmp(
+                if matches!(&lhs_pb, Some(PbType::Dword)) || matches!(&rhs_pb, Some(PbType::Dword))
+                {
+                    "ult"
+                } else {
+                    "slt"
+                },
+                &l,
+                &r,
+            )),
+            BinaryOp::Gt => Ok(fb.icmp(
+                if matches!(&lhs_pb, Some(PbType::Dword)) || matches!(&rhs_pb, Some(PbType::Dword))
+                {
+                    "ugt"
+                } else {
+                    "sgt"
+                },
+                &l,
+                &r,
+            )),
+            BinaryOp::Lte => Ok(fb.icmp(
+                if matches!(&lhs_pb, Some(PbType::Dword)) || matches!(&rhs_pb, Some(PbType::Dword))
+                {
+                    "ule"
+                } else {
+                    "sle"
+                },
+                &l,
+                &r,
+            )),
+            BinaryOp::Gte => Ok(fb.icmp(
+                if matches!(&lhs_pb, Some(PbType::Dword)) || matches!(&rhs_pb, Some(PbType::Dword))
+                {
+                    "uge"
+                } else {
+                    "sge"
+                },
+                &l,
+                &r,
+            )),
             BinaryOp::StrConcat => {
                 // & on non-string operands: convert both to strings and concat
                 let ls = self.num_to_string(fb, &l);
@@ -36572,12 +36736,29 @@ impl Compiler {
     }
 
     fn promote_ints(&self, fb: &mut FunctionBuilder, a: &Val, b: &Val) -> (Val, Val) {
+        self.promote_ints_from(fb, a, b, None, None)
+    }
+
+    /// Integer promotion that also knows the PB source types.
+    ///
+    /// `DWORD` is unsigned: when it is widened to a 64-bit QUAD operand it
+    /// must be zero-extended.  Without the PB type the IR only shows i32,
+    /// which is shared with LONG, so the generic path sign-extends.
+    fn promote_ints_from(
+        &self,
+        fb: &mut FunctionBuilder,
+        a: &Val,
+        b: &Val,
+        a_pb: Option<&PbType>,
+        b_pb: Option<&PbType>,
+    ) -> (Val, Val) {
         let aw = a.ty.bit_width();
         let bw = b.ty.bit_width();
-        let ext = |fb: &mut FunctionBuilder, v: &Val, ty: &IrType| -> Val {
-            // PB BYTE (I8) and WORD (I16) are unsigned — widen with zext,
-            // everything else sext (batch 285: WORD XOR must not sign-extend)
-            if v.ty == IrType::I8 || v.ty == IrType::I16 {
+        let ext = |fb: &mut FunctionBuilder, v: &Val, ty: &IrType, pb: Option<&PbType>| -> Val {
+            // PB BYTE (I8) and WORD (I16) are unsigned — widen with zext.
+            // DWORD (also i32 at IR level) is unsigned too; without the PB
+            // type it would be indistinguishable from signed LONG.
+            if v.ty == IrType::I8 || v.ty == IrType::I16 || matches!(pb, Some(PbType::Dword)) {
                 fb.zext(v, ty)
             } else {
                 fb.sext(v, ty)
@@ -36586,10 +36767,10 @@ impl Compiler {
         if aw == bw {
             (a.clone(), b.clone())
         } else if aw > bw {
-            let b_ext = ext(fb, b, &a.ty);
+            let b_ext = ext(fb, b, &a.ty, b_pb);
             (a.clone(), b_ext)
         } else {
-            let a_ext = ext(fb, a, &b.ty);
+            let a_ext = ext(fb, a, &b.ty, a_pb);
             (a_ext, b.clone())
         }
     }
@@ -36603,6 +36784,31 @@ impl Compiler {
         } else {
             fb.inttoptr(val)
         }
+    }
+
+    /// Convert a value when the source PB type is known.
+    ///
+    /// `DWORD` is unsigned 0..&HFFFFFFFF.  When it is widened to `QUAD`
+    /// the high 32 bits must be zero, not a copy of bit 31.  The generic
+    /// `convert_value` only sees the IR type (`i32` for both LONG and
+    /// DWORD) and therefore sign-extends; this wrapper applies the unsigned
+    /// widening when the source expression is known to be DWORD.
+    fn convert_value_from(
+        &self,
+        fb: &mut FunctionBuilder,
+        val: &Val,
+        target_ir: &IrType,
+        target_pb: &PbType,
+        source_pb: Option<&PbType>,
+    ) -> Val {
+        if matches!(source_pb, Some(PbType::Dword))
+            && val.ty == IrType::I32
+            && target_ir.is_int()
+            && target_ir.bit_width() > 32
+        {
+            return fb.zext(val, target_ir);
+        }
+        self.convert_value(fb, val, target_ir, target_pb)
     }
 
     fn convert_value(
@@ -39417,6 +39623,13 @@ impl Compiler {
             // Banker's rounding (ties to even) — matches PB CINT/CLNG.
             let rounded = fb.call(&IrType::Double, "llvm.nearbyint.f64", &[f64_val]);
             Ok(fb.fptosi(&rounded, &IrType::I64))
+        } else if matches!(self.expr_pb_type(&args[0]), Some(PbType::Dword))
+            && val.ty == IrType::I32
+        {
+            // CQUD(DWORD) is an unsigned widening: &HFFFF0001 must become
+            // 0x00000000FFFF0001, not 0xFFFFFFFFFFFF0001.  `to_i64` cannot
+            // see the PB source type (i32 is shared by LONG and DWORD).
+            Ok(fb.zext(&val, &IrType::I64))
         } else {
             Ok(self.to_i64(fb, &val))
         }
