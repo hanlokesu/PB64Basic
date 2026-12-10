@@ -532,6 +532,7 @@ exit code 0:
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
 > Updated through batch 474 (v0.2.259). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 474 (v0.2.259): 32-bit fixture release, no compiler language or ABI change. Five i686 examples now build for the architecture they target: x86 stdcall companion objects (`sum_x86.obj`, `batch327_data_x86.obj`), CDECL exports in `batch277_lib.bas`, 64-bit inline asm guarded by `#IF %TARGET_64`, and PB arithmetic for the QUAD section of `batch285`. i686 `--compile-all`: 552 compiled / 0 failed (was 547 / 5).
 > batch 473 (v0.2.258): `CQUD()` of a `DWORD` UDT member-array element now zero-extends instead of sign-extends. `F.aSig(i)` was parsed as `MethodCall` but `expr_pb_type` did not resolve the indexed member element, so `CQUD` emitted `sext i32`; `SigRoundIncrement` corrupted adjacent limbs and `ln(123)` differed near the 28th digit. `batch473_test` checks the raw limb value and a seven-limb all-ones carry; x64 and i686 PASS. The original BigFloat sample now matches the PB/Win reference for `ln(123)`. This is a codegen-only release; no runtime ABI change.
 > batch 472 (v0.2.257): i686 BYVAL QUAD/INTEGER64 literal-0 ABI fix. A 32-bit literal was converted to a pointer and pushed as 4 bytes, shifting later arguments; `binarysplittingRamanujanPI 0, k, p, q, r` crashed at line 2256. `batch472_test` recursively calls a QUAD/BYREF SUB with literal 0; x86 and x64 both PASS. Retains v0.2.256 pointer-dereference stores; BigFloat Pi, ln2, sin(123) and cos(123) match the reference, while ln(123) still differs near the 28th digit (separate precision issue, not fixed here).
 > batch 471 (v0.2.256) - pointer-dereference assignment now stores through `@p` / `@p[i]` (previously silently dropped); DWORD values from user functions and DWORD arithmetic are zero-extended/unsigned; BigFloat_PB Pi, ln2, asin and acos now print correct values. x64 549/0 compile, 386/382 run; i686 544/5 known fixtures.
@@ -1287,7 +1288,7 @@ The same PowerBASIC source, compiled twice: PB/Win 10 on the left and PB64Basic 
 
 These are not side-by-side comparisons. Each one records one defect and the captured output of its fix.
 
-| Video | Covers | Captures | Length |
+| Evidence video | Covers | Captures | Length |
 |---|---|---|---|
 | [v0.2.259 CQUD fix](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.259/pb64basic-v0.2.259-cqud-fix.mp4) | `CQUD()` on a `DWORD` member-array element, x64 and i686, captured from the released binaries. | `4232428902` plus the 7-limb carry chain, `FAILURES: 0` on both targets | 39 s |
 
