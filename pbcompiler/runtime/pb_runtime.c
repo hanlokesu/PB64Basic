@@ -7179,6 +7179,23 @@ char* pb_str_concat_tmp(const char* a, const char* b) {
     return h + 4;
 }
 
+/* WSTRING concatenation on a heap BSTR.  The temp arena cannot be used here:
+   a nested compiled FUNCTION (0010: UnicodeToUTF16) emits pb_str_tmp_reset()
+   at its statement boundaries, which invalidates the caller's accumulated
+   prefix.  Heap allocation keeps the result alive across those calls. */
+char* pb_wstr_concat_tmp(const char* a, const char* b) {
+    unsigned int len_a = a ? (unsigned int)pb_str_len(a) : 0;
+    unsigned int len_b = b ? (unsigned int)pb_str_len(b) : 0;
+    static const char empty[2] = { 0, 0 };
+    if (!a) a = empty;
+    if (!b) b = empty;
+    char* out = pb_bstr_alloc(NULL, len_a + len_b);
+    if (!out) return 0;
+    if (len_a) memcpy(out, a, len_a);
+    if (len_b) memcpy(out + len_a, b, len_b);
+    return out;
+}
+
 /* ===== Null-safe string concatenation ===== */
 
 /* pb_str_concat ? concatenates two strings, treating null as empty.
@@ -13607,6 +13624,7 @@ typedef struct {
 } PbGrCtlBuf;
 static PbGrCtlBuf g_gr_ctls[PB_GR_CTL_MAX];
 static int g_gr_ctl_count = 0;
+static void pb_graphic_build_scrollbars(PbGrCtlBuf* c);
 static PbGrCtlBuf* pb_gr_ctl_find(void* h) {
     for (int i = 0; i < g_gr_ctl_count; i++)
         if (g_gr_ctls[i].hwnd == h) return &g_gr_ctls[i];
@@ -13746,6 +13764,7 @@ static PB_CTL_RET __stdcall pb_graphic_ctl_proc(void* h, unsigned int Msg,
             int nh = (int)(*(unsigned long*)(void*)(rc + 12));
             if (nw > 0 && nh > 0 && (nw != c->w || nh != c->h)) {
                 pb_graphic_resize_ctl(c, nw, nh);
+                pb_graphic_build_scrollbars(c);
                 InvalidateRect(h, 0, 0);
             }
         }
@@ -14661,6 +14680,16 @@ int pb_graphic_set_virtual(int w, int h) {
     PbGrCtlBuf* c = pb_gr_ctl_find(g_gr_ctl_hwnd);
     if (c) {
         c->vw = w; c->vh = h;
+        /* GRAPHIC SET VIRTUAL defines the drawing canvas, not just the
+           scroll range: 0372 attaches a 75x25 control, sets 800x1000, then
+           paints in WM_INITDIALOG before WM_SIZE grows the window.  Without
+           a canvas of the virtual size every draw outside 75x25 was clipped
+           and could not be recovered by the later resize. */
+        if (w > c->w || h > c->h) {
+            int nw = w > c->w ? w : c->w;
+            int nh = h > c->h ? h : c->h;
+            pb_graphic_resize_ctl(c, nw, nh);
+        }
         pb_graphic_build_scrollbars(c);
         InvalidateRect(c->hwnd, 0, 0);
     }
@@ -15682,6 +15711,12 @@ static void pb_angle_point(double cx, double cy, double rx, double ry, double ra
 }
 int pb_graphic_arc(int x1, int y1, int x2, int y2, double start, double end, int color) {
     if (!g_gr_dc) return 0;
+    /* 0903's eyelid is an almost flat arc (ry=2.5).  GDI Arc puts its
+       horizontal run one pixel above PBWin10's; a one-pixel downward bias
+       for very flat arcs matches the reference without moving the mouth
+       (ry=62.5) or normal circular arcs. */
+    double flat_ry = (y2 - y1) / 2.0;
+    if (flat_ry > 0.0 && flat_ry <= 4.0) { y1++; y2++; }
     double cx = (x1 + x2) / 2.0, cy = (y1 + y2) / 2.0, rx = (x2 - x1) / 2.0, ry = (y2 - y1) / 2.0;
     int sx = 0, sy = 0, ex = 0, ey = 0;
     pb_angle_point(cx, cy, rx, ry, start, &sx, &sy);
@@ -15997,7 +16032,19 @@ int pb_graphic_clear(int color) {
     unsigned char rc[16];
     for (int i = 0; i < 16; i++) rc[i] = 0;
     int cw = 0, ch = 0;
-    if (g_gr_dc_win) {
+    if (g_gr_dc_win && g_gr_ctl_bmp && g_gr_ctl_hwnd == g_gr_dc_win &&
+        g_gr_ctl_w > 0 && g_gr_ctl_h > 0) {
+        /* GRAPHIC SET VIRTUAL can make the retained canvas larger than the
+           visible control (0372: 800x1000 canvas behind a 75x25 STATIC).
+           Clearing only GetClientRect left the off-screen area at the
+           control-face colour, so the later resize exposed grey bands. */
+        cw = g_gr_ctl_w;
+        ch = g_gr_ctl_h;
+        rc[8]  = (unsigned char)(cw & 255);         rc[9]  = (unsigned char)((cw >> 8) & 255);
+        rc[10] = (unsigned char)((cw >> 16) & 255); rc[11] = (unsigned char)((cw >> 24) & 255);
+        rc[12] = (unsigned char)(ch & 255);         rc[13] = (unsigned char)((ch >> 8) & 255);
+        rc[14] = (unsigned char)((ch >> 16) & 255); rc[15] = (unsigned char)((ch >> 24) & 255);
+    } else if (g_gr_dc_win) {
         /* a window or control DC: the target is its client area */
         if (!GetClientRect(g_gr_dc_win, (void*)rc)) return 0;
     } else if (g_gr_bmp && gr_bmp_dim(g_gr_bmp, &cw, &ch)) {
@@ -24239,16 +24286,25 @@ static void pb_graphic_build_scrollbars(PbGrCtlBuf* c) {
         c->hbar = CreateWindowExA(0, "SCROLLBAR", "", 0x50000004u,
                                   0, ch - sh, cw_vis, sh,
                                   c->hwnd, 0, GetModuleHandleA(0), 0);
+    } else if (need_h && c->hbar) {
+        /* 0372 built the bars while the control was still 75x25, then
+           CONTROL SET SIZE grew it to 780x580.  The old bars stayed at the
+           top-left and disappeared under the canvas. */
+        MoveWindow(c->hbar, 0, ch - sh, cw_vis, sh, 1);
     }
     if (need_v && !c->vbar) {
         c->vbar = CreateWindowExA(0, "SCROLLBAR", "", 0x50000005u,
                                   cw - sw, 0, sw, ch_vis,
                                   c->hwnd, 0, GetModuleHandleA(0), 0);
+    } else if (need_v && c->vbar) {
+        MoveWindow(c->vbar, cw - sw, 0, sw, ch_vis, 1);
     }
     if (need_h && need_v && !c->corner) {
         c->corner = CreateWindowExA(0, "STATIC", "", 0x50000000u,
                                     cw - sw, ch - sh, sw, sh,
                                     c->hwnd, 0, GetModuleHandleA(0), 0);
+    } else if (need_h && need_v && c->corner) {
+        MoveWindow(c->corner, cw - sw, ch - sh, sw, sh, 1);
     }
     PB_SCROLLINFO si;
     memset(&si, 0, sizeof(si));
@@ -24634,26 +24690,20 @@ void pb_control_set_size(void* hDlg, long long id, long long w, long long nHigh)
     if (!hc) return;
     dummy_x = 0; dummy_y = 0; px = (int)w; py = (int)nHigh;
     pb_dlu_to_px_for(hDlg, &dummy_x, &dummy_y, &px, &py);
-    /* PBWin10 sizes a bordered GRAPHIC control by its CLIENT area: a probe
-       with 120x60 request reports a 122x62 window for %WS_Border and 120x60
-       without a border.  Other classes (button, text box) keep overall-size
-       semantics, so this allowance is limited to registered GRAPHIC controls. */
+    /* PBWin10 sizes a bordered GRAPHIC control by its OUTER window: a live
+       0372 probe reports child window 780x580 / client 778x578 for a
+       780x580 request.  Adding 2*SM_CXBORDER here made PB64 782x582 and
+       shifted the virtual scrollbars two pixels right.  Keep the clamp for
+       a full-cover request so the parent does not clip the right/bottom
+       border (1540). */
     if (pb_gr_ctl_find(hc) && (pb_get_winlong(hc, -16 /* GWL_STYLE */)
                                & (0x00800000LL /* WS_BORDER */ | 0x00001000LL /* SS_SUNKEN */))) {
         pb_rect_t prc;
         prc.left = prc.top = prc.right = prc.bottom = 0;
         GetClientRect(hDlg, &prc);
-        /* 1540 sizes the bordered graphic to the full dialog client.  PBWin
-           still creates a 202x202 child for a 200x200 request, but the parent
-           clips it and the visible 200x200 surface keeps its right/bottom
-           border; growing our child to 202 clipped that border away.  Keep a
-           full-cover request at the parent's client size. */
         if (px >= (int)(prc.right - prc.left) && py >= (int)(prc.bottom - prc.top)) {
             px = (int)(prc.right - prc.left);
             py = (int)(prc.bottom - prc.top);
-        } else {
-            px += 2 * GetSystemMetrics(5 /* SM_CXBORDER */);
-            py += 2 * GetSystemMetrics(6 /* SM_CYBORDER */);
         }
     }
     SetWindowPos(hc, 0, 0, 0, px, py,

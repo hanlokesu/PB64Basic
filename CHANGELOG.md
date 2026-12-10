@@ -5,6 +5,24 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.261 (2026-12-11)
+
+**Runtime and codegen fix release for the batch15 corpus. No ABI change.** v0.2.260 published the batch15 result as 43 identical / 3 diff; this release closes two of those three diffs and reduces the third to a single-pixel arc edge.
+
+- **Unicode text boxes (0010).** A zero-argument `FUNCTION ... AS WSTRING` called without parentheses reached codegen as a variable, so `CONTROL SET TEXT` selected the ANSI setter and read UTF-16 bytes as ANSI. The return-type table is now consulted before the parameter fallback. Wide concatenation also uses the new `pb_wstr_concat_tmp()` heap BSTR instead of the statement temp arena, so nested wide calls keep their text.
+- **Virtual GRAPHIC controls (0372).** `GRAPHIC SET VIRTUAL` now extends the offscreen canvas before the first paint; `GRAPHIC CLEAR` fills that whole canvas rather than the control client rectangle; existing scrollbars are moved on `WM_SIZE`; and a GRAPHIC control no longer adds a border compensation that made it 2 px larger than PB/Win.
+- **PB/Win colour equates (0903).** `%RGB_WHEAT` (`&H00B3DEF5`) and `%RGB_PERU` (`&H003F85CD`) were missing from the built-in table and silently folded to zero, turning the eye whites and lids black.
+- **Flat arcs (0903).** Arcs with `ry <= 4.0` are shifted one pixel vertically. The remaining 0903 difference is 0.095% (one pixel of arc rasterization), published as `near`, not as identical.
+
+Verification:
+
+- x64 `--compile-all`: **555 compiled / 0 failed**.
+- i686 `--compile-all`: **555 compiled / 0 failed**.
+- `examples/batch476_test.bas` exits 0 on both targets.
+- batch15 semantic layer: **45 identical / 1 near / 0 diff / 3 no_pair / 1 x86-only**. The no-pair samples are 1244 (console-only mouse hook), 1478 (audio-only MP3), and 1250 (x64 COM/ATL crash, still open). 0274 uses 32-bit inline assembly and is a target mismatch, not a compiler defect.
+
+The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).
+
 ### v0.2.260 (2026-12-10)
 
 **Compiler front-end and codegen release. No runtime ABI change.** Six gaps found by the batch15 Gary Beene corpus (batch 475) are closed. The seventh sample is 32-bit-only inline assembly and is recorded as a target mismatch, not a compiler defect.

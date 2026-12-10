@@ -79,6 +79,12 @@ const PB_BUILTIN_EQUATES: &[(&str, i64)] = &[
     ("%RGB_LIGHTGRAY", 0x00D3D3D3),
     ("%RGB_DARKGRAY", 0x00A9A9A9),
     ("%RGB_LIGHTBLUE", 0x00E6D8AD),
+    /* 0903 draws the eye whites with %rgb_Wheat and the lids with %rgb_Peru.
+    PBWin's Win32API.inc defines the full HTML colour set; without these
+    entries the preprocessor silently folded both names to 0, so the
+    eyeballs and lids rendered solid black. */
+    ("%RGB_WHEAT", 0x00B3DEF5),
+    ("%RGB_PERU", 0x003F85CD),
     ("%RGB_LIGHTGREEN", 0x0090EE90),
     ("%RGB_LIGHTCYAN", 0x00FFFFE0),
     ("%RGB_LIGHTRED", 0x008080FF),
@@ -3730,6 +3736,12 @@ impl Compiler {
         );
         self.module.declare_function(
             "pb_str_concat_tmp",
+            &IrType::Ptr,
+            &[IrType::Ptr, IrType::Ptr],
+            false,
+        );
+        self.module.declare_function(
+            "pb_wstr_concat_tmp",
             &IrType::Ptr,
             &[IrType::Ptr, IrType::Ptr],
             false,
@@ -14688,6 +14700,14 @@ impl Compiler {
                 if let Some(info) = self.symbols.lookup(&normalize_name(name)) {
                     matches!(info.pb_type, PbType::WString | PbType::FixedWString(_, _))
                 } else {
+                    /* A zero-argument FUNCTION called without parentheses
+                    reaches codegen as Expr::Variable (0010: `GetSymbols`).
+                    Check the registered return type before falling back to a
+                    parameter lookup; otherwise CONTROL SET TEXT selects the
+                    ANSI setter and reads UTF-16 bytes as GBK/ANSI. */
+                    if let Some(t) = self.function_return_pb_types.get(&normalize_name(name)) {
+                        return matches!(t, PbType::WString | PbType::FixedWString(_, _));
+                    }
                     /* Function parameters live in the local scope rather than
                     the module symbol table; fall back to expr_pb_type so a
                     BYVAL txt AS WSTRING parameter is still recognised. */
@@ -14699,6 +14719,17 @@ impl Compiler {
             }
             Expr::WideStringLit(_) => true,
             Expr::FunctionCall(name, args) => {
+                // A user FUNCTION declared `AS WSTRING` returns UTF-16 even
+                // when its spelling is not a known builtin.  CONTROL SET TEXT
+                // used to send `GetSymbols` through the ANSI setter because this
+                // arm only recognised CHR$$/VARIANT$$; the UTF-16 buffer was
+                // then read as GBK/ANSI (0010: U+266D became "m&").
+                if matches!(
+                    self.expr_pb_type(e),
+                    Some(PbType::WString) | Some(PbType::FixedWString(_, _))
+                ) {
+                    return true;
+                }
                 // `a(i)` may reach codegen as FunctionCall (parser overloads
                 // this variant for subscripting).  Consult the array table
                 // before treating it as a builtin function.
@@ -28505,7 +28536,7 @@ impl Compiler {
                     }
                     let id = self.compile_expr(fb, &call.args[1])?;
                     let text_is_wide = self.expr_is_wstring(&call.args[2]);
-                    let text = self.compile_expr(fb, &call.args[2])?;
+                    let mut text = self.compile_expr(fb, &call.args[2])?;
                     let x = self.compile_expr(fb, &call.args[3])?;
                     let y = self.compile_expr(fb, &call.args[4])?;
                     let w = self.compile_expr(fb, &call.args[5])?;
@@ -28535,11 +28566,14 @@ impl Compiler {
                             ("pb_control_add_frame", "pb_control_add_frame_ex")
                         }
                     } else if call.name == "CONTROL_ADD_TEXTBOX" {
-                        if text_is_wide {
-                            ("pb_control_add_textbox_w", "pb_control_add_textbox_ex_w")
-                        } else {
-                            ("pb_control_add_textbox", "pb_control_add_textbox_ex")
+                        // A text box is a Unicode control even when its initial
+                        // text is a plain "" literal: 0010 creates it empty and
+                        // later assigns a WSTRING with CONTROL SET TEXT.  An
+                        // ANSI EDIT window converts that payload to '?'.
+                        if !text_is_wide {
+                            text = fb.call(&IrType::Ptr, "pb_ansi_to_wide", &[text]);
                         }
+                        ("pb_control_add_textbox_w", "pb_control_add_textbox_ex_w")
                     } else {
                         if text_is_wide {
                             ("pb_control_add_line_w", "pb_control_add_line_ex_w")
@@ -36310,8 +36344,10 @@ impl Compiler {
             } else {
                 fb.call(&IrType::Ptr, "pb_ansi_to_wide", std::slice::from_ref(b))
             };
-            // Use null-safe runtime concat (handles null pointers from uninitialized strings)
-            return fb.call(&IrType::Ptr, "pb_str_concat_tmp", &[aw, bw]);
+            // Heap BSTR: a nested compiled FUNCTION resets the temp arena at
+            // its statement boundaries (0010), invalidating any accumulated
+            // prefix stored there.  Keep wide concatenation heap-backed.
+            return fb.call(&IrType::Ptr, "pb_wstr_concat_tmp", &[aw, bw]);
         }
         // Use null-safe runtime concat (handles null pointers from uninitialized strings)
         fb.call(&IrType::Ptr, "pb_str_concat_tmp", &[a.clone(), b.clone()])

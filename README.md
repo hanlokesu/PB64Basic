@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 475 (v0.2.260). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 475 (v0.2.261). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 475 (v0.2.261): batch15 close-out - Unicode text-box/wide-concat fix (0010), virtual GRAPHIC canvas and scrollbar geometry (0372), %RGB_WHEAT/%RGB_PERU (0903); x64/i686 --compile-all 555/0. Semantic: 45 identical / 1 near / 0 diff / 3 no_pair / 1 x86-only.
 > batch 475 (v0.2.260): six front-end/codegen gaps from the batch15 Gary Beene corpus: parenthesized `SHELL` arguments, `Put#1` without a space, `ISFALSE`/`ISTRUE`/`CBOOL` on `PTR`, `@ptr[i]` compound assignment, `SELECT CASE` pre-body statements, and `GLOBAL name()` beside a local `DIM`. `-ldbghelp` added. x64/i686 `--compile-all`: 554 compiled / 0 failed.
 > batch 474 (v0.2.259): 32-bit fixture release, no compiler language or ABI change. Five i686 examples now build for the architecture they target: x86 stdcall companion objects (`sum_x86.obj`, `batch327_data_x86.obj`), CDECL exports in `batch277_lib.bas`, 64-bit inline asm guarded by `#IF %TARGET_64`, and PB arithmetic for the QUAD section of `batch285`. i686 `--compile-all`: 552 compiled / 0 failed (was 547 / 5).
 > batch 473 (v0.2.258): `CQUD()` of a `DWORD` UDT member-array element now zero-extends instead of sign-extends. `F.aSig(i)` was parsed as `MethodCall` but `expr_pb_type` did not resolve the indexed member element, so `CQUD` emitted `sext i32`; `SigRoundIncrement` corrupted adjacent limbs and `ln(123)` differed near the 28th digit. `batch473_test` checks the raw limb value and a seven-limb all-ones carry; x64 and i686 PASS. The original BigFloat sample now matches the PB/Win reference for `ln(123)`. This is a codegen-only release; no runtime ABI change.
@@ -1284,6 +1285,7 @@ The same PowerBASIC source, compiled twice: PB/Win 10 on the left and PB64Basic 
 | [Batch 12](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.244/pb64basic-vs-pbwin10-batch12.mp4) | 50 fresh samples on v0.2.244. | 42 identical / 1 near / 7 diff | 54 s |
 | [Batch 13](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.249/pb64basic-vs-pbwin10-batch13.mp4) | 50 fresh samples on v0.2.249. | 45 identical / 3 near / 1 diff / 1 console-only | 48 s |
 | [Batch 14](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.253/pb64basic-vs-pbwin10-batch14.mp4) | 50 fresh samples on v0.2.253; final semantics after the v0.2.254 re-audit. | 48 identical / 1 PB64-only / 1 console-only (v0.2.253 report: 46 / 3 / 1) | 42 s |
+| [Batch 15](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.261/pb64basic-vs-pbwin10-batch15.mp4) | 50 fresh samples on v0.2.261; final semantics after the 0010/0372 fixes. | 45 identical / 1 near (0.095%) / 3 no-pair / 1 x86-only | 43 s |
 
 ### Defect evidence videos
 
@@ -1319,24 +1321,20 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
-### v0.2.260 (2026-12-10)
+### v0.2.261 (2026-12-11)
 
-**Compiler front-end and codegen release. No runtime ABI change.** Six gaps found by the batch15 Gary Beene corpus (batch 475) are closed. The seventh sample is 32-bit-only inline assembly and is recorded as a target mismatch, not a compiler defect.
+**Runtime and codegen fix release for the batch15 corpus. No ABI change.** v0.2.260 published the batch15 result as 43 identical / 3 diff; this release closes two of those three diffs and reduces the third to a single-pixel arc edge.
 
-- **`SHELL`** accepts the whole argument list in parentheses (`SHELL("cmd", 0)`), matching sample 0013.
-- **`Put#1,,r`** without a space before the file number no longer lexes `Put#` as a type-suffixed identifier (sample 0831).
-- **`ISFALSE` / `ISTRUE` / `CBOOL`** compare `PTR` values against null instead of emitting the invalid `icmp ptr %x, 0` (sample 1250).
-- **`@ptr[index] Xor = value`** and the other compound assignments now go through the normal assignment tail (sample 1457).
-- **`SELECT CASE`** accepts executable statements between the selector and the first `CASE` label; a zero-`CASE` SELECT runs that prelude unconditionally (sample 1327).
-- **`GLOBAL name()`** is always declared as a dynamic array even when a same-named local `DIM` exists inside a procedure (sample 0631).
-- **`-ldbghelp`** is linked for `EnumDirTree` and the DbgHelp API.
+- **Unicode text boxes (0010).** A zero-argument `FUNCTION ... AS WSTRING` called without parentheses reached codegen as a variable, so `CONTROL SET TEXT` selected the ANSI setter and read UTF-16 bytes as ANSI. The return-type table is now consulted before the parameter fallback. Wide concatenation also uses the new `pb_wstr_concat_tmp()` heap BSTR instead of the statement temp arena, so nested wide calls keep their text.
+- **Virtual GRAPHIC controls (0372).** `GRAPHIC SET VIRTUAL` now extends the offscreen canvas before the first paint; `GRAPHIC CLEAR` fills that whole canvas rather than the control client rectangle; existing scrollbars are moved on `WM_SIZE`; and a GRAPHIC control no longer adds a border compensation that made it 2 px larger than PB/Win.
+- **PB/Win colour equates (0903).** `%RGB_WHEAT` (`&H00B3DEF5`) and `%RGB_PERU` (`&H003F85CD`) were missing from the built-in table and silently folded to zero, turning the eye whites and lids black.
+- **Flat arcs (0903).** Arcs with `ry <= 4.0` are shifted one pixel vertically. The remaining 0903 difference is 0.095% (one pixel of arc rasterization), published as `near`, not as identical.
 
 Verification:
 
-- x64 `--compile-all`: **554 compiled / 0 failed**.
-- i686 `--compile-all`: **554 compiled / 0 failed**.
-- `examples/batch475_test.bas` exits 0 on both targets.
-- `cargo fmt --check` rc=0; `cargo clippy --all-targets -D warnings` rc=0; `cargo test --release -p pbcompiler`: 4 passed / 0 failed.
-- batch15 three-layer result: PBWin10 50/50 compiled; PB64Basic 49/50 (0274 is x86 inline assembly). Semantic layer: **43 identical / 3 diff / 3 no_pair / 1 target-mismatch**. The three diffs are 0010 (the source builds invalid UTF-16 surrogate pairs), 0372 and 0903 (graphic-control painting); they are published as-is, not claimed identical.
+- x64 `--compile-all`: **555 compiled / 0 failed**.
+- i686 `--compile-all`: **555 compiled / 0 failed**.
+- `examples/batch476_test.bas` exits 0 on both targets.
+- batch15 semantic layer: **45 identical / 1 near / 0 diff / 3 no_pair / 1 x86-only**. The no-pair samples are 1244 (console-only mouse hook), 1478 (audio-only MP3), and 1250 (x64 COM/ATL crash, still open). 0274 uses 32-bit inline assembly and is a target mismatch, not a compiler defect.
 
 The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).
