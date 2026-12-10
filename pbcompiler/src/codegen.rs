@@ -1457,6 +1457,8 @@ fn link_dll(
             "-luuid".to_string(),
             "-lhtmlhelp".to_string(),
             "-lshlwapi".to_string(),
+            // EnumDirTree and the rest of the DbgHelp API (sample 0013).
+            "-ldbghelp".to_string(),
         ]);
     }
 
@@ -1774,6 +1776,8 @@ fn link_exe(
             "-luuid".to_string(),
             "-lhtmlhelp".to_string(),
             "-lshlwapi".to_string(),
+            // EnumDirTree and the rest of the DbgHelp API (sample 0013).
+            "-ldbghelp".to_string(),
         ]);
     }
 
@@ -9770,17 +9774,23 @@ impl Compiler {
         // emit them as scalars when we see GLOBAL name (without parens) first.
         // Also scan function/sub bodies since common PB pattern puts DIM inside SetupDims().
         let mut future_arrays: HashSet<String> = HashSet::new();
+        // Arrays bounded by a module-level DIM.  A DIM inside a SUB/FUNCTION is
+        // local to that body and must not turn `GLOBAL name()` into a
+        // pending array (0631 vs. l10_session).
+        let mut module_arrays: HashSet<String> = HashSet::new();
         let mut array_param_positions: HashMap<String, Vec<usize>> = HashMap::new();
         for item in &program.items {
             match item {
                 TopLevel::DimDecl(dim) => {
                     if !dim.bounds.is_empty() {
+                        module_arrays.insert(normalize_name(&dim.name));
                         future_arrays.insert(normalize_name(&dim.name));
                     }
                 }
                 TopLevel::DimDeclList(dims) => {
                     for dim in dims {
                         if !dim.bounds.is_empty() {
+                            module_arrays.insert(normalize_name(&dim.name));
                             future_arrays.insert(normalize_name(&dim.name));
                         }
                     }
@@ -10076,14 +10086,12 @@ impl Compiler {
                 }
                 TopLevel::GlobalDecl(vd) => {
                     let norm = normalize_name(&vd.name);
-                    if vd.is_array && !future_arrays.contains(&norm) {
-                        // `GLOBAL a()` with no later fixed DIM: dynamic global
-                        // descriptor (Boltcalc holearray).
+                    if vd.is_array && !module_arrays.contains(&norm) {
+                        // `GLOBAL a()` with no module-level fixed DIM: dynamic
+                        // global descriptor (0631; a DIM inside a SUB does not
+                        // count).  A module-level DIM keeps it pending below.
                         self.declare_global_dynamic_array(vd);
                     } else if vd.is_array {
-                        // GLOBAL arr() AS TYPE → remember for later DIM with bounds
-                        self.pending_global_arrays.insert(norm, vd.pb_type.clone());
-                    } else if future_arrays.contains(&norm) {
                         // Will be DIMmed as array later → treat as pending array
                         self.pending_global_arrays
                             .insert(normalize_name(&vd.name), vd.pb_type.clone());
@@ -10094,7 +10102,7 @@ impl Compiler {
                 TopLevel::GlobalDeclList(decls) => {
                     for vd in decls {
                         let norm = normalize_name(&vd.name);
-                        if vd.is_array && !future_arrays.contains(&norm) {
+                        if vd.is_array && !module_arrays.contains(&norm) {
                             self.declare_global_dynamic_array(vd);
                         } else if vd.is_array || future_arrays.contains(&norm) {
                             self.pending_global_arrays.insert(norm, vd.pb_type.clone());
@@ -11919,6 +11927,7 @@ impl Compiler {
                 Statement::DoLoop(s) => Self::collect_pointer_vars(&s.body, out),
                 Statement::WhileWend(s) => Self::collect_pointer_vars(&s.body, out),
                 Statement::SelectCase(s) => {
+                    Self::collect_pointer_vars(&s.pre_body, out);
                     for clause in &s.cases {
                         Self::collect_pointer_vars(&clause.body, out);
                     }
@@ -11981,6 +11990,9 @@ impl Compiler {
                     }
                 }
                 Statement::SelectCase(s) => {
+                    if Self::body_returns_pointer_value(&s.pre_body, pointer_vars) {
+                        return true;
+                    }
                     for clause in &s.cases {
                         if Self::body_returns_pointer_value(&clause.body, pointer_vars) {
                             return true;
@@ -13449,6 +13461,7 @@ impl Compiler {
                     Self::collect_labels_recursive(&while_stmt.body, labels, gosub_targets);
                 }
                 Statement::SelectCase(select_stmt) => {
+                    Self::collect_labels_recursive(&select_stmt.pre_body, labels, gosub_targets);
                     for case in &select_stmt.cases {
                         Self::collect_labels_recursive(&case.body, labels, gosub_targets);
                     }
@@ -16361,6 +16374,12 @@ impl Compiler {
                 }
             }
             Expr::Deref(inner) => {
+                // `@PEEKPTR(p, i)` already yields the target ADDRESS; unlike a
+                // PTR variable there is no slot to load from (sample 1250).
+                if matches!(inner.as_ref(), Expr::FunctionCall(n, _) if n.eq_ignore_ascii_case("PEEKPTR"))
+                {
+                    return self.compile_lvalue_ptr(fb, inner);
+                }
                 // `@ptr` — in LVALUE context the dereference address is the
                 // PTR variable's VALUE (the storage it points to).  The PTR
                 // variable's own slot is its address, so the value must be
@@ -32005,6 +32024,11 @@ impl Compiler {
         if select.modifier == SelectModifier::Long {
             test_val = self.to_i32(fb, &test_val);
         }
+        // PBWin executes statements that appear before the first CASE label
+        // unconditionally, after evaluating the selector (sample 1327).
+        if !select.pre_body.is_empty() {
+            self.compile_body(fb, &select.pre_body)?;
+        }
         let merge_label = fb.next_label("select.merge");
 
         let else_label = if !select.else_body.is_empty() {
@@ -39675,12 +39699,15 @@ impl Compiler {
         invert: bool,
     ) -> PbResult<Val> {
         let val = self.compile_expr(fb, &args[0])?;
-        let i32v = self.to_i32(fb, &val);
-        let zero = fb.const_i32(0);
-        let cmp = if invert {
-            fb.icmp("eq", &i32v, &zero)
+        // A PTR value must be compared with null; `icmp ptr %x, 0` is invalid IR
+        // (sample 1250: `If IsFalse pthis`).
+        let cmp = if val.ty == IrType::Ptr {
+            let null = fb.const_null_ptr();
+            fb.icmp(if invert { "eq" } else { "ne" }, &val, &null)
         } else {
-            fb.icmp("ne", &i32v, &zero)
+            let i32v = self.to_i32(fb, &val);
+            let zero = fb.const_i32(0);
+            fb.icmp(if invert { "eq" } else { "ne" }, &i32v, &zero)
         };
         let zext = fb.zext(&cmp, &IrType::I32); // 0 or 1
         Ok(fb.neg(&zext)) // 0 or -1 (PB TRUE=-1)
@@ -39692,9 +39719,14 @@ impl Compiler {
             return Err(PbError::runtime("CBOOL requires an argument"));
         }
         let val = self.compile_expr(fb, &args[0])?;
-        let i32v = self.to_i32(fb, &val);
-        let zero = fb.const_i32(0);
-        let cmp = fb.icmp("ne", &i32v, &zero);
+        let cmp = if val.ty == IrType::Ptr {
+            let null = fb.const_null_ptr();
+            fb.icmp("ne", &val, &null)
+        } else {
+            let i32v = self.to_i32(fb, &val);
+            let zero = fb.const_i32(0);
+            fb.icmp("ne", &i32v, &zero)
+        };
         let zext = fb.zext(&cmp, &IrType::I32); // 0 or 1
         Ok(fb.neg(&zext)) // 0 or -1 (PB TRUE=-1)
     }
@@ -43318,6 +43350,7 @@ impl Compiler {
                 }
                 Statement::SelectCase(s) => {
                     Self::scan_expr_for_call_arg_arrays(&s.expr, array_params, out);
+                    Self::scan_body_for_call_arg_arrays(&s.pre_body, array_params, out);
                     for case in &s.cases {
                         Self::scan_body_for_call_arg_arrays(&case.body, array_params, out);
                     }

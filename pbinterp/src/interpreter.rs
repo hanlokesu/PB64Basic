@@ -803,6 +803,13 @@ impl Interpreter {
 
     fn exec_select_case(&mut self, select: &SelectCaseStmt) -> PbResult<Flow> {
         let test_val = self.eval_expr(&select.expr)?;
+        if !select.pre_body.is_empty() {
+            match self.exec_body(&select.pre_body)? {
+                Flow::Normal => {}
+                Flow::ExitSelect => return Ok(Flow::Normal),
+                other => return Ok(other),
+            }
+        }
 
         for case in &select.cases {
             let mut matched = false;

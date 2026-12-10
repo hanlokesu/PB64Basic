@@ -855,7 +855,7 @@ impl Lexer {
 
         // Check for type suffix on identifier
         let suffix = match self.peek() {
-            Some('#') => {
+            Some('#') if !matches!(self.peek_ahead(1), Some(c) if c.is_ascii_digit()) => {
                 self.advance();
                 if self.peek() == Some('#') {
                     self.advance();

@@ -648,6 +648,9 @@ pub enum SelectModifier {
 #[derive(Debug, Clone)]
 pub struct SelectCaseStmt {
     pub expr: Expr,
+    /// Statements between `SELECT CASE expr` and the first `CASE` label.
+    /// PBWin accepts this form (sample 1327) and runs them unconditionally.
+    pub pre_body: Vec<Statement>,
     pub cases: Vec<CaseClause>,
     pub else_body: Vec<Statement>,
     pub line: usize,

@@ -5,6 +5,26 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.260 (2026-12-10)
+
+**Compiler front-end and codegen release. No runtime ABI change.** Six gaps found by the batch15 Gary Beene corpus (batch 475) are closed. The seventh sample is 32-bit-only inline assembly and is recorded as a target mismatch, not a compiler defect.
+
+- **`SHELL`** accepts the whole argument list in parentheses (`SHELL("cmd", 0)`), matching sample 0013.
+- **`Put#1,,r`** without a space before the file number no longer lexes `Put#` as a type-suffixed identifier (sample 0831).
+- **`ISFALSE` / `ISTRUE` / `CBOOL`** compare `PTR` values against null instead of emitting the invalid `icmp ptr %x, 0` (sample 1250).
+- **`@ptr[index] Xor = value`** and the other compound assignments now go through the normal assignment tail (sample 1457).
+- **`SELECT CASE`** accepts executable statements between the selector and the first `CASE` label; a zero-`CASE` SELECT runs that prelude unconditionally (sample 1327).
+- **`GLOBAL name()`** is always declared as a dynamic array even when a same-named local `DIM` exists inside a procedure (sample 0631).
+- **`-ldbghelp`** is linked for `EnumDirTree` and the DbgHelp API.
+
+Verification:
+
+- x64 `--compile-all`: **554 compiled / 0 failed**.
+- i686 `--compile-all`: **554 compiled / 0 failed**.
+- `examples/batch475_test.bas` exits 0 on both targets.
+- `cargo fmt --check` rc=0; `cargo clippy --all-targets -D warnings` rc=0; `cargo test --release -p pbcompiler`: 4 passed / 0 failed.
+- batch15 three-layer result: PBWin10 50/50 compiled; PB64Basic 49/50 (0274 is x86 inline assembly). Semantic layer: **43 identical / 3 diff / 3 no_pair / 1 target-mismatch**. The three diffs are 0010 (the source builds invalid UTF-16 surrogate pairs), 0372 and 0903 (graphic-control painting); they are published as-is, not claimed identical.
+
 ### v0.2.259 (2026-12-10)
 
 **Tooling and fixture release. No compiler language or runtime ABI change.** The five i686 fixtures that had failed in every 32-bit sweep now build for the architecture they actually target, so the i686 compile sweep is clean.

@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 474 (v0.2.259). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 475 (v0.2.260). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 475 (v0.2.260): six front-end/codegen gaps from the batch15 Gary Beene corpus: parenthesized `SHELL` arguments, `Put#1` without a space, `ISFALSE`/`ISTRUE`/`CBOOL` on `PTR`, `@ptr[i]` compound assignment, `SELECT CASE` pre-body statements, and `GLOBAL name()` beside a local `DIM`. `-ldbghelp` added. x64/i686 `--compile-all`: 554 compiled / 0 failed.
 > batch 474 (v0.2.259): 32-bit fixture release, no compiler language or ABI change. Five i686 examples now build for the architecture they target: x86 stdcall companion objects (`sum_x86.obj`, `batch327_data_x86.obj`), CDECL exports in `batch277_lib.bas`, 64-bit inline asm guarded by `#IF %TARGET_64`, and PB arithmetic for the QUAD section of `batch285`. i686 `--compile-all`: 552 compiled / 0 failed (was 547 / 5).
 > batch 473 (v0.2.258): `CQUD()` of a `DWORD` UDT member-array element now zero-extends instead of sign-extends. `F.aSig(i)` was parsed as `MethodCall` but `expr_pb_type` did not resolve the indexed member element, so `CQUD` emitted `sext i32`; `SigRoundIncrement` corrupted adjacent limbs and `ln(123)` differed near the 28th digit. `batch473_test` checks the raw limb value and a seven-limb all-ones carry; x64 and i686 PASS. The original BigFloat sample now matches the PB/Win reference for `ln(123)`. This is a codegen-only release; no runtime ABI change.
 > batch 472 (v0.2.257): i686 BYVAL QUAD/INTEGER64 literal-0 ABI fix. A 32-bit literal was converted to a pointer and pushed as 4 bytes, shifting later arguments; `binarysplittingRamanujanPI 0, k, p, q, r` crashed at line 2256. `batch472_test` recursively calls a QUAD/BYREF SUB with literal 0; x86 and x64 both PASS. Retains v0.2.256 pointer-dereference stores; BigFloat Pi, ln2, sin(123) and cos(123) match the reference, while ln(123) still differs near the 28th digit (separate precision issue, not fixed here).
@@ -1318,24 +1319,24 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
-### v0.2.259 (2026-12-10)
+### v0.2.260 (2026-12-10)
 
-**Tooling and fixture release. No compiler language or runtime ABI change.** The five i686 fixtures that had failed in every 32-bit sweep now build for the architecture they actually target, so the i686 compile sweep is clean.
+**Compiler front-end and codegen release. No runtime ABI change.** Six gaps found by the batch15 Gary Beene corpus (batch 475) are closed. The seventh sample is 32-bit-only inline assembly and is recorded as a target mismatch, not a compiler defect.
 
-- **`batch260_link_test`** linked an x64 `sum.obj` into a 32-bit build. New `examples/sum_x86.c` builds a `stdcall` companion (`sum_x86.obj`, exports `_sum@8`), selected with `#IF %TARGET_32`.
-- **`batch277_host_nodeclare`** called `MYADD`, but the x86 SLL exported the stdcall-decorated `_MYADD@8`. `batch277_lib.bas` now declares `CDECL`, so both targets export the undecorated name; the fixture picks the library per target.
-- **`batch285_asm_math_test`** used 64-bit inline assembly (`ADD q, 1` / `SHR q, 1`) under i686; the QUAD section now uses equivalent PB arithmetic on 32-bit.
-- **`batch327_test`** and **`batch327_test - Copy`** needed `batch327_data_x86.obj`. New `examples/batch327_data_x86.c` provides the 32-bit data block.
-- **`examples/build_x86_objs.bat`** rebuilds both 32-bit companion objects in one step. They stay out of the repository because `.gitignore` excludes `*.obj` and `*.sll`.
+- **`SHELL`** accepts the whole argument list in parentheses (`SHELL("cmd", 0)`), matching sample 0013.
+- **`Put#1,,r`** without a space before the file number no longer lexes `Put#` as a type-suffixed identifier (sample 0831).
+- **`ISFALSE` / `ISTRUE` / `CBOOL`** compare `PTR` values against null instead of emitting the invalid `icmp ptr %x, 0` (sample 1250).
+- **`@ptr[index] Xor = value`** and the other compound assignments now go through the normal assignment tail (sample 1457).
+- **`SELECT CASE`** accepts executable statements between the selector and the first `CASE` label; a zero-`CASE` SELECT runs that prelude unconditionally (sample 1327).
+- **`GLOBAL name()`** is always declared as a dynamic array even when a same-named local `DIM` exists inside a procedure (sample 0631).
+- **`-ldbghelp`** is linked for `EnumDirTree` and the DbgHelp API.
 
 Verification:
 
-- x64 `--compile-all`: **552 compiled / 0 failed**.
-- x64 `--all-headless`: **389 compiled / 385 ran OK / 0 failed / 4 no-exe (16 version-lock self-checks re-run after the version bump)**.
-- i686 `--compile-all`: **552 compiled / 0 failed** (was 547 / 5).
+- x64 `--compile-all`: **554 compiled / 0 failed**.
+- i686 `--compile-all`: **554 compiled / 0 failed**.
+- `examples/batch475_test.bas` exits 0 on both targets.
 - `cargo fmt --check` rc=0; `cargo clippy --all-targets -D warnings` rc=0; `cargo test --release -p pbcompiler`: 4 passed / 0 failed.
-- The attached `pb64basic-v0.2.259-cqud-fix.mp4` was rendered from the released x64 and i686 binaries.
-
-Boundary: this release does not change code generation. The `CQUD` fix landed in v0.2.258 (see `CHANGELOG.md`) and is re-verified here on both targets, not re-implemented.
+- batch15 three-layer result: PBWin10 50/50 compiled; PB64Basic 49/50 (0274 is x86 inline assembly). Semantic layer: **43 identical / 3 diff / 3 no_pair / 1 target-mismatch**. The three diffs are 0010 (the source builds invalid UTF-16 surrogate pairs), 0372 and 0903 (graphic-control painting); they are published as-is, not claimed identical.
 
 The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).

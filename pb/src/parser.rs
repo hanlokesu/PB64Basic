@@ -4854,16 +4854,16 @@ impl Parser {
                 // comparison (TP_* then emitted a Noop).
                 self.advance();
                 let target = self.parse_deref_path()?;
-                if self.peek() == &Token::Eq {
-                    self.advance();
-                    let value = self.parse_expression()?;
-                    self.consume_to_eol();
-                    Ok(Statement::Assign(AssignStmt {
-                        target,
-                        value,
-                        line,
-                    }))
-                } else {
+                if self.peek() == &Token::Eq
+                    || (Self::compound_assign_op(self.peek()).is_some()
+                        && self.peek_at(1) == Some(&Token::Eq))
+                {
+                    // `@p = expr` and `@p[i] Xor = expr` (CHW compound
+                    // assignment).  Reuse the ordinary assignment tail so
+                    // every `<op>=` form desugars the same way.
+                    return self.parse_assignment_tail(target, line);
+                }
+                {
                     // `@expr` alone — dereference expression without assignment;
                     // parse and discard the remaining expression (nothing
                     // observable happens, but the statement is valid).
@@ -15128,6 +15128,12 @@ impl Parser {
                             }
                         }
                     }
+                    // PB also accepts the whole argument list in parentheses:
+                    // `Shell ("cmd", 0)` (Gary Beene 0013_test_-_dir).
+                    let parenthesized = self.peek() == &Token::LParen;
+                    if parenthesized {
+                        self.advance();
+                    }
                     let cmd = self.parse_expression()?;
                     let mut mode: Option<Expr> = None;
                     let mut exitvar: Option<Expr> = None;
@@ -15146,6 +15152,9 @@ impl Parser {
                             self.advance();
                         }
                         exitvar = Some(self.parse_expression()?);
+                    }
+                    if parenthesized {
+                        self.expect(&Token::RParen)?;
                     }
                     let mut final_args = vec![cmd, mode.unwrap_or(Expr::IntegerLit(1))];
                     if let Some(ev) = exitvar {
@@ -17018,6 +17027,16 @@ impl Parser {
 
         let mut cases = Vec::new();
         let mut else_body = Vec::new();
+        // PBWin tolerates statements between `SELECT CASE expr` and the first
+        // CASE label (Gary Beene sample 1327 leaves a whole IF block there).
+        // Parse them as a prelude that runs unconditionally.
+        let mut pre_body = Vec::new();
+        if !matches!(
+            self.peek(),
+            Token::Case | Token::End | Token::Else | Token::Eof
+        ) {
+            pre_body = self.parse_body(&[BodyEnd::EndSelect, BodyEnd::Case, BodyEnd::CaseElse])?;
+        }
 
         loop {
             if self.at_end() {
@@ -17067,6 +17086,7 @@ impl Parser {
 
         Ok(Statement::SelectCase(SelectCaseStmt {
             expr,
+            pre_body,
             cases,
             else_body,
             line,
@@ -17133,6 +17153,7 @@ impl Parser {
                 break;
             }
         }
+
         Ok(patterns)
     }
 
