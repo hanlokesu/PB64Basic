@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 472 (v0.2.257). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 473 (v0.2.258). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 473 (v0.2.258): `CQUD()` of a `DWORD` UDT member-array element now zero-extends instead of sign-extends. `F.aSig(i)` was parsed as `MethodCall` but `expr_pb_type` did not resolve the indexed member element, so `CQUD` emitted `sext i32`; `SigRoundIncrement` corrupted adjacent limbs and `ln(123)` differed near the 28th digit. `batch473_test` checks the raw limb value and a seven-limb all-ones carry; x64 and i686 PASS. The original BigFloat sample now matches the PB/Win reference for `ln(123)`. This is a codegen-only release; no runtime ABI change.
 > batch 472 (v0.2.257): i686 BYVAL QUAD/INTEGER64 literal-0 ABI fix. A 32-bit literal was converted to a pointer and pushed as 4 bytes, shifting later arguments; `binarysplittingRamanujanPI 0, k, p, q, r` crashed at line 2256. `batch472_test` recursively calls a QUAD/BYREF SUB with literal 0; x86 and x64 both PASS. Retains v0.2.256 pointer-dereference stores; BigFloat Pi, ln2, sin(123) and cos(123) match the reference, while ln(123) still differs near the 28th digit (separate precision issue, not fixed here).
 > batch 471 (v0.2.256) - pointer-dereference assignment now stores through `@p` / `@p[i]` (previously silently dropped); DWORD values from user functions and DWORD arithmetic are zero-extended/unsigned; BigFloat_PB Pi, ln2, asin and acos now print correct values. x64 549/0 compile, 386/382 run; i686 544/5 known fixtures.
 > batch 470 (v0.2.255) - wrapper-only release: CHK_CONSOLE hides an orphan console (classic conhost and Windows Terminal CASCADIA host); build-release-v2.ps1 now copies CHK_CONSOLE.EXE and the tested compile.bat, and verify_release_zip.py requires four core binaries plus wrapper entry points. batch470 DIM AT smoke.
@@ -1307,161 +1308,24 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
-### v0.2.257 (2026-12-10)
 
-- Fixed an i686 ABI bug for `BYVAL QUAD` / 64-bit integer parameters: a 32-bit literal such as `0` was lowered to `inttoptr` and pushed as a 4-byte pointer, shifting every following stack argument. The recursive call `binarysplittingRamanujanPI 0, k, p, q, r` therefore read a bad pointer and crashed at line 2256 (`C0000005`).
-- Added `examples/batch472_test.bas`: a recursive `SUB Rec(BYVAL a AS QUAD, BYVAL b AS QUAD, BYREF p AS QUAD, BYREF q AS QUAD)` invoked with literal `0`; x86 and x64 both print `28 36` and `PASS`.
-- Retains the v0.2.256 pointer-dereference fix: `@p =` / `@p[i] =` now emit real stores, so `BigFloat_PB` no longer returns `NaN`. Pi, ln2, sin(123) and cos(123) match the reference; `ln(123)` still differs near the 28th digit (a separate precision issue, not fixed here).
-- The old v0.2.256 x86 compiler crashes on `batch472_test.bas` at `Rec` line 7; v0.2.257 passes. This isolates the regression to argument width, not `BigFloat` arithmetic.
+### v0.2.258 (2026-12-10)
 
-### v0.2.256 (2026-12-10)
+**Compiler codegen release. No runtime ABI change.** `CQUD()` of a `DWORD` element inside a UDT member array is now zero-extended instead of sign-extended, so BigFloat rounding no longer corrupts adjacent limbs.
 
-**Compiler codegen release. Fixes pointer-dereference assignment and DWORD arithmetic semantics; no runtime ABI change.**
-
-`@ptr = value` and `@ptr[index] = value` were parsed correctly but silently dropped during code generation. The assignment target had no `Deref` arm, so `BigFloat_DoubleFromParts` wrote nothing and every `BigFloat_ToDouble` returned 0, which turned `BigFloat_Sqrt` into NaN. The compiler now stores through the dereferenced address and through the `PEEKPTR` lvalue used for indexed pointer writes.
-
-- **Pointer assignment.** `Expr::Deref` is handled as an lvalue: the pointer value is loaded from its slot and the converted value is stored at the pointed-to address. `@p[i] = value` resolves to the same `i * SIZEOF(pointee)` address as the read path.
-- **DWORD semantics.** Values returned by user `FUNCTION`s declared `AS DWORD` are now known as `DWORD` in expressions; `CQUD`, binary promotion, comparisons, `+`/`-`/`*`, integer division and `MOD` use unsigned zero-extension and wrap-around for `DWORD`. This removes the spurious `Error 6: Overflow` in `RoundExactLimbs` (`ShlD(1, 31) - 1`) and the signed-compare failures in `LeadingZeroBits32`.
-- **BigFloat_PB from the forum report now runs to completion.** Pi prints `3.1415926535897932384626433832795028841971693993751058209749445923076`, ln(2) prints `6.9314718055994530941723212145817656807550013436025525412068000949333e-1`, and the reported `NaN` values are gone. This is a code-generation fix, not a change to the sample.
-- **`examples/batch471_test.bas`** covers `DIM m(10) AS DWORD AT VARPTR(s)`, `@p = 123`, `@p[1] = &H40200000` and whole-QUAD/DWORD pointer stores. It prints `0..10`, `long=123`, `quad=456`, `double=8` on x64 and i686.
+- **Root cause.** `F.aSig(i)` reaches code generation as `MethodCall { base: F, name: "aSig", args: [i] }`. `expr_pb_type` resolved scalar members and plain arrays, but not an indexed UDT member array. `CQUD` therefore fell back to `to_i64` and emitted `sext i32`. A limb such as `0xFC45BD66` became `0xFFFFFFFFFC45BD66`, and `SigRoundIncrement` produced alternating `+1/-1` limbs.
+- **Fix.** `expr_pb_type` now resolves a `MethodCall` with arguments to the member element `pb_type` when the field has dimensions. `CQUD(DWORD member-array element)` emits `zext`; the scalar DWORD path is unchanged.
+- **Regression test.** `examples/batch473_test.bas` checks `CQUD(&HFC45BD66) = 4232428902`, then fills seven `DWORD` limbs with `&HFFFFFFFF` and verifies the increment leaves seven zero limbs and reports `overflow = 1`. x64 and i686 both print `PASS`.
+- **Original report.** A fresh `_bak\johan-30257\BigFloat_PB_fileout.bas` build prints `ln(123) = 4.8121843553724174952620086099599332930239010272220510853539572439018` on x64 and i686, matching the PB/Win reference; both runs exit 0 and the i686 PE machine is `0x14c`.
 
 Verification:
 
-- x64 `--compile-all`: **549 compiled / 0 failed**.
-- x64 `--all-headless`: **386 compiled / 382 ran OK / 0 failed / 4 no-exe**.
-- i686 `--compile-all`: **544 compiled / 5 failed** (the five pre-existing fixtures: `batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test`, `batch327_test - Copy`).
-- `batch471_test`: x64 and i686 compile rc=0, run rc=0, expected values.
-- `cargo fmt --check`: rc=0; `cargo clippy --release -- -D warnings`: rc=0.
+- x64 `--compile-all`: **552 compiled / 0 failed**.
+- x64 `--all-headless`: **389 compiled / 385 ran OK / 0 failed / 4 no-exe**.
+- i686 `--compile-all`: **547 compiled / 5 failed** (the five pre-existing fixtures: `batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test`, `batch327_test - Copy`).
+- `batch473_test`: x64 and i686 compile rc=0, run rc=0, `PASS`.
+- `cargo fmt --check`: rc=0; `cargo clippy -D warnings`: rc=0; `cargo test --release -p pbcompiler`: 4 passed / 0 failed.
 
-### v0.2.255 (2026-12-09)
-
-**Wrapper and packaging release. No compiler language change.** `CHK_CONSOLE.EXE` now hides the blank console window created when a GUI parent starts it, and the release packager can no longer silently omit the wrapper or ship the stale test build of `compile.bat`.
-
-- **Orphan console hiding.** When `GetConsoleProcessList` reports that this wrapper is the only process attached to its console, the wrapper hides the window instead of leaving a black frame that appears to own the build. Classic `conhost` is hidden through `GetConsoleWindow()` + `ShowWindow(SW_HIDE)`. Windows Terminal is handled separately: its `PseudoConsoleWindow` proxy is not the visible frame, so the wrapper finds the `CASCADIA_HOSTING_WINDOW_CLASS` top-level window by console title and hides it.
-- **Existing terminals are protected.** The Windows Terminal host is hidden only when its process was created within 30 seconds of the wrapper, so an older terminal that may contain other tabs is left alone. When the wrapper is launched from `cmd.exe`, PowerShell or an existing Windows Terminal tab, `GetConsoleProcessList` returns more than one process and no window is hidden. A short startup flash of the Windows Terminal host is still possible; it is not a steady black window.
-- **The wrapper stays a console program.** It was not switched to the GUI subsystem: `println!` / `eprintln!` still need a valid stdout handle. `CHK_CONSOLE_TRACE=<path>` remains available as an opt-in diagnostic; normal runs do not write a trace.
-- **Packaging drift closed.** `build-release-v2.ps1` now copies `CHK_CONSOLE.EXE` from the repository root unconditionally (and throws if it is missing), adds it to the legal-binary list, and copies the tested repository `compile.bat` instead of the older inline template that called `PB64Basic.exe` directly. `verify_release_zip.py` now requires four core binaries (`PB64Basic.exe`, `CHK_CONSOLE.EXE`, both runtime objects) and checks that the packaged `compile.bat`, `setup.bat` and `jkide/JKIDE.ini` all reference the wrapper.
-- **`run_examples.py` learned the wrapper's target suffix.** `CHK_CONSOLE.EXE` writes `_x64.exe` / `_x86.exe` for an explicit `--target`, while the harness only accepted `.exe` / `_x64.exe`. The first i686 sweep therefore reported `5 ok / 544 failed` although every failing log ended in `[PB64Basic] Success`; the artifacts were `_x86.exe`. The harness now accepts `_x86.exe` in the compile check and selects it for the run, so an i686 build is no longer a false failure.
-- **`examples/batch470_test.bas`** re-runs the `DIM m(10) AS DWORD AT VARPTR(s)` absolute-array path with 11 `MKL$`/`MID$` values. It compiles and runs with `FAILURES: 0` on both x64 and i686, and is the release smoke test for this wrapper-only change.
-
-- **Version-locked examples** `batch445`–`batch460` were refreshed from `v0.2.254` to `v0.2.255` together with `VERSION`; `jkide/JKIDE.ini` defaults now point at `D:\PB64Basic-Enhanced-v0.2.255-x64\`.
-- **`CHK_CONSOLE.EXE` size and hash changed** because the window-hiding code uses Win32 FFI and a short background re-hide loop. The rebuilt binary is 411,648 B with SHA256 `A74157148267A1EC669BBD6A9821CE381A66587E9664612BD24A1B5430AFA841`; it remains PE subsystem 3 (console).
-
-Verification:
-
-- `CHK_CONSOLE.EXE` unit tests: **7 passed / 0 failed**.
-- `pbPacMan.bas` built through the new wrapper: compile rc=0, `pbPacMan_v255e.exe` 404,992 B, PE subsystem 2 (GUI); a 20 ms window monitor saw **0 visible `CASCADIA_HOSTING_WINDOW_CLASS` samples** during the build.
-- Running the produced `pbPacMan_v255e.exe`: game window `PBWIN10 Pac-Man` present, **no console window**.
-- x64 wrapper `--compile-all`: **549 compiled / 0 failed**.
-- x64 wrapper `--all-headless`: **386 compiled / 382 run OK / 0 failed / 4 no-exe**.
-- i686 wrapper `--compile-all`: **544 compiled / 5 failed** (the same five pre-existing fixtures: `batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test`, `batch327_test - Copy`).
-- i686 wrapper `--all-headless`: **382 compiled / 4 compile-failed / 369 run OK / 9 run-failed / 4 no-exe**; the 9 failures are the known i686 GUI/exception fixtures (`batch068`, `batch164`, `batch167`, `batch168`, `batch172`, `batch189`, `batch273`, `batch304`, `batch316_mk`), not new compiler regressions.
-- `batch470_test`: x64 compile rc=0, run rc=0, `FAILURES: 0`.
-- Release zip: `CHK_CONSOLE.EXE` at package root; `verify_release_zip.py --smoke` passes with the new four-core-binary and wrapper-entry checks.
-
-### v0.2.254 (2026-12-09)
-
-**Verification and packaging release. No compiler language change.** This release closes the batch 14 pixel audit, adds a DIM ... AT regression sample, and re-verifies that the console-aware wrapper is actually inside the downloaded zip.
-
-- **batch 14 final tally: 48 identical / 1 `pb64_extra` / 1 console-only `no_pair` / 0 `near` / 0 `diff`.** This corrects the 46 identical / 3 near figure in v0.2.253. The two former `near` samples were harness artifacts, not compiler output differences: `0233` and `0349` each differed by one 1×13-pixel caret line, an orange XOR caret drawn only when the target edit control held focus. The comparison harness now normalizes focus/selection on both sides and waits for the caret XOR phase before `PrintWindow`; both samples now measure 0.000%.
-- **`0422` is classified as `pb64_extra`, not `near`.** PB64 renders the 16×16 bitmap loaded by `GRAPHIC BITMAP LOAD`, while PBWin10 leaves that toolbar button blank (its own source comment says "file is loaded, but not visible"). The PBWin region has one flat color; the PB64 region has 227 colors. The report keeps this visible as a PB64-only rendering instead of claiming pixel identity.
-- **`CHK_CONSOLE.EXE` is explicitly packaged and verified.** `build-release-v2.ps1` copies it next to `PB64Basic.exe`, and the zip check treats it as a legal root binary. The wrapper keeps GUI applications GUI: `pbPacMan` builds with PE subsystem 2 (GUI), and the scanner ignores DDT `GRAPHIC PRINT` / `TXT PRINT` and `PRINT #file`. `compile.bat` and `jkide/JKIDE.ini` use `CHK_CONSOLE.EXE`.
-- **`examples/batch469_test.bas` covers absolute arrays again.** The sample uses `DIM m(10) AS DWORD AT VARPTR(s)` with `MKL$`/`MID$` and asserts every element; it compiles and runs with `FAILURES: 0` on x64 and i686.
-- **Version-locked examples were refreshed to v0.2.254.** The sixteen `batch445`–`batch460` samples assert the compiler version string; they were updated together with `VERSION`, so the x64 headless sweep stays at 0 run failures.
-- **`jkide/JKIDE.ini` defaults now point at `D:\PB64Basic-Enhanced-v0.2.254-x64\`.** `Pb64Exe`, `Pb64Cwd` and `AndroidPb64Exe` no longer contain the old development-checkout path.
-
-Verification:
-
-- x64 PB64 `--compile-all`: **548 compiled / 0 failed**.
-- x64 PB64 `--all-headless`: **385 compiled / 0 failed, 381 run OK / 0 failed, 4 no-exe**.
-- i686 PB64 `--compile-all`: **543 compiled / 5 failed** (the same five pre-existing fixtures: `batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test`, `batch327_test - Copy`).
-- CHK_CONSOLE wrapper sweep: x64 **548 compiled / 0 failed**, x64 headless **385 compiled / 381 run OK / 0 failed / 4 no-exe**, i686 **543 compiled / 5 known fixtures failed**.
-- batch 14: 50/50 compile on both compilers; 49 window pairs and 1 console-only pair.
-- `batch469_test`: x64 and i686 compile rc=0, run rc=0, `FAILURES: 0`.
-- Release zip: `CHK_CONSOLE.EXE` present at the package root; `verify_release_zip.py --smoke` passes.
-
-### v0.2.253 (2026-12-09)
-
-Gary Beene batch 14 — 50 samples that did not appear in batches 1–13. Both compilers build all 50; 49 launch a window and one is console-only. The final pixel result is **46 identical / 3 near / 0 diff / 1 console-only**, with a maximum difference of 0.202% across the 49 window pairs. A 42 s comparison MP4 is attached.
-
-- **`GRAPHIC(VIEW.X)` / `GRAPHIC(VIEW.Y)` now parse as graphic methods.** Under `OPTION EXPLICIT` the parser treated `VIEW` as an undeclared variable and rejected sample 0363 before code generation. Codegen reads the current viewport origin through `pb_graphic_get_view`, matching the existing `GRAPHIC(POS.X/Y)` and `GRAPHIC(CLIENT.X/Y)` forms. `examples/batch468_test.bas` covers both forms on x64 and i686.
-- **The first pass separated compiler defects from bad samples.** Six candidates were replaced after triage: `0363` (`GRAPHIC SET VIRTUAL` runtime composition), `0436` (colored toolbar icons), `1036` (a sub-pixel icon border), `1055` (system icon grid), `0231` (a 204×0 capture) and `0663` (an out-of-range `Dim s(2)` write). Their original captures and results are archived in `batch14_known_limits`; they are not counted in the 50-sample result above.
-- **Known limits, stated rather than hidden.** Full virtual-canvas composition for `GRAPHIC SET VIRTUAL` is still missing (the parser fix only makes 0363 compile). Colored toolbar icon rendering and the `imageres.dll` icon-grid path also remain runtime gaps. None of these are claimed as fixed in this release.
-
-Verification:
-
-- x64 PB64 and PBWin10: **50/50 compiled**. i686 PB64: **50/50 compiled**.
-- Full x64 `--compile-all`: **547 compiled / 0 failed**. x64 `--all-headless`: **384 compiled / 0 failed, 380 run OK / 0 failed, 4 no-exe**. i686 `--compile-all`: **542 compiled / 5 failed** (the same five pre-existing x64-only or SLL export-name fixtures).
-- 49 window pairs launched; 1 console sample (`1582`) exited 0 on both sides and is reported as `no_pair`, not as a pixel match.
-- `batch468_test`: compile rc=0 and run rc=0 on x64 and i686.
-- Comparison video: `pb64basic-vs-pbwin10-batch14.mp4`, 42.0 s / 630 frames / 1920×1080.
-
-### v0.2.252 (2026-12-09)
-
-Follow-up packaging fix for v0.2.251. `CHK_CONSOLE.EXE` now canonicalizes the original source directory before rewriting relative `#RESOURCE` paths in the ported copy. When it was invoked with a relative source path, the icon path was resolved under the temp port directory, so the compiler warned that the resource file was missing and `batch178_test` failed its IMAGEX 48x48 check. `batch178_test`, `batch367_test`, and `batch467_test` pass with `FAILURES: 0`.
-
-- Full x64 `--compile-all` on the fixed wrapper: **546 compiled, 0 failed**. i686 `--compile-all`: **541 compiled, 5 failed** (the same five pre-existing x64-only or SLL export-name fixtures). The x64 headless sweep on the fixed wrapper is **383 compiled / 0 failed, 379 run OK / 0 failed, 4 no-exe**. The compiler code is unchanged between that sweep and the final v0.2.252 stamp; the post-version-stamp targeted run is **19/19** (`batch178`, `batch367`, `batch467`, and batch445-batch460).
-- Version-locked examples batch445-batch460 now assert `v0.2.252`.
-- `jkide/JKIDE.ini` defaults now point at `D:\PB64Basic-Enhanced-v0.2.252-x64\CHK_CONSOLE.EXE`, with `Pb64Cwd` in the same folder. The v0.2.251 package still carried the stale v0.2.249 default; the 32-bit target uses the same `Pb64Exe` and differs only by `Pb64RuntimeX86`.
-
-### v0.2.251 (2026-12-09)
-
-`CHK_CONSOLE.EXE` treated the DDT statement `GRAPHIC PRINT` as console output. pbPacMan uses `GRAPHIC PRINT` to draw the oval button captions, so the wrapper appended `--console`; the resulting GUI executable was linked with the console subsystem. Windows created a CMD window, and closing that window terminated the game. The source file never contained `#CONSOLE ON`, and the wrapper does not insert directives into source.
-
-- **`PRINT` is now recognized only as a real console statement.** It must be the first word of a statement or directly follow `THEN` / `ELSE`. DDT methods (`GRAPHIC PRINT`, `TXT PRINT`) are excluded because their preceding word is not a statement boundary.
-- **`PRINT #file` remains excluded.** Explicit `#CONSOLE ON` / `#CONSOLE OFF` still win; both present still produces the conflict warning and OFF behaviour.
-- **Regression coverage added.** `examples/batch467_test.bas` is a GUI DDT source that uses `GRAPHIC PRINT` and exits 0. Unit tests cover `GRAPHIC PRINT`, `TXT PRINT`, plain `PRINT`, `IF ... THEN PRINT`, `PRINT #file`, and explicit directives.
-
-Verification:
-
-- `batch467_test`: compile rc=0, PE subsystem **2** (GUI), run exit 0.
-- pbPacMan: compile rc=0, no `PRINT found / add --console` message, PE subsystem **2**. Before the fix the same source produced the message and subsystem **3**.
-- Console probe with `PRINT "console probe"`: wrapper still prints `PRINT found / add --console`, PE subsystem **3**.
-- Wrapper unit tests: 7 passed, 0 failed.
-- Post-fix compile sweep: x64 **546 compiled / 0 failed**; i686 **541 compiled / 5 failed** (the same five pre-existing x64-only or SLL export-name fixtures: `batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test`, and `batch327_test - Copy`). `batch467_test` itself compiles on both targets.
-
-### v0.2.250 (2026-12-09)
-
-Walt Decker's `CLONE_DRAW_017.BAS` (PUMP tid=142 pid=1309) produced 11 `unexpected token in expression: hash` errors under v0.2.249. The source was not malformed: the compiler lacked several PB/Win forms that the file uses. This release fixes the parser and codegen paths, not the user's file.
-
-- **`LOF` / `LOC` / `SEEK` accept the optional file-number `#`.** `LOF(#OpnFile)` and `SEEK(#1)` are PB/Win forms; the expression parser previously rejected `#` as `Token::Hash`. Both `LOF(#n)` and `LOF(n)` now parse.
-- **`CASE IS <expr>` is equality shorthand.** `CASE IS 0.0!` now means `CASE IS = 0.0!`; the parser only consumes a relation token when one is actually present, so the first operand is no longer swallowed.
-- **Chained `$` string equates resolve to their literal value.** `$TOOLTIPS_CLASS = $TOOLTIPS_CLASSA` now expands to `"tooltips_class32"` instead of the unresolved name. The CHW built-in string equates (`$NUL`, `$CRLF`, `$TAB`, `$SPC`, `$DQ`, ...) are seeded as ordinary string equates.
-- **`EXE.INST` is implemented in codegen** as the running module handle (`pb_get_hinstance`), matching `EXE.PATH$` / `EXE.NAME$`.
-- **Legacy `MAKWRD` and `MAKDWD` are implemented**: two bytes to a word and two words to a dword. The existing `MAK` path is unchanged.
-- **40 PB/Win built-in numeric and RGB equates are defined without `#INCLUDE`**: `%MAX_PATH`, `%HALFTONE`, `%MF_*`, `%SB_*`, `%SC_*`, `%SW_*`, `%WM_*`, `%WS_EX_*`, `%DS_*`, `%BS_*`, and the `%RGB_*` colours used by this source.
-- **Missing `#INCLUDE` is now a hard preprocessor error** with file and line, instead of a warning followed by `rc=0`. Missing `#RESOURCE BITMAP` / `ICON` / `RES` / `PBR` files now print a warning naming the file instead of being silently ignored.
-- **`setup.ps1` finds the Windows SDK through the registered `KitsRoot10`** in both registry views and through `WindowsSdkDir`, then falls back to the two legacy paths. This addresses the `failed to find the win sdk files` report without asking the user to reinstall the SDK.
-
-Verification:
-
-- `examples/batch466_test.bas` compiles and exits 0 on x64; it covers `LOF(#n)`, `SEEK(#n)`, `CASE IS 0.0!`, a chained `$` equate, `EXE.INST`, `MAKWRD`, and built-in `%` constants.
-- The full `CLONE_DRAW_017.BAS` (7,980 preprocessed lines, 827 top-level items) parses and links `GFX_DRAW.exe` with v0.2.250 when the missing `DllCreateWindowsDll.inc` and BMP resources are supplied from the user's project. The ZIP attached to the forum report contains neither the include nor the BMP files, so those warnings are expected until the complete project directory is present.
-- Full x64 `--compile-all`: **545 compiled, 0 failed**. i686 `--compile-all`: **540 compiled, 5 failed** (`batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test` and its `- Copy` duplicate); these are the same pre-existing x64-only or SLL export-name fixtures recorded for v0.2.248, and `batch466_test` itself compiles on i686.
-### v0.2.249 (2026-12-09)
-
-Gary Beene batch 13 — 50 new samples (none used in batches 1–12), both compilers 50/50 compile; 49/50 windows launched plus one console-only sample; pixel result **45 identical / 3 near / 1 diff**, and a 48 s comparison MP4 is attached.
-
-Compiler and runtime fixes in this batch:
-
-- **`DIM ... AT` absolute arrays keep every element.** The forum sample `DIM m(10) AS DWORD AT VARPTR(s)` now prints `0 0` through `10 10`; parser keeps the `AT` clause, the array carries `absolute_base`, and codegen uses the compile-time shape instead of a THREADED descriptor.
-- **TreeView notifications use the PB layout, not the native layout.** `NMTREEVIEWW` is 148 bytes with 4-byte packing (`itemOld@28`, `itemNew@84`, `itemNew.hItem@92`); the runtime now builds a PB-layout copy and tokenises both the ANSI (`-149/-148/-147/-146`) and Unicode (`-454/-455/-450/-451`) notification codes. This restores the `c:\` root and child expansion in 0129.
-- **`HDS_FILTERBAR` gets a two-row header.** `pb_header_height()` reads `GWL_STYLE & 0x0100` and returns `(text_height + 6) * 2 + 1`; the header subclass handles `WM_STYLECHANGED` and nudges the ListView width so rows re-lay out. 0521 now matches PB/Win 10.
-- **`CONTROL ADD GRAPHIC` auto-attaches the control**, matching the CHM rule when no explicit `GRAPHIC ATTACH` follows; drawing helpers check the target exists.
-- **Real `HIMAGELIST` handles are accepted.** `Control Send ... TB_GETIMAGELIST` returns a native handle; the runtime no longer discards anything above the synthetic 1..`PB_IL_MAX` range.
-- **`GRAPHIC ATTACH hBMP, 0` clears the previous control**, and bitmap stretch endpoints use PB/Win's inclusive coordinates; 0944 keeps its 160×120 bitmap instead of the old 198×148 canvas.
-- **x64 `SetWindowLong(GWL_WNDPROC)` keeps the 64-bit procedure pointer.** A synthetic WNDPROC table (`pb_set_window_proc` / `pb_call_window_proc`) replaces the 32-bit `SetWindowLongW` call; 0990's user `WM_PAINT` now runs.
-- **`ARRAY ASSIGN` on 2-D string arrays uses PB/Win column-major order.** The runtime maps column-major coordinates onto the compiler's row-major flat slots; 0241's bubble sort is identical.
-- **`SIZEOF` constant evaluation, fixed-string array element IR, `PARSE`/`JOIN$` on `STRING*1` arrays** are covered by the 0196 return-UDT path.
-- **Fixed-string array elements used as values decay to a BSTR, and `ARRAY SORT ... CALL CmpLen` resolves the bare `CmpLen` name.** `BYREF a AS STRING*4` now binds to the inline `[N x i8]` element rather than a BSTR slot; `RTRIM$` no longer receives an array by value. This removes the `C0000005` in `batch268_test` while keeping the 0196 path green.
-- **`CHK_CONSOLE.EXE` is included in the zip.** v0.2.247's package omitted the wrapper while `JKIDE.ini` already pointed `Pb64Exe` at it; v0.2.248 added it; v0.2.249 copies it next to `PB64Basic.exe` and `verify_release_zip.py` requires it. A real `PRINT`/`PRINT AT` selects the console subsystem; `DDT` is debugger output and does not convert the `PRINT` into a MessageBox. `PRINT` writes the Windows console screen buffer, so a pipe or `stdout` redirect can look empty; capture the console window when testing. The wrapper also skips `#RESOURCE STRING` literals when absolutizing resource paths, so `RESOURCE$(STRING, 1)` keeps its text (`batch329_test`).
-
-Verification boundaries, stated exactly:
-
-- `0928` remains **diff 1.072%**: the image pixels are identical, but PB64's default dialog text uses a TrueType face while PB/Win 10 renders the `MS Sans Serif` bitmap strikes; this is a font-rasterisation difference, not a failed image operation.
-- `0196` is **near 0.66%** (message-box font/placement), `1088` **near 0.08%** (screen-capture timing), `0942` **near 0.02%** (anti-alias phase).
-- `1340` is a **console-only sample** (`no_pair`): both compilers produce an EXE and run it, but there is no window to capture.
-- `CHK_CONSOLE.EXE` remains the packaged entry point. The x64 path ports first; i686 skips `pbabi64 port`; a real `PRINT` / `PRINT AT` without `#CONSOLE OFF` is treated as `#CONSOLE ON`.
-- The pre-release wrapper sweep (all `examples\*.bas`, x64 and i686, compile and run) is recorded in `docs/archive/dev-notes/2026-12-09-chk-console-sweep.md`: x64 compiled **544/0**, headless **381 compiled / 377 ran / 0 failed / 4 no-exe**; i686 compiled **539/5** (five x64-only fixtures), headless **377 compiled / 364 ran / 9 known GUI failures / 4 no-exe**.
+Boundary: this fixes the reported `ln(123)` path and the DWORD member-array widening defect. It does not claim that every BigFloat value or every precision case has been verified.
 
 The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).

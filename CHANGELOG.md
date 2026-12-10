@@ -5,6 +5,51 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.258 (2026-12-10)
+
+**Compiler codegen release. No runtime ABI change.** `CQUD()` of a `DWORD` element inside a UDT member array is now zero-extended instead of sign-extended, so BigFloat rounding no longer corrupts adjacent limbs.
+
+- **Root cause.** `F.aSig(i)` reaches code generation as `MethodCall { base: F, name: "aSig", args: [i] }`. `expr_pb_type` resolved scalar members and plain arrays, but not an indexed UDT member array. `CQUD` therefore fell back to `to_i64` and emitted `sext i32`. A limb such as `0xFC45BD66` became `0xFFFFFFFFFC45BD66`, and `SigRoundIncrement` produced alternating `+1/-1` limbs.
+- **Fix.** `expr_pb_type` now resolves a `MethodCall` with arguments to the member element `pb_type` when the field has dimensions. `CQUD(DWORD member-array element)` emits `zext`; the scalar DWORD path is unchanged.
+- **Regression test.** `examples/batch473_test.bas` checks `CQUD(&HFC45BD66) = 4232428902`, then fills seven `DWORD` limbs with `&HFFFFFFFF` and verifies the increment leaves seven zero limbs and reports `overflow = 1`. x64 and i686 both print `PASS`.
+- **Original report.** A fresh `_bak\johan-30257\BigFloat_PB_fileout.bas` build prints `ln(123) = 4.8121843553724174952620086099599332930239010272220510853539572439018` on x64 and i686, matching the PB/Win reference; both runs exit 0 and the i686 PE machine is `0x14c`.
+
+Verification:
+
+- x64 `--compile-all`: **552 compiled / 0 failed**.
+- x64 `--all-headless`: **389 compiled / 385 ran OK / 0 failed / 4 no-exe**.
+- i686 `--compile-all`: **547 compiled / 5 failed** (the five pre-existing fixtures: `batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test`, `batch327_test - Copy`).
+- `batch473_test`: x64 and i686 compile rc=0, run rc=0, `PASS`.
+- `cargo fmt --check`: rc=0; `cargo clippy -D warnings`: rc=0; `cargo test --release -p pbcompiler`: 4 passed / 0 failed.
+
+Boundary: this fixes the reported `ln(123)` path and the DWORD member-array widening defect. It does not claim that every BigFloat value or every precision case has been verified.
+
+### v0.2.257 (2026-12-10)
+
+- Fixed an i686 ABI bug for `BYVAL QUAD` / 64-bit integer parameters: a 32-bit literal such as `0` was lowered to `inttoptr` and pushed as a 4-byte pointer, shifting every following stack argument. The recursive call `binarysplittingRamanujanPI 0, k, p, q, r` therefore read a bad pointer and crashed at line 2256 (`C0000005`).
+- Added `examples/batch472_test.bas`: a recursive `SUB Rec(BYVAL a AS QUAD, BYVAL b AS QUAD, BYREF p AS QUAD, BYREF q AS QUAD)` invoked with literal `0`; x86 and x64 both print `28 36` and `PASS`.
+- Retains the v0.2.256 pointer-dereference fix: `@p =` / `@p[i] =` now emit real stores, so `BigFloat_PB` no longer returns `NaN`. Pi, ln2, sin(123) and cos(123) match the reference; `ln(123)` still differs near the 28th digit (a separate precision issue, not fixed here).
+- The old v0.2.256 x86 compiler crashes on `batch472_test.bas` at `Rec` line 7; v0.2.257 passes. This isolates the regression to argument width, not `BigFloat` arithmetic.
+
+### v0.2.256 (2026-12-10)
+
+**Compiler codegen release. Fixes pointer-dereference assignment and DWORD arithmetic semantics; no runtime ABI change.**
+
+`@ptr = value` and `@ptr[index] = value` were parsed correctly but silently dropped during code generation. The assignment target had no `Deref` arm, so `BigFloat_DoubleFromParts` wrote nothing and every `BigFloat_ToDouble` returned 0, which turned `BigFloat_Sqrt` into NaN. The compiler now stores through the dereferenced address and through the `PEEKPTR` lvalue used for indexed pointer writes.
+
+- **Pointer assignment.** `Expr::Deref` is handled as an lvalue: the pointer value is loaded from its slot and the converted value is stored at the pointed-to address. `@p[i] = value` resolves to the same `i * SIZEOF(pointee)` address as the read path.
+- **DWORD semantics.** Values returned by user `FUNCTION`s declared `AS DWORD` are now known as `DWORD` in expressions; `CQUD`, binary promotion, comparisons, `+`/`-`/`*`, integer division and `MOD` use unsigned zero-extension and wrap-around for `DWORD`. This removes the spurious `Error 6: Overflow` in `RoundExactLimbs` (`ShlD(1, 31) - 1`) and the signed-compare failures in `LeadingZeroBits32`.
+- **BigFloat_PB from the forum report now runs to completion.** Pi prints `3.1415926535897932384626433832795028841971693993751058209749445923076`, ln(2) prints `6.9314718055994530941723212145817656807550013436025525412068000949333e-1`, and the reported `NaN` values are gone. This is a code-generation fix, not a change to the sample.
+- **`examples/batch471_test.bas`** covers `DIM m(10) AS DWORD AT VARPTR(s)`, `@p = 123`, `@p[1] = &H40200000` and whole-QUAD/DWORD pointer stores. It prints `0..10`, `long=123`, `quad=456`, `double=8` on x64 and i686.
+
+Verification:
+
+- x64 `--compile-all`: **549 compiled / 0 failed**.
+- x64 `--all-headless`: **386 compiled / 382 ran OK / 0 failed / 4 no-exe**.
+- i686 `--compile-all`: **544 compiled / 5 failed** (the five pre-existing fixtures: `batch260_link_test`, `batch277_host_nodeclare`, `batch285_asm_math_test`, `batch327_test`, `batch327_test - Copy`).
+- `batch471_test`: x64 and i686 compile rc=0, run rc=0, expected values.
+- `cargo fmt --check`: rc=0; `cargo clippy --release -- -D warnings`: rc=0.
+
 ### v0.2.255 (2026-12-09)
 
 **Wrapper and packaging release. No compiler language change.** `CHK_CONSOLE.EXE` now hides the blank console window created when a GUI parent starts it, and the release packager can no longer silently omit the wrapper or ship the stale test build of `compile.bat`.
