@@ -58,3 +58,20 @@ _bak*/
 /b284semi.txt
 /batch258d_dump.txt
 /mout.txt
+
+# Regression-run scratch output written next to the examples (never source)
+/b359_fg.dat
+/b360_field.bin
+/b360_field.dat
+/batch201_trace.txt
+/batch378_*.txt
+/batch379_*.dat
+/batch379_*.txt
+/batch382_open_var.txt
+/batch391_*.bin
+/batch391_*.txt
+/batch403_gdi_semantics.bmp
+/bf_values.txt
+batch472_out.txt
+*.exe.err.txt
+*.exe.out.txt
