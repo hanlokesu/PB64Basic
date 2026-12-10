@@ -698,6 +698,8 @@ __declspec(dllimport) int __stdcall GetClipBox(void* hdc, void* lprc);
 __declspec(dllimport) int __stdcall IntersectClipRect(void* hdc, int left, int top, int right, int bottom);
 __declspec(dllimport) int __stdcall GetViewportOrgEx(void* hdc, void* lppt);
 __declspec(dllimport) int __stdcall SetViewportOrgEx(void* hdc, int x, int y, void* lppt);
+__declspec(dllimport) int __stdcall GetWindowOrgEx(void* hdc, void* lppt);
+__declspec(dllimport) int __stdcall SetWindowOrgEx(void* hdc, int x, int y, void* lppt);
 __declspec(dllimport) int __stdcall SetMapMode(void* hdc, int fnMapMode);
 __declspec(dllimport) int __stdcall SetWindowExtEx(void* hdc, int x, int y, void* lpsz);
 __declspec(dllimport) int __stdcall SetViewportExtEx(void* hdc, int x, int y, void* lpsz);
@@ -13762,8 +13764,16 @@ static PB_CTL_RET __stdcall pb_graphic_ctl_proc(void* h, unsigned int Msg,
         if (GetClientRect(h, (void*)rc)) {
             int nw = (int)(*(unsigned long*)(void*)(rc + 8));
             int nh = (int)(*(unsigned long*)(void*)(rc + 12));
-            if (nw > 0 && nh > 0 && (nw != c->w || nh != c->h)) {
-                pb_graphic_resize_ctl(c, nw, nh);
+            /* GRAPHIC SET VIRTUAL keeps a canvas larger than the visible
+               control.  The first WM_SIZE after DIALOG SHOW reports the
+               500x500 client and used to shrink the 1500x1500 retained
+               canvas back to 500x500, discarding everything rendered at
+               (600,600) (0363 was blank).  Never shrink below the virtual
+               extent; grow for a larger control. */
+            int cw = nw > c->vw ? nw : c->vw;
+            int ch = nh > c->vh ? nh : c->vh;
+            if (cw > 0 && ch > 0 && (cw != c->w || ch != c->h)) {
+                pb_graphic_resize_ctl(c, cw, ch);
                 pb_graphic_build_scrollbars(c);
                 InvalidateRect(h, 0, 0);
             }
@@ -13798,8 +13808,22 @@ static PB_CTL_RET __stdcall pb_graphic_ctl_proc(void* h, unsigned int Msg,
         if (c && c->bmp) {
             void* dc = GetDC(h);
             if (dc) {
-                BitBlt(dc, 0, 0, c->w, c->h, c->dc,
-                       -c->scroll_x, -c->scroll_y, 0x00CC0020);
+                unsigned char rc[16];
+                for (int i = 0; i < 16; i++) rc[i] = 0;
+                int vw = c->w, vh = c->h;
+                if (GetClientRect(h, (void*)rc)) {
+                    int tw = (int)(*(unsigned long*)(void*)(rc + 8));
+                    int th = (int)(*(unsigned long*)(void*)(rc + 12));
+                    if (tw > 0) vw = tw;
+                    if (th > 0) vh = th;
+                }
+                /* Blit only the visible client.  Passing the full 1500x1500
+                   canvas as the destination with a negative source origin
+                   made GDI drop the copy, leaving 0363 blank even though
+                   the retained canvas held the bitmap at (600,600). */
+                int bl = BitBlt(dc, 0, 0, vw, vh, c->dc,
+                       c->scroll_x, c->scroll_y, 0x00CC0020);
+                (void)bl;
                 ReleaseDC(h, dc);
             }
             ValidateRect(h, 0);
@@ -13810,8 +13834,19 @@ static PB_CTL_RET __stdcall pb_graphic_ctl_proc(void* h, unsigned int Msg,
     if ((Msg == 0x0317 /* WM_PRINT */ || Msg == 0x0318 /* WM_PRINTCLIENT */)
         && c && c->bmp) {
         void* dc = (void*)(size_t)wParam;
-        if (dc) BitBlt(dc, 0, 0, c->w, c->h, c->dc,
-                       0, 0, 0x00CC0020);
+        if (dc) {
+            unsigned char rc[16];
+            for (int i = 0; i < 16; i++) rc[i] = 0;
+            int vw = c->w, vh = c->h;
+            if (GetClientRect(h, (void*)rc)) {
+                int tw = (int)(*(unsigned long*)(void*)(rc + 8));
+                int th = (int)(*(unsigned long*)(void*)(rc + 12));
+                if (tw > 0) vw = tw;
+                if (th > 0) vh = th;
+            }
+            BitBlt(dc, 0, 0, vw, vh, c->dc,
+                   c->scroll_x, c->scroll_y, 0x00CC0020);
+        }
         return 0;
     }
     if (Msg == 0x0082 /* WM_NCDESTROY */) {
@@ -14426,6 +14461,11 @@ int pb_graphic_set_pixel(long x, long y, long color) {
     return SetPixelV(g_gr_dc, (int)x, (int)y,
                      (unsigned int)color) ? 1 : 0;
 }
+/* GRAPHIC SET PIXEL (x,y) without a colour: PBWin uses the current
+   GRAPHIC COLOR foreground.  gbs_01295 relies on this form. */
+int pb_graphic_set_pixel_current(long x, long y) {
+    return pb_graphic_set_pixel(x, y, (long)g_gr_fore);
+}
 int pb_graphic_get_size(long* w, long* h) {
     if (!g_gr_bmp) return 0;
     unsigned char bm[32];
@@ -14797,16 +14837,37 @@ int pb_graphic_get_clip(float* w, float* h) {
 }
 int pb_graphic_get_view(float* x, float* y) {
     if (!g_gr_dc) return 0;
-    pb_pt pt;
-    pt.x = 0; pt.y = 0;
-    if (!GetViewportOrgEx(g_gr_dc, (void*)&pt)) return 0;
-    *x = (float)pt.x;
-    *y = (float)pt.y;
+    PbGrCtlBuf* c = pb_gr_ctl_find(g_gr_ctl_hwnd);
+    if (!c) return 0;
+    *x = (float)c->scroll_x;
+    *y = (float)c->scroll_y;
     return 1;
 }
 int pb_graphic_set_view(float x, float y) {
     if (!g_gr_dc) return 0;
-    SetViewportOrgEx(g_gr_dc, (int)x, (int)y, 0);
+    PbGrCtlBuf* c = pb_gr_ctl_find(g_gr_ctl_hwnd);
+    if (!c) return 0;
+    /* GRAPHIC SET VIEW scrolls the virtual canvas under a fixed 500x500
+       client; it does not move the drawing origin.  SetWindowOrgEx looked
+       correct in GetWindowOrgEx but StretchBlt still stored the bitmap at
+       device (600,600), outside the captured client, so 0363 stayed blank.
+       Treat the view as the scroll position instead: WM_PAINT/WM_PRINT
+       already blit the retained canvas with -scroll_x/-scroll_y. */
+    unsigned char rc[16];
+    for (int i = 0; i < 16; i++) rc[i] = 0;
+    int vw = c->vw, vh = c->vh;
+    if (GetClientRect(c->hwnd, (void*)rc)) {
+        int cw = (int)(*(unsigned long*)(void*)(rc + 8));
+        int ch = (int)(*(unsigned long*)(void*)(rc + 12));
+        vw -= cw > 0 ? cw : 0;
+        vh -= ch > 0 ? ch : 0;
+    }
+    int sx = (int)x, sy = (int)y;
+    if (sx < 0) sx = 0; if (sx > vw) sx = vw; if (sx < 0) sx = 0;
+    if (sy < 0) sy = 0; if (sy > vh) sy = vh; if (sy < 0) sy = 0;
+    pb_graphic_set_scroll_pos(c, 1, sx);
+    pb_graphic_set_scroll_pos(c, 0, sy);
+    InvalidateRect(c->hwnd, 0, 0);
     return 1;
 }
 int pb_graphic_get_lines(long* n) {
@@ -20740,6 +20801,27 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
                 cb_lparam = (long long)(size_t)nlp;
                 notify_result = fn(hWnd, Msg, wParam, (unsigned long long)(size_t)nlp);
                 cb_lparam = lParam;
+                /* PB64's $ strings are ANSI byte BSTRs.  The Unicode
+                   SysListView32 sends LVN_GETDISPINFOW (-177); a callback
+                   that stores STRPTR(temp$) therefore hands the control
+                   "20 31 00 00" for " 1", which it reads as the CJK glyph
+                   U+3120 (0558 showed a column of mojibake).  Widen the
+                   ANSI text before returning from WM_NOTIFY.  Wide strings
+                   already have a NUL in byte 1, so they are left alone. */
+                if ((int)code == -177) {
+                    char cls[64]; cls[0] = 0; GetClassNameA(from, cls, 64);
+                    if (strcmp(cls, "SysListView32") == 0) {
+                        unsigned char* lp = (unsigned char*)(void*)(size_t)lParam;
+                        char* p = lp ? *(char**)(void*)(lp + 24 + 24) : 0;
+                        if (p && p[0] && p[1]) {
+                            static wchar_t lvw[8][512];
+                            static int lvwi = 0;
+                            wchar_t* w = lvw[lvwi++ & 7];
+                            MultiByteToWideChar(0, 0, p, -1, (short*)w, 512);
+                            *(void**)(void*)(lp + 24 + 24) = w;
+                        }
+                    }
+                }
             }
             /* WM_NOTIFY is one of the messages whose LRESULT is meaningful:
                ListView/TreeView custom draw returns CDRF_* here, and a
@@ -20797,6 +20879,24 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
         }
     }
     if (Msg == 0x0014) /* WM_ERASEBKGND */ {
+        /* PBWin's dialog procedure receives WM_ERASEBKGND even when
+           DIALOG SET COLOR installed a background brush; a sample can
+           paint a bitmap over the whole client and return TRUE (0449's
+           transparent toolbar draws cowgirl.bmp here).  The old fork
+           swallowed the message whenever a dialog colour was registered,
+           leaving the flat light-blue brush visible.  Give the callback
+           first refusal, then fall back to the registered colour. */
+        if (pb_dialog_cb_for(hWnd)) {
+            cb_msg = Msg;
+            cb_hwnd = hWnd;
+            cb_ctl = 0;
+            cb_ctlmsg = 0;
+            cb_wparam = wParam;
+            cb_lparam = lParam;
+            pb_dlg_cb_fn df = (pb_dlg_cb_fn)pb_dialog_cb_for(hWnd);
+            long long r = df(hWnd, Msg, wParam, lParam);
+            if (r) return (long)r;
+        }
         unsigned long rgb;
         if (pb_dlg_bg_lookup(hWnd, &rgb)) {
             void* dc = (void*)wParam;
@@ -21216,8 +21316,8 @@ void* pb_window_new_dlg(const char* title, int x, int y, int w, int h,
        Applying the DLU quirk to PIXELS made the dialog 200x200 outer and
        194x171 client, shifting every control/size comparison (0067, 0761). */
     if (!units && style && (style & 0x00080000u /* WS_SYSMENU */)
-        && !(style & 0x00C00000u /* WS_CAPTION / WS_DLGFRAME */)
-        && !(style & 0x00000030u /* DS_MODALFRAME */)
+        && !(style & 0x00400000u /* WS_DLGFRAME (WS_CAPTION's frame bit) */)
+        && !(style & 0x00000080u /* DS_MODALFRAME */)
         && !(style & 0x00040000u /* WS_THICKFRAME */)) add_frame = 0;
     (void)add_frame;
     /* Resizable dialogs (WS_THICKFRAME, e.g. %WS_OverlappedWindow) use the
@@ -21245,8 +21345,20 @@ void* pb_window_new_dlg(const char* title, int x, int y, int w, int h,
         if (fx < 0) fx = 0;
         if (fy < 0) fy = 0;
     }
+    int outer_w = cw + (add_frame ? fx : 0);
+    int outer_h = ch + (add_frame ? fy : 0);
+    /* PBWin oracle for 0645 (300x242 DLU, WS_BORDER|WS_SYSMENU, no
+       caption): outer 452x395, client 446x366.  The converted size alone
+       is 450x393; the explicit WS_BORDER adds one pixel on each side to
+       the outer rectangle, while WM_NCCALCSIZE still removes the same
+       6x29 thin frame.  Without this the client was 2px smaller in both
+       directions and the RichEdit content shifted. */
+    if (!add_frame && (style & 0x00800000u /* WS_BORDER */)) {
+        outer_w += 2;
+        outer_h += 2;
+    }
     void* hwnd = CreateWindowExA(dwEx, "PBWIN_DLG_CLASS", title, dwStyle,
-        px, py, cw + (add_frame ? fx : 0), ch + (add_frame ? fy : 0),
+        px, py, outer_w, outer_h,
         0, 0, GetModuleHandleA(0), 0);
     if (hwnd) {
 
@@ -24274,7 +24386,19 @@ __declspec(dllimport) int __stdcall SetScrollInfo(void* hWnd, int nBar, const PB
 /* Defines the GRAPHIC SET VIRTUAL scrollbar layout promised above. */
 static void pb_graphic_build_scrollbars(PbGrCtlBuf* c) {
     if (!c || !c->hwnd || c->vw <= 0 || c->vh <= 0) return;
+    /* c->w/c->h are the retained CANVAS dimensions after GRAPHIC SET
+       VIRTUAL, not the control's visible client.  0363 sets a 1500x1500
+       virtual canvas on a 500x500 control; using c->w here made
+       need_h/need_v false and the control stayed scrollbar-less with the
+       bitmap at (600,600) off-screen.  PBWin sizes the bars from the
+       actual client rectangle. */
+    pb_rect_t crc;
+    crc.left = crc.top = crc.right = crc.bottom = 0;
     int cw = c->w, ch = c->h;
+    if (GetClientRect(c->hwnd, (void*)&crc) && crc.right > 0 && crc.bottom > 0) {
+        cw = (int)crc.right;
+        ch = (int)crc.bottom;
+    }
     int sw = GetSystemMetrics(2 /* SM_CXVSCROLL */);
     int sh = GetSystemMetrics(3 /* SM_CYVSCROLL */);
     int need_h = c->vw > cw;

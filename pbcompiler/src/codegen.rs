@@ -79,6 +79,12 @@ const PB_BUILTIN_EQUATES: &[(&str, i64)] = &[
     ("%RGB_LIGHTGRAY", 0x00D3D3D3),
     ("%RGB_DARKGRAY", 0x00A9A9A9),
     ("%RGB_LIGHTBLUE", 0x00E6D8AD),
+    /* 0449 selects GetStockObject(%DC_Brush/%DC_Pen) and then sets the
+    DC brush/pen colours.  Both names and %rgb_Salmon were absent, so the
+    stock-object arguments folded to 0 and the salmon fill came out black. */
+    ("%DC_BRUSH", 18),
+    ("%DC_PEN", 19),
+    ("%RGB_SALMON", 0x007280FA),
     /* 0903 draws the eye whites with %rgb_Wheat and the lids with %rgb_Peru.
     PBWin's Win32API.inc defines the full HTML colour set; without these
     entries the preprocessor silently folded both names to 0, so the
@@ -8232,6 +8238,12 @@ impl Compiler {
             "pb_graphic_set_pixel",
             &IrType::I32,
             &[IrType::I32, IrType::I32, IrType::I32],
+            false,
+        );
+        self.module.declare_function(
+            "pb_graphic_set_pixel_current",
+            &IrType::I32,
+            &[IrType::I32, IrType::I32],
             false,
         );
         self.module.declare_function(
@@ -18994,9 +19006,15 @@ impl Compiler {
                 let xv = self.convert_value(fb, &x, &IrType::I32, &PbType::Long);
                 let y = self.compile_expr(fb, &call.args[1])?;
                 let yv = self.convert_value(fb, &y, &IrType::I32, &PbType::Long);
-                let c = self.compile_expr(fb, &call.args[2])?;
-                let cv = self.convert_value(fb, &c, &IrType::I32, &PbType::Long);
-                fb.call_void("pb_graphic_set_pixel", &[xv, yv, cv]);
+                if let Some(c) = call.args.get(2) {
+                    let color = self.compile_expr(fb, c)?;
+                    let cv = self.convert_value(fb, &color, &IrType::I32, &PbType::Long);
+                    fb.call_void("pb_graphic_set_pixel", &[xv, yv, cv]);
+                } else {
+                    // PBWin's colour argument is optional: use the current
+                    // GRAPHIC COLOR foreground (gbs_01295).
+                    fb.call_void("pb_graphic_set_pixel_current", &[xv, yv]);
+                }
             }
             "GRAPHIC_GET_SIZE" => {
                 if let Some((wp, _, _)) = self.lvalue_ptr(fb, &call.args[0]) {
@@ -28894,6 +28912,13 @@ impl Compiler {
                             // merge sort step past the array and crash in
                             // batch272 (`ARRAY SORT a(), COLLATE c`).
                             IrType::Ptr => (self.array_elem_size_arch(&arr_info.elem_ir_type), 3),
+                            // User TYPE elements (gbs_00563): the old fixed
+                            // 4-byte stride sorted pairs of halves and
+                            // corrupted the array.  Use the registered
+                            // layout size, exactly like array indexing does.
+                            IrType::Struct(_) | IrType::Array(_, _) => {
+                                (self.array_elem_size_arch(&arr_info.elem_ir_type), 0)
+                            }
                             _ => (4, 0),
                         };
                         let idx = if let Some(ix) = indices.first() {

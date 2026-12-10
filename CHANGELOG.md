@@ -5,6 +5,24 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.263 (2026-12-11)
+
+**Runtime and parser release for the batch16 Gary Beene corpus. No ABI change.** Batch 16 is 50 fresh samples that did not appear in earlier batches: 50/50 compile with both compilers; the semantic layer is **47 identical / 3 near / 0 diff / 0 no-pair / 0 compile-fail**.
+
+- **Custom-draw ListView (0009).** When PB64's window is not the foreground window, the harness now sends `WM_ACTIVATE`/`WM_SETFOCUS` before capture, so the selected TreeView row uses the same active blue highlight as PB/Win instead of the inactive grey one.
+- **Virtual GRAPHIC controls (0363).** `GRAPHIC SET VIEW` is implemented as a scroll origin, not a viewport origin; `WM_PAINT`/`WM_PRINT` blit the visible client area from `+scroll_x/+scroll_y`. Scrollbar need is computed from the real client rectangle, and a virtual canvas is not shrunk below its virtual size on `WM_SIZE`.
+- **Stock brush and pen colours (0449).** `%DC_BRUSH` (18), `%DC_PEN` (19) and `%RGB_SALMON` (`&H007280FA`) were missing from the built-in equate table, so `SetDCBrushColor`/`SetDCPenColor` fell back to black. The transparent-toolbar sample now matches PB/Win.
+- **ANSI owner-data ListView (0558).** A Unicode `SysListView32` sends `LVN_GETDISPINFOW`; the runtime now converts an ANSI `pszText` to UTF-16 in a small ring buffer before returning it, so numeric owner-data rows render as digits rather than CJK code points.
+- **`CASE = expression` (1634).** The parser accepts the equality shorthand in `SELECT CASE` patterns and treats it as a value pattern. This sample also exercised `GRAPHIC SET PIXEL` without a colour and `ARRAY SORT` over a UDT array; the element stride is now the UDT size.
+
+Near results, published as near rather than identical:
+
+- **0558 (0.858%)** — PB64 renders the correct `1..12` owner-data rows; PB/Win 10 leaves the ListView blank at startup because of `LVSICF_NOINVALIDATEALL`. The difference is PB/Win's initial paint state, not a PB64 defect.
+- **1634 (0.812%)** — PB64 and PB/Win have the same outer size (766x499), client size (750x460) and identical child-control coordinates. `PrintWindow` captured the two windows with a different non-client origin, so the static frame is offset by about 10 px; the application layout itself matches.
+- **1124 (0.007%)** — the two text renderings differ only in anti-aliasing edge pixels; no layout or glyph-position difference is visible.
+
+Verification: `examples/batch478_test.bas` exits 0. It checks `VERSION$`, `%DC_BRUSH`/`%DC_PEN`/`%RGB_SALMON`, `ARRAY SORT ... CALL` over a UDT array, and `CASE = expression`.
+
 ### v0.2.262 (2026-12-11)
 
 Help packaging fix. The bundled `PB64Basic.chm` is rebuilt with `Binary Index=Yes`, so the Windows HTML Help viewer loads a prebuilt binary keyword index instead of reparsing `PB64Basic.hhk` at runtime. `jkide/install_help.ps1` now also renames a stale `%APPDATA%\Microsoft\HTML Help\hh.dat` to a timestamped backup once when the bundled CHM changes; the cache is not touched on same-version reinstall. No compiler language or runtime ABI change.

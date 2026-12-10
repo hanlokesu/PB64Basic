@@ -6610,12 +6610,24 @@ impl Parser {
                             self.expect(&Token::Comma)?;
                             let y = self.parse_expression()?;
                             self.expect(&Token::RParen)?;
-                            self.expect(&Token::Comma)?;
-                            let color = self.parse_expression()?;
+                            // PBWin allows the colour to be omitted; the
+                            // current GRAPHIC COLOR foreground is then used.
+                            // `GRAPHIC SET PIXEL (x,y)` is used by Gary Beene
+                            // gbs_01295 (batch16 1069), which PBWin accepts.
+                            let color = if self.peek() == &Token::Comma {
+                                self.advance();
+                                Some(self.parse_expression()?)
+                            } else {
+                                None
+                            };
                             self.consume_to_eol();
+                            let mut args = vec![x, y];
+                            if let Some(c) = color {
+                                args.push(c);
+                            }
                             return Ok(Statement::Call(CallStmt {
                                 name: "GRAPHIC_SET_PIXEL".to_string(),
-                                args: vec![x, y, color],
+                                args,
                                 line,
                             }));
                         }
@@ -17124,6 +17136,12 @@ impl Parser {
                 }
                 let expr = self.parse_expression()?;
                 patterns.push(CasePattern::Is(op, expr));
+            // CASE = expr: PBWin accepts the equality sign explicitly
+            // (gbs_01634 `Case = xMax`).  It is the same as CASE expr.
+            } else if self.peek() == &Token::Eq {
+                self.advance();
+                let expr = self.parse_expression()?;
+                patterns.push(CasePattern::Value(expr));
             // CASE < expr, CASE > expr, CASE <= expr, CASE >= expr (without IS keyword)
             } else if matches!(self.peek(), Token::Lt | Token::Gt | Token::Lte | Token::Gte) {
                 let op = match self.peek() {

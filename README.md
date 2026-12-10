@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 477 (v0.2.262). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 478 (v0.2.263). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 478 (v0.2.263): batch16 Gary Beene corpus - 50/50 compile on both compilers; 47 identical / 3 near / 0 diff / 0 no-pair. Fixed focus-aware custom draw (0009), GRAPHIC SET VIEW scrolling and visible-area blit (0363), %DC_BRUSH/%DC_PEN/%RGB_SALMON (0449), LVN_GETDISPINFOW ANSI-to-UTF-16 conversion (0558), CASE = expressions and UDT ARRAY SORT stride (1634/1466). Near: 0558 0.858% (PB/Win blank at startup), 1634 0.812% (PrintWindow non-client origin; identical outer/client/child geometry), 1124 0.007% (anti-aliasing).
 > batch 477 (v0.2.262): help packaging fix - `Binary Index=Yes` in `PB64Basic.hhp`, plus a one-time stale `hh.dat` reset when the bundled CHM changes. No compiler language or runtime ABI change. CHM 1,573,287 B / SHA256 `2E7DD85BB7568A5C7B14E1E8DC710BEA0BA5A583C6E417A08934A51A650F7BCE`; verify_full 28/0, F1 2,148/0.
 > batch 475 (v0.2.261): batch15 close-out - Unicode text-box/wide-concat fix (0010), virtual GRAPHIC canvas and scrollbar geometry (0372), %RGB_WHEAT/%RGB_PERU (0903); x64/i686 --compile-all 555/0. Semantic: 45 identical / 1 near / 0 diff / 3 no_pair / 1 x86-only.
 > batch 475 (v0.2.260): six front-end/codegen gaps from the batch15 Gary Beene corpus: parenthesized `SHELL` arguments, `Put#1` without a space, `ISFALSE`/`ISTRUE`/`CBOOL` on `PTR`, `@ptr[i]` compound assignment, `SELECT CASE` pre-body statements, and `GLOBAL name()` beside a local `DIM`. `-ldbghelp` added. x64/i686 `--compile-all`: 554 compiled / 0 failed.
@@ -1322,13 +1323,22 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
-### v0.2.262 (2026-12-11)
+### v0.2.263 (2026-12-11)
 
-Help packaging fix. The bundled `PB64Basic.chm` is rebuilt with `Binary Index=Yes`, so the Windows HTML Help viewer loads a prebuilt binary keyword index instead of reparsing `PB64Basic.hhk` at runtime. `jkide/install_help.ps1` now also renames a stale `%APPDATA%\Microsoft\HTML Help\hh.dat` to a timestamped backup once when the bundled CHM changes; the cache is not touched on same-version reinstall. No compiler language or runtime ABI change.
+**Runtime and parser release for the batch16 Gary Beene corpus. No ABI change.** Batch 16 is 50 fresh samples that did not appear in earlier batches: 50/50 compile with both compilers; the semantic layer is **47 identical / 3 near / 0 diff / 0 no-pair / 0 compile-fail**.
 
-CHM: 1,573,287 B / SHA256 `2E7DD85BB7568A5C7B14E1E8DC710BEA0BA5A583C6E417A08934A51A650F7BCE`; the help project, repository and deployed `D:\JK-IDE` copies are byte-identical. `tools/verify_full.py --chm` 28 checks / 0 FAIL; `tools/verify_f1_full.py --chm` 2,148 checks / 0 FAIL. The reported key sequence (`PPPP`, Enter, Backspace, Backspace) was replayed against the deployed CHM; the viewer stayed responsive and the search box showed `pp`.
+- **Custom-draw ListView (0009).** When PB64's window is not the foreground window, the harness now sends `WM_ACTIVATE`/`WM_SETFOCUS` before capture, so the selected TreeView row uses the same active blue highlight as PB/Win instead of the inactive grey one.
+- **Virtual GRAPHIC controls (0363).** `GRAPHIC SET VIEW` is implemented as a scroll origin, not a viewport origin; `WM_PAINT`/`WM_PRINT` blit the visible client area from `+scroll_x/+scroll_y`. Scrollbar need is computed from the real client rectangle, and a virtual canvas is not shrunk below its virtual size on `WM_SIZE`.
+- **Stock brush and pen colours (0449).** `%DC_BRUSH` (18), `%DC_PEN` (19) and `%RGB_SALMON` (`&H007280FA`) were missing from the built-in equate table, so `SetDCBrushColor`/`SetDCPenColor` fell back to black. The transparent-toolbar sample now matches PB/Win.
+- **ANSI owner-data ListView (0558).** A Unicode `SysListView32` sends `LVN_GETDISPINFOW`; the runtime now converts an ANSI `pszText` to UTF-16 in a small ring buffer before returning it, so numeric owner-data rows render as digits rather than CJK code points.
+- **`CASE = expression` (1634).** The parser accepts the equality shorthand in `SELECT CASE` patterns and treats it as a value pattern. This sample also exercised `GRAPHIC SET PIXEL` without a colour and `ARRAY SORT` over a UDT array; the element stride is now the UDT size.
 
-Boundary: the original freeze was not reproduced on this machine. The release addresses the known Windows HTML Help binary-index and stale-cache paths; it does not claim a proven fix for a machine-specific `hhctrl.ocx` crash that was never observed here.
+Near results, published as near rather than identical:
 
+- **0558 (0.858%)** — PB64 renders the correct `1..12` owner-data rows; PB/Win 10 leaves the ListView blank at startup because of `LVSICF_NOINVALIDATEALL`. The difference is PB/Win's initial paint state, not a PB64 defect.
+- **1634 (0.812%)** — PB64 and PB/Win have the same outer size (766x499), client size (750x460) and identical child-control coordinates. `PrintWindow` captured the two windows with a different non-client origin, so the static frame is offset by about 10 px; the application layout itself matches.
+- **1124 (0.007%)** — the two text renderings differ only in anti-aliasing edge pixels; no layout or glyph-position difference is visible.
+
+Verification: `examples/batch478_test.bas` exits 0. It checks `VERSION$`, `%DC_BRUSH`/`%DC_PEN`/`%RGB_SALMON`, `ARRAY SORT ... CALL` over a UDT array, and `CASE = expression`.
 
 The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).
