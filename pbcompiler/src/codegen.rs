@@ -15974,6 +15974,22 @@ impl Compiler {
                 let idx = *layout.field_map.get(&normalize_name(member))?;
                 Some(layout.fields[idx].pb_type.clone())
             }
+            // `F.aSig(i)` reaches codegen as MethodCall (the parser turns an
+            // indexed member into MethodCall).  For CQUD's unsigned widening
+            // this must still resolve to the member's element type; otherwise
+            // CQUD falls back to to_i64 and sign-extends a DWORD limb
+            // (0xFC45BD66 -> 0xFFFFFFFFFC45BD66), corrupting the carry chain.
+            Expr::MethodCall { base, name, args } if !args.is_empty() => {
+                let t = self.struct_type_of_expr(base)?;
+                let layout = self.type_layouts.get(&t)?;
+                let idx = *layout.field_map.get(&normalize_name(name))?;
+                let field = &layout.fields[idx];
+                if field.dims.is_empty() {
+                    None
+                } else {
+                    Some(field.pb_type.clone())
+                }
+            }
             // batch 363: array element type, so PRINT#/WRITE# can tell a
             // WSTRING array element from an ANSI STRING one.  Array keys keep
             // the source spelling in some insert paths, so try exact first.
