@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 475 (v0.2.261). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 477 (v0.2.262). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 477 (v0.2.262): help packaging fix - `Binary Index=Yes` in `PB64Basic.hhp`, plus a one-time stale `hh.dat` reset when the bundled CHM changes. No compiler language or runtime ABI change. CHM 1,573,287 B / SHA256 `2E7DD85BB7568A5C7B14E1E8DC710BEA0BA5A583C6E417A08934A51A650F7BCE`; verify_full 28/0, F1 2,148/0.
 > batch 475 (v0.2.261): batch15 close-out - Unicode text-box/wide-concat fix (0010), virtual GRAPHIC canvas and scrollbar geometry (0372), %RGB_WHEAT/%RGB_PERU (0903); x64/i686 --compile-all 555/0. Semantic: 45 identical / 1 near / 0 diff / 3 no_pair / 1 x86-only.
 > batch 475 (v0.2.260): six front-end/codegen gaps from the batch15 Gary Beene corpus: parenthesized `SHELL` arguments, `Put#1` without a space, `ISFALSE`/`ISTRUE`/`CBOOL` on `PTR`, `@ptr[i]` compound assignment, `SELECT CASE` pre-body statements, and `GLOBAL name()` beside a local `DIM`. `-ldbghelp` added. x64/i686 `--compile-all`: 554 compiled / 0 failed.
 > batch 474 (v0.2.259): 32-bit fixture release, no compiler language or ABI change. Five i686 examples now build for the architecture they target: x86 stdcall companion objects (`sum_x86.obj`, `batch327_data_x86.obj`), CDECL exports in `batch277_lib.bas`, 64-bit inline asm guarded by `#IF %TARGET_64`, and PB arithmetic for the QUAD section of `batch285`. i686 `--compile-all`: 552 compiled / 0 failed (was 547 / 5).
@@ -1321,20 +1322,13 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
-### v0.2.261 (2026-12-11)
+### v0.2.262 (2026-12-11)
 
-**Runtime and codegen fix release for the batch15 corpus. No ABI change.** v0.2.260 published the batch15 result as 43 identical / 3 diff; this release closes two of those three diffs and reduces the third to a single-pixel arc edge.
+Help packaging fix. The bundled `PB64Basic.chm` is rebuilt with `Binary Index=Yes`, so the Windows HTML Help viewer loads a prebuilt binary keyword index instead of reparsing `PB64Basic.hhk` at runtime. `jkide/install_help.ps1` now also renames a stale `%APPDATA%\Microsoft\HTML Help\hh.dat` to a timestamped backup once when the bundled CHM changes; the cache is not touched on same-version reinstall. No compiler language or runtime ABI change.
 
-- **Unicode text boxes (0010).** A zero-argument `FUNCTION ... AS WSTRING` called without parentheses reached codegen as a variable, so `CONTROL SET TEXT` selected the ANSI setter and read UTF-16 bytes as ANSI. The return-type table is now consulted before the parameter fallback. Wide concatenation also uses the new `pb_wstr_concat_tmp()` heap BSTR instead of the statement temp arena, so nested wide calls keep their text.
-- **Virtual GRAPHIC controls (0372).** `GRAPHIC SET VIRTUAL` now extends the offscreen canvas before the first paint; `GRAPHIC CLEAR` fills that whole canvas rather than the control client rectangle; existing scrollbars are moved on `WM_SIZE`; and a GRAPHIC control no longer adds a border compensation that made it 2 px larger than PB/Win.
-- **PB/Win colour equates (0903).** `%RGB_WHEAT` (`&H00B3DEF5`) and `%RGB_PERU` (`&H003F85CD`) were missing from the built-in table and silently folded to zero, turning the eye whites and lids black.
-- **Flat arcs (0903).** Arcs with `ry <= 4.0` are shifted one pixel vertically. The remaining 0903 difference is 0.095% (one pixel of arc rasterization), published as `near`, not as identical.
+CHM: 1,573,287 B / SHA256 `2E7DD85BB7568A5C7B14E1E8DC710BEA0BA5A583C6E417A08934A51A650F7BCE`; the help project, repository and deployed `D:\JK-IDE` copies are byte-identical. `tools/verify_full.py --chm` 28 checks / 0 FAIL; `tools/verify_f1_full.py --chm` 2,148 checks / 0 FAIL. The reported key sequence (`PPPP`, Enter, Backspace, Backspace) was replayed against the deployed CHM; the viewer stayed responsive and the search box showed `pp`.
 
-Verification:
+Boundary: the original freeze was not reproduced on this machine. The release addresses the known Windows HTML Help binary-index and stale-cache paths; it does not claim a proven fix for a machine-specific `hhctrl.ocx` crash that was never observed here.
 
-- x64 `--compile-all`: **555 compiled / 0 failed**.
-- i686 `--compile-all`: **555 compiled / 0 failed**.
-- `examples/batch476_test.bas` exits 0 on both targets.
-- batch15 semantic layer: **45 identical / 1 near / 0 diff / 3 no_pair / 1 x86-only**. The no-pair samples are 1244 (console-only mouse hook), 1478 (audio-only MP3), and 1250 (x64 COM/ATL crash, still open). 0274 uses 32-bit inline assembly and is a target mismatch, not a compiler defect.
 
 The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).

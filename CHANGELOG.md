@@ -5,6 +5,14 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.262 (2026-12-11)
+
+Help packaging fix. The bundled `PB64Basic.chm` is rebuilt with `Binary Index=Yes`, so the Windows HTML Help viewer loads a prebuilt binary keyword index instead of reparsing `PB64Basic.hhk` at runtime. `jkide/install_help.ps1` now also renames a stale `%APPDATA%\Microsoft\HTML Help\hh.dat` to a timestamped backup once when the bundled CHM changes; the cache is not touched on same-version reinstall. No compiler language or runtime ABI change.
+
+CHM: 1,573,287 B / SHA256 `2E7DD85BB7568A5C7B14E1E8DC710BEA0BA5A583C6E417A08934A51A650F7BCE`; the help project, repository and deployed `D:\JK-IDE` copies are byte-identical. `tools/verify_full.py --chm` 28 checks / 0 FAIL; `tools/verify_f1_full.py --chm` 2,148 checks / 0 FAIL. The reported key sequence (`PPPP`, Enter, Backspace, Backspace) was replayed against the deployed CHM; the viewer stayed responsive and the search box showed `pp`.
+
+Boundary: the original freeze was not reproduced on this machine. The release addresses the known Windows HTML Help binary-index and stale-cache paths; it does not claim a proven fix for a machine-specific `hhctrl.ocx` crash that was never observed here.
+
 ### v0.2.261 (2026-12-11)
 
 **Runtime and codegen fix release for the batch15 corpus. No ABI change.** v0.2.260 published the batch15 result as 43 identical / 3 diff; this release closes two of those three diffs and reduces the third to a single-pixel arc edge.

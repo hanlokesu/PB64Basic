@@ -1,0 +1,10 @@
+#CONSOLE ON
+' batch 477 self-check: v0.2.262 is the help packaging release.
+FUNCTION PBMAIN() AS LONG
+    LOCAL fails AS LONG
+    fails = 0
+    IF VERSION$ <> "v0.2.262" THEN fails = fails + 1
+    PRINT "VERSION="; VERSION$
+    PRINT "batch477 fails="; fails
+    FUNCTION = fails
+END FUNCTION

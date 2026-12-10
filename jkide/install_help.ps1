@@ -101,9 +101,30 @@ if ($origChm) {
 # PB64Basic.chm / .chw are the fork help used by F1 and the PB64BASIC.CHM menu
 # entry.  PB64Basic.map must sit next to the CHM: the addon reads it to turn the
 # word under the caret into an exact help topic.
-Copy-Item -LiteralPath $srcChm -Destination (Join-Path $JkIdeDir 'PB64Basic.chm') -Force
+$destChm = Join-Path $JkIdeDir 'PB64Basic.chm'
+$chmChanged = (-not (Test-Path -LiteralPath $destChm)) -or `
+    ((Get-FileHash -LiteralPath $destChm -Algorithm SHA256).Hash -ne $srcChmHash)
+Copy-Item -LiteralPath $srcChm -Destination $destChm -Force
 Copy-Item -LiteralPath $srcChw -Destination (Join-Path $JkIdeDir 'PB64Basic.chw') -Force
 Copy-Item -LiteralPath $srcMap -Destination (Join-Path $JkIdeDir 'PB64Basic.map') -Force
+
+# HTML Help keeps viewer state in %APPDATA%\Microsoft\HTML Help\hh.dat.  A stale
+# cache can make the Index search box freeze while typing (the runtime bug behind
+# https://bugs.python.org/issue35228).  Reset it only when the CHM itself changes,
+# and keep a backup so window positions/favourites are recoverable.
+if ($chmChanged) {
+    $hhDat = Join-Path $env:APPDATA 'Microsoft\HTML Help\hh.dat'
+    if (Test-Path -LiteralPath $hhDat) {
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        $backup = "$hhDat.bak-$stamp"
+        try {
+            Move-Item -LiteralPath $hhDat -Destination $backup -Force
+            Write-Host "  [OK] reset HTML Help cache: $hhDat -> $backup"
+        } catch {
+            Write-Warning "could not reset $hhDat (close all CHM viewers and retry): $_"
+        }
+    }
+}
 
 function Set-IniValue([string]$Path, [string]$Section, [string]$Key, [string]$Value) {
     # A fresh JK-IDE install has no JK-IDE.ini yet: setup.bat calls this script
