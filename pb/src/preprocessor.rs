@@ -1063,7 +1063,7 @@ impl Preprocessor {
                 };
                 if !res_id.is_empty() {
                     if let Some(res_path) = extract_string(raw_path) {
-                        let resolved = file.parent().unwrap_or(Path::new(".")).join(&res_path);
+                        let resolved = resolve_asset_path(file, &res_path, &self.include_dirs);
                         if resolved.exists() {
                             if !self.collect_only {
                                 let type_kind = match *kind_word {
@@ -1122,7 +1122,7 @@ impl Preprocessor {
                     .trim_start_matches(",")
                     .trim();
                 if let Some(res_path) = extract_string(rest) {
-                    let resolved = file.parent().unwrap_or(Path::new(".")).join(&res_path);
+                    let resolved = resolve_asset_path(file, &res_path, &self.include_dirs);
                     if resolved.exists() {
                         if !self.collect_only {
                             self.res_files.push(ResFileEntry {
@@ -1158,7 +1158,7 @@ impl Preprocessor {
                 if let Some(res_path) = extract_string(rest) {
                     let lower = res_path.to_ascii_lowercase();
                     if lower.ends_with(".pbr") || lower.ends_with(".res") {
-                        let resolved = file.parent().unwrap_or(Path::new(".")).join(&res_path);
+                        let resolved = resolve_asset_path(file, &res_path, &self.include_dirs);
                         if resolved.exists() {
                             if !self.collect_only {
                                 self.res_files.push(ResFileEntry {
@@ -1213,7 +1213,7 @@ impl Preprocessor {
                 };
                 if !res_id.is_empty() {
                     if let Some(icon_path) = extract_string(raw_path) {
-                        let resolved = file.parent().unwrap_or(Path::new(".")).join(&icon_path);
+                        let resolved = resolve_asset_path(file, &icon_path, &self.include_dirs);
                         if resolved.exists() {
                             if !self.collect_only {
                                 self.resources.push((res_id, resolved));
@@ -1237,7 +1237,7 @@ impl Preprocessor {
                 if parts.len() >= 2 {
                     if let Ok(id) = parts[0].parse::<u32>() {
                         if let Some(mpath) = extract_string(parts[1]) {
-                            let resolved = file.parent().unwrap_or(Path::new(".")).join(&mpath);
+                            let resolved = resolve_asset_path(file, &mpath, &self.include_dirs);
                             if resolved.exists() {
                                 self.manifests.push((id, resolved));
                             } else {
@@ -2936,6 +2936,27 @@ fn substitute_params(body: &str, params: &[String], args: &[String]) -> String {
     result
 }
 
+fn resolve_asset_path(current_file: &Path, asset_path: &str, include_dirs: &[PathBuf]) -> PathBuf {
+    let normalized = asset_path.replace('\\', "/");
+    if asset_path.contains(':') || Path::new(&normalized).is_absolute() {
+        return PathBuf::from(&normalized);
+    }
+    // Resource files follow the same search roots as includes.  This matters
+    // after the port step moves the .bas to %TEMP%\pb64_port\<stem>: the
+    // original source directory is passed as --include-dir, so "ARROW.bmp"
+    // still resolves even though the temp folder only contains the .bas.
+    for dir in include_dirs {
+        let p = dir.join(&normalized);
+        if p.exists() {
+            return p;
+        }
+    }
+    current_file
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(&normalized)
+}
+
 fn resolve_include_path(
     current_file: &Path,
     include_path: &str,
@@ -2948,9 +2969,19 @@ fn resolve_include_path(
         return PathBuf::from(&normalized);
     }
     let parent = current_file.parent().unwrap_or_else(|| Path::new("."));
-    // A name containing a directory separator is a project-relative path:
-    // resolve it against the including file's directory.
+    // A name containing a directory separator is a project-relative path.
+    // Search the explicit include roots first, then the including file's
+    // directory.  The compiler/JK-IDE port step rewrites the .bas into
+    // %TEMP%\pb64_port\<stem>, so a source-relative "sub\file.inc" would
+    // otherwise be looked up under the temp folder and fail; passing the
+    // original source directory as --include-dir keeps it resolvable.
     if normalized.contains('/') {
+        for dir in include_dirs {
+            let p = dir.join(&normalized);
+            if p.exists() {
+                return p;
+            }
+        }
         return parent.join(&normalized);
     }
     // CHW #INCLUDE: "The compiler scans the search path for each #INCLUDE
