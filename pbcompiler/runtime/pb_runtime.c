@@ -787,6 +787,7 @@ __declspec(dllimport) void __stdcall GetSystemTimeAsFileTime(pb_filetime* ft);
 static const char* pb_debug_current_func = "unknown";
 int pb_debug_line = 0; /* Current source line ? updated by codegen */
 static int pb_debug_enabled = 0;
+static int pb_debug_disabled = 0; /* --no-debug-log: hard off, even on crash */
 static int pb_debug_verbose = 0; /* Set to 1 for verbose modal/function logging */
 static FILE* pb_debug_log = NULL;
 
@@ -807,21 +808,45 @@ void pb_debug_enter(const char* func_name) {
     }
 }
 
-void pb_debug_init(void) {
-    pb_debug_enabled = 1;
+void pb_debug_set_enabled(int enabled) {
+    pb_debug_disabled = enabled ? 0 : 1;
+}
+
+static int pb_env_truthy(const char* name) {
+    const char* v = getenv(name);
+    return v && (v[0] == '1' || v[0] == 'Y' || v[0] == 'y');
+}
+
+/* Open the log on demand.  Normal runs keep it closed (P0 safe default);
+   PB64_DEBUG=1/PB_DEBUG_VERBOSE=1 opens it at startup, and the crash handler
+   calls this before writing its report.  A hard --no-debug-log wins. */
+static void pb_debug_open_log(void) {
+    int start;
+    int i;
+    if (pb_debug_log || pb_debug_disabled) return;
     pb_debug_log = fopen("pb_debug.log", "w");
-    if (pb_debug_log) {
-        fprintf(pb_debug_log, "=== PB64Basic Debug Log ===\n");
-        fflush(pb_debug_log);
+    if (!pb_debug_log) return;
+    fprintf(pb_debug_log, "=== PB64Basic Debug Log ===\n");
+    start = pb_trace_idx > PB_TRACE_SIZE ? pb_trace_idx - PB_TRACE_SIZE : 0;
+    for (i = start; i < pb_trace_idx; i++) {
+        const char* name = pb_trace_buf[i % PB_TRACE_SIZE];
+        if (name) fprintf(pb_debug_log, "[TRACE] %s\n", name);
     }
-    /* Check environment variable for verbose debug mode */
-    const char* verbose = getenv("PB_DEBUG_VERBOSE");
-    if (verbose && (verbose[0] == '1' || verbose[0] == 'Y' || verbose[0] == 'y')) {
-        pb_debug_verbose = 1;
-        if (pb_debug_log) {
-            fprintf(pb_debug_log, "[DEBUG] Verbose mode enabled via PB_DEBUG_VERBOSE\n");
-            fflush(pb_debug_log);
-        }
+    fflush(pb_debug_log);
+}
+
+void pb_debug_init(void) {
+    int verbose;
+    if (pb_debug_disabled) return;
+    pb_debug_enabled = 1;
+    verbose = pb_env_truthy("PB_DEBUG_VERBOSE");
+    if (verbose) pb_debug_verbose = 1;
+    if (pb_env_truthy("PB64_DEBUG") || verbose) {
+        pb_debug_open_log();
+    }
+    if (pb_debug_verbose && pb_debug_log) {
+        fprintf(pb_debug_log, "[DEBUG] Verbose mode enabled via PB_DEBUG_VERBOSE\n");
+        fflush(pb_debug_log);
     }
 }
 
@@ -883,6 +908,9 @@ static long __stdcall pb_crash_handler(void* exception_pointers) {
     unsigned long code = er ? er[0] : 0;
 #endif
     if ((code & 0xF0000000) != 0xC0000000) return 0;
+    /* P0 safe default: normal runs do not create pb_debug.log; a fatal
+       exception opens it here and dumps the recent in-memory trace. */
+    pb_debug_open_log();
 #ifdef _WIN64
     unsigned long long addr = er ? *(unsigned long long*)((char*)er + 16) : 0;
 #else
@@ -1615,6 +1643,13 @@ char* pb_dec(long long v) {
        % lld in codegen), so this only affects PRINT-family output. */
     char buf[24];
     int n = snprintf(buf, sizeof(buf), " %lld", v);
+    return pb_bstr_alloc(buf, (unsigned int)n);
+}
+char* pb_callstk_dec(long long v) {
+    /* CALLSTK$/CALLSTK snapshot formatting: no PRINT-style leading space,
+       so CALLEE(7,"hello") matches the PBWin text and batch258d. */
+    char buf[24];
+    int n = snprintf(buf, sizeof(buf), "%lld", v);
     return pb_bstr_alloc(buf, (unsigned int)n);
 }
 

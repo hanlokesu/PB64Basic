@@ -155,6 +155,10 @@ fn real_main() {
         eprintln!("       [--emit-llvm] [--parse-only] [--runtime-lib path] [--lib-dir path]");
         eprintln!("       [--include-dir path] [--debug] [--target triple] [--console]");
         eprintln!(
+            "       [--no-debug-log]  disable pb_debug.log even on crash (default: lazy on crash)"
+        );
+        eprintln!("       [--no-callstk]    force skip CALLSTK instrumentation (default: auto when unused)");
+        eprintln!(
             "       [--small]  link against the system VC++/UCRT DLLs instead of the static CRT"
         );
         eprintln!("       PB64Basic --version");
@@ -239,6 +243,11 @@ fn real_main() {
     let parse_only = args.iter().any(|a| a == "--parse-only");
     let emit_llvm = args.iter().any(|a| a == "--emit-llvm");
     let debug_mode = args.iter().any(|a| a == "--debug");
+    // P0/P1 safe defaults: no debug log unless PB64_DEBUG=1 or a fatal
+    // exception occurs; CALLSTK instrumentation is skipped only when the
+    // program never references CALLSTK/CALLSTK$.
+    let no_debug_log = args.iter().any(|a| a == "--no-debug-log");
+    let no_callstk = args.iter().any(|a| a == "--no-callstk");
     // --console: force the console PE subsystem regardless of the source's
     // #CONSOLE directive (batch 310).
     let cli_console = args.iter().any(|a| a == "--console");
@@ -331,6 +340,8 @@ fn real_main() {
         session_mode,
         emit_llvm,
         debug_mode,
+        no_debug_log,
+        no_callstk,
         runtime_lib,
         lib_dir,
         split_threshold,
@@ -468,6 +479,8 @@ const BOOL_FLAGS: &[&str] = &[
     "--parse-only",
     "--emit-llvm",
     "--debug",
+    "--no-debug-log",
+    "--no-callstk",
     "--console",
     "--obj-only",
     "--small",
@@ -759,6 +772,19 @@ fn compile_file(
     let t3 = std::time::Instant::now();
     let output_path = Path::new(output);
     let pp_constants: HashMap<String, i64> = preprocessor.constants().clone();
+    // P1 safe default: skip CALLSTK instrumentation only when the
+    // preprocessed program never mentions CALLSTK/CALLSTK$.  A false positive
+    // (comment or string literal) merely keeps the old instrumentation; it
+    // can never remove support from a program that actually uses it.
+    if !opts.no_callstk {
+        let upper = combined.to_ascii_uppercase();
+        if !upper.contains("CALLSTK") {
+            opts.no_callstk = true;
+            if std::env::var("PB64_PERF_DIAG").is_ok() {
+                eprintln!("[PB64Basic] CALLSTK not referenced; P1 skip enabled");
+            }
+        }
+    }
     codegen::compile(&program, output_path, opts, &pp_constants)?;
     eprintln!(
         "[PB64Basic] Codegen complete ({:.1}s)",

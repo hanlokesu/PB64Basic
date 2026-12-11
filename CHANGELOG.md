@@ -5,6 +5,21 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.269 (2026-12-11)
+
+**Performance defaults, CALLSTK formatting, and a WORD/BYTE argument-width fix. This release changes default diagnostics and one latent call-lowering bug; it does not change the x86-only boundaries recorded for `0274` / `0820`.**
+
+- **P0: no debug log on a normal run.** `pb_debug_init` no longer opens `pb_debug.log` unconditionally. A normal program keeps only the in-memory call trace; `PB64_DEBUG=1` or `PB_DEBUG_VERBOSE=1` restores the old startup log. A fatal exception now opens the log lazily in the crash handler and writes the recent `[TRACE]` ring plus the `CRASH` line. `--no-debug-log` remains a hard off switch, including on a crash.
+- **P1: skip unused CALLSTK instrumentation.** After preprocessing, the compiler scans the combined source for `CALLSTK`. When the name never appears, `pb_callstk_push` / `pb_callstk_setargs` / `pb_callstk_pop` are not emitted. A program that really uses `CALLSTK$`, `CALLSTKCOUNT` or `CALLSTK` keeps the instrumentation; the scan is deliberately conservative, so a comment or string literal containing the name only keeps the old behavior.
+- **CALLSTK numeric text.** `CALLSTK$` / `CALLSTK` snapshots used the PRINT formatter `pb_dec`, which inserts a leading space. `pb_callstk_dec` now formats numeric arguments without it, so a frame reads `CALLEE(7,"hello")` and matches the PB/Win form. `examples/batch483_test.bas` verifies the exact string and depth on x64 and i686.
+- **WORD/BYTE BYVAL argument widening.** A `WORD` actual passed to a `LONG` BYVAL parameter was left at i16 width in the call. The upper bits of the i32/i64 slot kept whatever the register or stack held, so `batch326_test`'s `CheckLong w, 65535` read a different negative value on each run. Call lowering now zero-extends `I8`/`I16` actuals to the parameter's integer width; `batch326_test` reports `FAILURES: 0` on x64 and i686. This was a latent width bug exposed by the full headless gate, not a P1 side effect.
+- **Measured effect on the same BigFloat source.** With `%SIG_LEN=14` and `%USE_ASM=0`, the default x64 build dropped from a 2.43 s median to 0.035-0.048 s; i686 from 2.54 s to 0.035-0.048 s. All six final runs kept the `761A1B7263F35A42` result prefix and produced no `pb_debug.log`. `PB64_DEBUG=1` restored a 5,606,078-byte log and a 1.921 s run, confirming that the removed fixed cost was diagnostic I/O and CALLSTK snapshots, not the arithmetic path.
+- **Crash-log probe.** A deliberate `UD2` (illegal instruction, `0xC000001D`) produced a 481-byte `pb_debug.log` containing `[TRACE] PBMAIN` and the `CRASH code=C000001D ...` line, with the same line on stderr. The earlier `@p = 123` probe exits through the runtime error path (`0xC0000005`) and therefore does not reach the vectored exception handler; it is not a counter-example to the lazy log.
+
+Verification: x64 and i686 `--compile-all` **562/0** each; x64 `--all-headless` **399 compiled / 395 ran OK / 0 failed / 4 no-exe**; `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --release -p pbcompiler` pass. No statement-coverage change (918/920 implemented, 0 documented keywords missing).
+
+Boundary: the default diagnostic cost is removed, but this is not a claim that the 38.9x gap to PB/CC or FreeBASIC is closed. The compiler still emits unoptimized IR for the benchmark body, and `0274` remains x86-only on x64; `0820` remains `no_pair` because of UAC virtualization. Both are unchanged and are not reported as fixes.
+
 ### v0.2.268 (2026-12-11)
 
 **Batch 17 residual close-out. This is a runtime/dialog correction release on the same 50 samples; it does not make the `no_pair` cases pass.**

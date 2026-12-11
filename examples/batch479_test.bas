@@ -5,7 +5,7 @@
 
 Function PBMain() As Long
    Local p As Dword Ptr, i As Long
-   If Version$() <> "v0.2.268" Then Function = 2: Exit Function
+   If Version$() <> "v0.2.269" Then Function = 2: Exit Function
    For i = 1 To 2000
       p = CoTaskMemAlloc(16)
       If p = 0 Then Function = 3: Exit Function

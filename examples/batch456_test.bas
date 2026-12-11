@@ -7,7 +7,7 @@
 FUNCTION PBMAIN() AS LONG
     LOCAL fails AS LONG
     fails = 0
-    IF VERSION$ <> "v0.2.268" THEN fails = fails + 1
+    IF VERSION$ <> "v0.2.269" THEN fails = fails + 1
     PRINT "VERSION="; VERSION$
     PRINT "batch456 fails="; fails
     FUNCTION = fails

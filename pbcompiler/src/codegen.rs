@@ -863,9 +863,15 @@ pub struct CompileOptions {
     pub session_mode: bool,
     pub emit_llvm: bool,
     pub debug_mode: bool, // enable verbose debug logging (modal text, assertions)
+    /// `--no-debug-log`: do not open/write pb_debug.log for this build
+    /// (P0 performance experiment; default false keeps crash diagnostics).
+    pub no_debug_log: bool,
+    /// `--no-callstk`: do not emit CALLSTK push/parameter-snapshot/pop
+    /// instrumentation (P1 performance experiment; default false).
+    pub no_callstk: bool,
     pub runtime_lib: Option<String>, // path to pb_runtime.obj
-    pub lib_dir: Option<String>, // path to directory containing import libraries (.lib)
-    pub split_threshold: usize, // split functions exceeding this many IR lines (0 = disabled)
+    pub lib_dir: Option<String>,     // path to directory containing import libraries (.lib)
+    pub split_threshold: usize,      // split functions exceeding this many IR lines (0 = disabled)
     pub target: String, // LLVM target triple (e.g. "i686-pc-windows-msvc", "x86_64-pc-windows-msvc")
     /// `OPTION EXPLICIT` is in effect: every variable must be declared.
     pub option_explicit: bool,
@@ -970,6 +976,8 @@ pub fn compile(
     compiler.option_explicit = opts.option_explicit;
     compiler.session_mode = opts.session_mode;
     compiler.debug_mode = opts.debug_mode;
+    compiler.no_debug_log = opts.no_debug_log;
+    compiler.no_callstk = opts.no_callstk;
     compiler.dll_mode = opts.dll_mode;
     compiler.sll_mode = opts.sll_mode;
     compiler.pp_constants = pp_constants.clone();
@@ -2254,6 +2262,10 @@ struct Compiler {
     // Debug mode: emit extra logging calls (modal text, state transitions)
     debug_mode: bool,
 
+    // P0/P1 performance experiments (opt-in; false preserves diagnostics)
+    no_debug_log: bool,
+    no_callstk: bool,
+
     // DLL output mode (batch 276): entry point is DllMain, not main
     dll_mode: bool,
 
@@ -2605,6 +2617,8 @@ impl Compiler {
             session_mode: false,
             session_fields: Vec::new(),
             debug_mode: false,
+            no_debug_log: false,
+            no_callstk: false,
             dll_mode: false,
             sll_mode: false,
             dll_import_libs: Vec::new(),
@@ -3791,6 +3805,8 @@ impl Compiler {
         // a PBMAIN entry point)
         self.module
             .declare_function("pb_install_crash_handler", &IrType::Void, &[], false);
+        self.module
+            .declare_function("pb_debug_set_enabled", &IrType::Void, &[IrType::I32], false);
         self.module
             .declare_function("pb_debug_enter", &IrType::Void, &[IrType::Ptr], false);
         self.module.declare_function(
@@ -6439,6 +6455,8 @@ impl Compiler {
             .declare_function("pb_oct", &IrType::Ptr, &[IrType::I64], false);
         self.module
             .declare_function("pb_dec", &IrType::Ptr, &[IrType::I64], false);
+        self.module
+            .declare_function("pb_callstk_dec", &IrType::Ptr, &[IrType::I64], false);
         self.module.declare_function(
             "pb_radix_fmt",
             &IrType::Ptr,
@@ -10442,6 +10460,12 @@ impl Compiler {
             let mut fb = self
                 .module
                 .create_function_builder("main", &IrType::I32, &[]);
+            if self.no_debug_log {
+                fb.call_void(
+                    "pb_debug_set_enabled",
+                    &[Val::new("0".to_string(), IrType::I32)],
+                );
+            }
             fb.call_void("pb_install_crash_handler", &[]);
             fb.call_void("__pb_fpu_init", &[]);
             fb.call_void("pb_profile_enable", &[]);
@@ -10481,6 +10505,12 @@ impl Compiler {
             let mut fb = self
                 .module
                 .create_function_builder("main", &IrType::I32, &[]);
+            if self.no_debug_log {
+                fb.call_void(
+                    "pb_debug_set_enabled",
+                    &[Val::new("0".to_string(), IrType::I32)],
+                );
+            }
             fb.call_void("pb_install_crash_handler", &[]);
             fb.call_void("__pb_fpu_init", &[]);
             fb.call_void("pb_profile_enable", &[]);
@@ -13050,7 +13080,9 @@ impl Compiler {
         let hot_comparator = self.sort_comparators.contains(&name);
         let (fn_name_str, _) = self.module.add_string_constant(&fd.name);
         if !hot_comparator {
-            // Debug: record current function name
+            // Debug: record current function name.  This stays enabled for
+            // --no-debug-log; that flag only suppresses the on-disk log, so
+            // P0 measures log I/O rather than removing the in-memory trace.
             fb.call_void(
                 "pb_debug_enter",
                 &[Val::new(fn_name_str.clone(), IrType::Ptr)],
@@ -13058,8 +13090,10 @@ impl Compiler {
             // CALLSTK tracing (batch 33): push this procedure's name.
             // The "()" suffix is added by pb_callstk_get/dump, which also splice
             // in the parameter snapshot (batch258d).  Name stored WITHOUT parens.
-            let (callstk_name, _) = self.module.add_string_constant(&fd.name);
-            fb.call_void("pb_callstk_push", &[Val::new(callstk_name, IrType::Ptr)]);
+            if !self.no_callstk {
+                let (callstk_name, _) = self.module.add_string_constant(&fd.name);
+                fb.call_void("pb_callstk_push", &[Val::new(callstk_name, IrType::Ptr)]);
+            }
         }
 
         // Noop EZLIB/EZGUI functions → old Win32 UI, replaced by Electron
@@ -13121,7 +13155,7 @@ impl Compiler {
             fb.call_void("pb_set_cb_state", &cb_vals);
         }
         // batch258d: CALLSTK$/CALLSTK parameter snapshot (entry block)
-        if !hot_comparator {
+        if !hot_comparator && !self.no_callstk {
             self.emit_callstk_args(&mut fb, &info.params);
         }
 
@@ -13163,7 +13197,7 @@ impl Compiler {
 
         // Return
         if !fb.is_terminated() {
-            if !self.sort_comparators.contains(&name) {
+            if !self.sort_comparators.contains(&name) && !self.no_callstk {
                 fb.call_void("pb_callstk_pop", &[]);
             }
             let retval_ptr = self.current_fn_retval_ptr.clone().unwrap();
@@ -13220,7 +13254,8 @@ impl Compiler {
             fb.begin_lock_guard(lock_operand, &IrType::Void);
         }
 
-        // Debug: record current function name
+        // Debug: record current function name.  --no-debug-log only suppresses
+        // the on-disk log; the in-memory trace stays available for crash reports.
         let (fn_name_str, _) = self.module.add_string_constant(&sd.name);
         fb.call_void(
             "pb_debug_enter",
@@ -13228,8 +13263,10 @@ impl Compiler {
         );
         // CALLSTK tracing (batch 33): push this procedure's name (no parens;
         // get/dump add "()" plus the parameter snapshot, batch258d).
-        let (callstk_name, _) = self.module.add_string_constant(&sd.name);
-        fb.call_void("pb_callstk_push", &[Val::new(callstk_name, IrType::Ptr)]);
+        if !self.no_callstk {
+            let (callstk_name, _) = self.module.add_string_constant(&sd.name);
+            fb.call_void("pb_callstk_push", &[Val::new(callstk_name, IrType::Ptr)]);
+        }
 
         // Noop EZLIB/EZGUI subs → old Win32 UI, replaced by Electron
         if Self::should_noop_function(&name) {
@@ -13259,7 +13296,9 @@ impl Compiler {
         // Bind parameters
         self.bind_params(&mut fb, &info.params);
         // batch258d: CALLSTK$/CALLSTK parameter snapshot (entry block)
-        self.emit_callstk_args(&mut fb, &info.params);
+        if !self.no_callstk {
+            self.emit_callstk_args(&mut fb, &info.params);
+        }
 
         // Set up GOSUB context
         self.setup_gosub_context(&mut fb, &sd.body);
@@ -13284,7 +13323,9 @@ impl Compiler {
 
         // Return void
         if !fb.is_terminated() {
-            fb.call_void("pb_callstk_pop", &[]);
+            if !self.no_callstk {
+                fb.call_void("pb_callstk_pop", &[]);
+            }
             fb.ret_void();
         }
 
@@ -13480,7 +13521,7 @@ impl Compiler {
                     } else {
                         self.to_i64(fb, &pv)
                     };
-                    fb.call(&IrType::Ptr, "pb_dec", &[addr])
+                    fb.call(&IrType::Ptr, "pb_callstk_dec", &[addr])
                 }
                 _ => {
                     // numeric scalar (Long/Integer/Word/Byte/Dword/Quad/Cur)
@@ -13492,7 +13533,7 @@ impl Compiler {
                         self.null_safe_load(fb, &ty, &pv, &zero)
                     };
                     let i64 = self.to_i64(fb, &val);
-                    fb.call(&IrType::Ptr, "pb_dec", &[i64])
+                    fb.call(&IrType::Ptr, "pb_callstk_dec", &[i64])
                 }
             };
             joined = Some(match joined {
@@ -13924,7 +13965,9 @@ impl Compiler {
                 if let Some((_, ref ret_ir)) = self.current_fn_return_type {
                     let ret_ir = ret_ir.clone();
                     let retval_ptr = self.current_fn_retval_ptr.clone().unwrap();
-                    fb.call_void("pb_callstk_pop", &[]);
+                    if !self.no_callstk {
+                        fb.call_void("pb_callstk_pop", &[]);
+                    }
                     let val = fb.load(&ret_ir, &retval_ptr);
                     fb.ret(&val);
                 } else {
@@ -13936,7 +13979,9 @@ impl Compiler {
                 if let Some((_, ref ret_ir)) = self.current_fn_return_type {
                     let ret_ir = ret_ir.clone();
                     let retval_ptr = self.current_fn_retval_ptr.clone().unwrap();
-                    fb.call_void("pb_callstk_pop", &[]);
+                    if !self.no_callstk {
+                        fb.call_void("pb_callstk_pop", &[]);
+                    }
                     let val = fb.load(&ret_ir, &retval_ptr);
                     fb.ret(&val);
                 }
@@ -31686,6 +31731,17 @@ impl Compiler {
                         // raw x86_fp80 let the callee read the low 8 bytes of
                         // the 10-byte value as a double (batch330 CheckNum saw
                         // 9.958e-43 for 1.5); narrow explicitly.
+                        self.convert_value(fb, &val, &target_ir, &param.pb_type)
+                    } else if val.ty.is_int()
+                        && target_ir.is_int()
+                        && val.ty.bit_width() < target_ir.bit_width()
+                    {
+                        // A WORD/BYTE actual passed to a LONG/QUAD BYVAL
+                        // parameter must be widened explicitly.  Leaving the
+                        // i16 in an i32/i64 slot lets the upper bits keep
+                        // whatever the register/stack held: batch326's
+                        // `CheckLong w, 65535` read a random negative value
+                        // instead of 65535.  convert_value zero-extends I8/I16.
                         self.convert_value(fb, &val, &target_ir, &param.pb_type)
                     } else if val.ty == IrType::I1 {
                         self.to_i32(fb, &val)
