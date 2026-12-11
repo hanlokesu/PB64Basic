@@ -219,6 +219,7 @@ Notes about the package:
 | key | meaning |
 |---|---|
 | `PbwinExe` / `PbwinCwd` / `PbwinInc` | PBWin executable, its working dir, its WINAPI include dir (no trailing space; `/I` path must be space-free) |
+| `Pb64Inc` | PB include folder passed to PB64Basic builds as `--include-dir`; empty falls back to `PbwinInc` |
 | `Pb64Exe` / `Pb64Cwd` / `Pb64Runtime` / `Pb64RuntimeX86` | `CHK_CONSOLE.EXE` (console-aware wrapper shared by both targets), working dir, 64-bit runtime object, 32-bit runtime object |
 | `Pbxb64Exe` / `Pbxb64Cwd` | PBXB64 executable and working dir |
 | `AndroidRoot` / `AndroidBuildScript` | Android toolchain root and the `build_apk.ps1` used by the Android menu |
