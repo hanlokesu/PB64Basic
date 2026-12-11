@@ -5,6 +5,20 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.264 (2026-12-11)
+
+**Legacy close-out for the four items that were still open after batch 478. This is a runtime/codegen correction release; it does not claim that every compiler bug is fixed.**
+
+- **0903 flat ARC: 0.095% -> identical.** `pb_graphic_arc` compensated flat arcs (`flat_ry <= 4.0`) by moving both edges down (`y1++; y2++`). The PB64 stroke therefore sat one row lower than PB/Win. Moving only the end points (`y1++; y2--;`) makes the 200x200 eye capture pixel-identical: `pct_diff=0`, `mean_abs_diff=0`, `max_channel_diff=0`.
+- **0274 32-bit inline ASM.** A standalone `pushad` moved ESP by 32 bytes, while every PB variable operand was emitted as `[esp+N]`; `popad` restored ESP, so `j`, `esi` and `edi` stayed zero. On i686 those standalone `pushad`/`popad` lines are now filtered before LLVM inline-asm emission; LLVM already saves the named clobbers. The diff probe returns `j=1` (`"rr "` vs `"rX "`), the equal probe returns `j=0`. On x64 the sample is rejected with `inline ASM instruction 'pushad' is x86-only`; 0274 is a 32-bit sample, not an x64 failure to hide.
+- **1250 x64 COM/ATL.** Revalidated with the release compiler: the window `A Web Browser in a DDT dialog` stays alive for 8 seconds. The VARIANT pointer-field widening, vtable double-load and `pb_variant_dispatch` declaration from the earlier fix remain in place. This is an 8-second survival test, not an exhaustive COM suite.
+- **CoTaskMemFree `AS ANY` scalar pointer.** `CoTaskMemFree p` previously handed the callee the address of the local slot. The `AS ANY` path now passes scalar pointers by value and only strings/UDTs by address. A 20,000-iteration alloc/free probe exits 0; `examples/batch479_test.bas` runs 2,000 iterations on both targets and exits 0.
+- **Version-locked self-checks.** `batch445`-`batch460`, `batch477`, `batch478` and the new `batch479_test` now assert `v0.2.264`.
+
+Verification: x64 `--compile-all` 557/0; i686 `--compile-all` 557/0; x64 `--all-headless` 395 compiled / 391 ran OK / 0 failed / 4 no-exe; `batch478` and `batch479` rerun 19/19; `cargo fmt --check`, `clippy -D warnings` and `cargo test --release -p pbcompiler` (4/4) pass. The 0903 semantic run used the release compiler and the current x64 runtime object.
+
+Boundary: 0274 remains x86-only by design; x64 reports a target mismatch instead of compiling 32-bit assembly. 0903 is the only flat-ARC sample in the current corpus; the change is limited to `flat_ry <= 4.0`.
+
 ### v0.2.263 (2026-12-11)
 
 **Runtime and parser release for the batch16 Gary Beene corpus. No ABI change.** Batch 16 is 50 fresh samples that did not appear in earlier batches: 50/50 compile with both compilers; the semantic layer is **47 identical / 3 near / 0 diff / 0 no-pair / 0 compile-fail**.

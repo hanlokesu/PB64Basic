@@ -337,6 +337,10 @@ pub struct Param {
     pub is_byval: bool,
     pub is_optional: bool,
     pub is_array: bool,
+    /// Declared `AS ANY`: PowerBASIC passes numeric/pointer scalars by value
+    /// and strings/UDTs by address.  The distinction cannot be recovered from
+    /// PbType alone because ANY is parsed as Variant.
+    pub is_any: bool,
 }
 
 /// Calling convention for a DECLARE (CHW DECLARE statement descriptors).

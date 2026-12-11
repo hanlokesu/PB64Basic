@@ -1,5 +1,5 @@
 #CONSOLE ON
-' batch 478 self-check: v0.2.263 batch-16 runtime and parser fixes.
+' batch 478 self-check: version and batch-16 runtime/parser fixes.
 %DC_BRUSH = 18
 %DC_PEN = 19
 %RGB_SALMON = &H007280FA&
@@ -22,7 +22,7 @@ FUNCTION PBMAIN() AS LONG
     DIM p(1 TO 3) AS SortPair
 
     fails = 0
-    IF VERSION$ <> "v0.2.263" THEN fails = fails + 1
+    IF VERSION$ <> "v0.2.264" THEN fails = fails + 1
     IF %DC_BRUSH <> 18 THEN fails = fails + 2
     IF %DC_PEN <> 19 THEN fails = fails + 4
     IF %RGB_SALMON <> &H007280FA& THEN fails = fails + 8

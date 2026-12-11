@@ -2602,6 +2602,7 @@ impl Parser {
                     is_byval: false,
                     is_optional: false,
                     is_array: false,
+                    is_any: false,
                 },
             );
         }
@@ -2706,6 +2707,7 @@ impl Parser {
                     is_byval: false,
                     is_optional: false,
                     is_array: false,
+                    is_any: false,
                 },
             );
         }
@@ -3152,9 +3154,13 @@ impl Parser {
                 false
             };
 
-            let pb_type = if self.peek() == &Token::As {
+            let (pb_type, is_any) = if self.peek() == &Token::As {
                 self.advance();
-                self.parse_type()?
+                let is_any = matches!(
+                    self.peek(),
+                    Token::Identifier(s) if s.eq_ignore_ascii_case("ANY")
+                );
+                (self.parse_type()?, is_any)
             } else if unnamed {
                 // The bare type keyword itself was consumed as the parameter
                 // name (`BYVAL BYTE PTR`): finish the pointer suffix here,
@@ -3166,9 +3172,9 @@ impl Parser {
                         t = PbType::Pointer(Box::new(t));
                     }
                 }
-                t
+                (t, false)
             } else {
-                type_from_suffix(&name)
+                (type_from_suffix(&name), false)
             };
 
             params.push(Param {
@@ -3177,6 +3183,7 @@ impl Parser {
                 is_byval,
                 is_optional,
                 is_array,
+                is_any,
             });
 
             if self.peek() == &Token::Comma {

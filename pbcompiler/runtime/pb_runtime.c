@@ -12955,6 +12955,21 @@ long pb_variant_vt(const void* v) {
     return ((const unsigned char*)v)[0] | (((const unsigned char*)v)[1] << 8);
 }
 
+/* SET object = vVariant (1250): extract the interface pointer from a
+   VT_DISPATCH/VT_UNKNOWN VARIANT.  The value union starts at byte 8 on both
+   the 32- and 64-bit VARIANT layouts.  memcpy avoids alignment assumptions. */
+void* pb_variant_dispatch(const void* v) {
+    unsigned short vt;
+    void* obj = 0;
+    if (!v) return 0;
+    vt = *(const unsigned short*)v;
+    if (vt == 9 || vt == 13) {
+        memcpy(&obj, (const unsigned char*)v + 8, sizeof(obj));
+        return obj;
+    }
+    return 0;
+}
+
 /* VARIANT#(vrntvar) - CHW VARIANT_function.htm: returns the numeric value
    contained in a Variant, whatever its internal numeric representation
    (BYTE..QUAD / CURRENCY / DOUBLE).  Non-numeric contents (BSTR, objects,
@@ -15777,7 +15792,7 @@ int pb_graphic_arc(int x1, int y1, int x2, int y2, double start, double end, int
        for very flat arcs matches the reference without moving the mouth
        (ry=62.5) or normal circular arcs. */
     double flat_ry = (y2 - y1) / 2.0;
-    if (flat_ry > 0.0 && flat_ry <= 4.0) { y1++; y2++; }
+    if (flat_ry > 0.0 && flat_ry <= 4.0) { y1++; y2--; }
     double cx = (x1 + x2) / 2.0, cy = (y1 + y2) / 2.0, rx = (x2 - x1) / 2.0, ry = (y2 - y1) / 2.0;
     int sx = 0, sy = 0, ex = 0, ey = 0;
     pb_angle_point(cx, cy, rx, ry, start, &sx, &sy);

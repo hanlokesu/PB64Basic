@@ -2423,6 +2423,10 @@ struct ParamInfo {
     /// `pb_dyn_array` descriptor pointer, so the body can use LBOUND/UBOUND,
     /// REDIM, and element access without a compile-time shape.
     is_array: bool,
+    /// `AS ANY` parameter: scalars/pointers travel by value, strings/UDTs by
+    /// address.  PbType alone cannot express this because ANY parses as
+    /// Variant.
+    is_any: bool,
 }
 
 /// Deferred DECLARE signature.  Header sets contain thousands of DECAREs;
@@ -2980,6 +2984,19 @@ impl Compiler {
             // leaving it 4 bytes made SIZEOF(BITMAP)=24 so GetObjectA returned
             // 0 and 1130 showed "00" instead of the 1x1 default bitmap "11".
             "BMBITS",
+            // OAIdl.inc's VARIANT union spells every pointer member as DWORD
+            // (pdispVal, punkVal, bstrVal, ...).  On x64 storing an IDispatch*
+            // into a 4-byte pdispVal truncated it to 32 bits before
+            // ATLMAKEDISPATCH handed the VARIANT to `Set o = v` (1250).
+            "PDISPVAL",
+            "PUNKVAL",
+            "BSTRVAL",
+            "PBSTRVAL",
+            "PPUNKVAL",
+            "PPDISPVAL",
+            "PPARRAY",
+            "PVARVAL",
+            "BYREF",
         ];
         if EXACT.contains(&n.as_str()) {
             return true;
@@ -7769,6 +7786,10 @@ impl Compiler {
         // PB Variant (vt word + value union)
         self.module
             .declare_function("pb_variant_num", &IrType::Double, &[IrType::Ptr], false);
+        // 1250: VT_DISPATCH / VT_UNKNOWN -> IDispatch*/IUnknown* for
+        // `SET interfaceVar = variantVar` on x64.
+        self.module
+            .declare_function("pb_variant_dispatch", &IrType::Ptr, &[IrType::Ptr], false);
         self.module
             .declare_function("pb_variant_vt", &IrType::I32, &[IrType::Ptr], false);
         // batch299: GUID$()/GUID$(txt) + GUIDTXT$(guid16$) — 16-byte GUID
@@ -10663,7 +10684,18 @@ impl Compiler {
                         nested_name, td.name, td.line
                     ));
                 }
-                let elem_ir = Self::ir_type_for_field(&field.pb_type);
+                let field_name = normalize_name(&field.name);
+                // Same Win64 pointer-field widening as ordinary TYPE members:
+                // VARIANT's pdispVal/punkVal/bstrVal are spelled DWORD in the
+                // 32-bit headers but hold 8-byte pointers on x64.
+                let elem_ir = if !self.module.is_32bit()
+                    && matches!(field.pb_type, PbType::Long | PbType::Dword)
+                    && Self::is_win64_pointer_field_name(&field_name)
+                {
+                    IrType::I64
+                } else {
+                    Self::ir_type_for_field(&field.pb_type)
+                };
                 let ir_type = if let Some(n) = field.array_dim {
                     IrType::Array(n, Box::new(elem_ir))
                 } else {
@@ -10675,7 +10707,6 @@ impl Compiler {
                     Self::ir_align_bytes_arch(&ir_type, if self.module.is_32bit() { 4 } else { 8 })
                         .max(1),
                 );
-                let field_name = normalize_name(&field.name);
                 field_map.insert(field_name.clone(), fields.len());
                 // Bit-field member: compute its bit offset in the shared slot.
                 let bit_meta = if let PbType::BitField {
@@ -10943,11 +10974,19 @@ impl Compiler {
                     ir_types.push(ir_type.clone());
                     for m in &sub.fields {
                         let mn = normalize_name(&m.name);
+                        let m_ir = if !self.module.is_32bit()
+                            && matches!(m.pb_type, PbType::Long | PbType::Dword)
+                            && Self::is_win64_pointer_field_name(&mn)
+                        {
+                            IrType::I64
+                        } else {
+                            m.ir_type.clone()
+                        };
                         field_map.insert(mn.clone(), fields.len());
                         fields.push(FieldInfo {
                             name: mn,
                             pb_type: m.pb_type.clone(),
-                            ir_type: m.ir_type.clone(),
+                            ir_type: m_ir,
                             dims: m.dims.clone(),
                             gep_idx: idx,
                             offset: cur_offset + m.offset,
@@ -11280,6 +11319,7 @@ impl Compiler {
                     is_byval: false,
                     is_optional: false,
                     is_array: false,
+                    is_any: false,
                 }];
                 for (n, ty) in extra {
                     pinfo.push(ParamInfo {
@@ -11289,6 +11329,7 @@ impl Compiler {
                         is_byval: true,
                         is_optional: false,
                         is_array: false,
+                        is_any: false,
                     });
                 }
                 cg.functions.insert(
@@ -11550,6 +11591,7 @@ impl Compiler {
                 is_byval: true,
                 is_optional: false,
                 is_array: false,
+                is_any: false,
             });
             effective_params.push(Param {
                 name: "uMsg".to_string(),
@@ -11557,6 +11599,7 @@ impl Compiler {
                 is_byval: true,
                 is_optional: false,
                 is_array: false,
+                is_any: false,
             });
             effective_params.push(Param {
                 name: "wParam".to_string(),
@@ -11564,6 +11607,7 @@ impl Compiler {
                 is_byval: true,
                 is_optional: false,
                 is_array: false,
+                is_any: false,
             });
             effective_params.push(Param {
                 name: "lParam".to_string(),
@@ -11571,6 +11615,7 @@ impl Compiler {
                 is_byval: true,
                 is_optional: false,
                 is_array: false,
+                is_any: false,
             });
         }
         // Window/dialog procedures are called by USER32 with the Win64 ABI:
@@ -11643,6 +11688,7 @@ impl Compiler {
                     is_byval: p.is_byval,
                     is_optional: p.is_optional,
                     is_array: p.is_array,
+                    is_any: p.is_any,
                 }
             })
             .collect();
@@ -11695,6 +11741,7 @@ impl Compiler {
                     is_byval: p.is_byval,
                     is_optional: p.is_optional,
                     is_array: p.is_array,
+                    is_any: p.is_any,
                 }
             })
             .collect();
@@ -12098,6 +12145,7 @@ impl Compiler {
                     is_byval: p.is_byval,
                     is_optional: p.is_optional,
                     is_array: p.is_array,
+                    is_any: p.is_any,
                 }
             })
             .collect();
@@ -12237,6 +12285,7 @@ impl Compiler {
                     is_byval: p.is_byval,
                     is_optional: p.is_optional,
                     is_array: p.is_array,
+                    is_any: p.is_any,
                 }
             })
             .collect();
@@ -14209,6 +14258,51 @@ impl Compiler {
     /// consecutive ASM lines only; labels / jumps across ASM lines are not
     /// supported; callee-saved registers are assumed preserved by the user.
     fn compile_asm_block(&mut self, fb: &mut FunctionBuilder, lines: &[String]) -> PbResult<()> {
+        // pushad/popad/pushfd/popfd have no 64-bit encoding.  PBWin samples
+        // such as 0274 are deliberately 32-bit assembly; give a clear
+        // target-mismatch diagnostic on x64 instead of letting clang fail
+        // with an opaque "invalid operand" error.
+        if !self.module.is_32bit() {
+            for line in lines {
+                let lower = line.to_ascii_lowercase();
+                for op in ["pushad", "popad", "pushfd", "popfd"] {
+                    if lower
+                        .split(|c: char| !c.is_ascii_alphanumeric())
+                        .any(|t| t == op)
+                    {
+                        return Err(PbError::parser(
+                            format!(
+                                "inline ASM instruction `{}` is x86-only; compile this sample with --target i686-pc-windows-msvc",
+                                op
+                            ),
+                            None,
+                            self.current_line,
+                        ));
+                    }
+                }
+            }
+        }
+        // LLVM already treats every register named in the block as clobbered
+        // and saves/restores live values around the asm.  PBWin's
+        // `pushad`/`popad` are therefore redundant here, and keeping them is
+        // actively harmful: they move ESP by 32 bytes, so every `*m` operand
+        // rendered as `[esp + N]` addresses the saved-register block instead
+        // of the PB variable (0274).  Drop the pair on i686; on x64 they are
+        // rejected above because the instructions do not exist.
+        let filtered_lines: Vec<String> = if self.module.is_32bit() {
+            lines
+                .iter()
+                .filter(|line| {
+                    let t = strip_asm_comment(line).trim().to_ascii_lowercase();
+                    t != "pushad" && t != "popad"
+                })
+                .cloned()
+                .collect()
+        } else {
+            lines.to_vec()
+        };
+        let lines = filtered_lines.as_slice();
+
         #[derive(Clone)]
         enum Op {
             Mem {
@@ -14268,16 +14362,15 @@ impl Compiler {
                     }
                     // `Long Pointer` / typed PTR: PBWin's `mov edi, fp`
                     // moves the pointer value, not the byte it points at.
-                    // Use an indirect memory operand so the hard-coded
-                    // ESI/EDI registers do not also consume input GPRs.
-                    let is_64 = !self_.module.is_32bit();
+                    // Pass the loaded pointer in a register, not a `*m`
+                    // stack operand: PBWin's pushad/popad idiom changes ESP,
+                    // so any `[esp+N]` memory operand would address the
+                    // saved-register block instead of the variable (0274).
+                    let loaded =
+                        fb.load(&IrType::Ptr, &Val::new(info.ptr_name.clone(), IrType::Ptr));
                     let slot = constraints.len();
-                    constraints.push("*m".to_string());
-                    args.push(format!(
-                        "ptr elementtype({}) {}",
-                        if is_64 { "i64" } else { "i32" },
-                        info.ptr_name
-                    ));
+                    constraints.push("r".to_string());
+                    args.push(format!("ptr {}", loaded.name));
                     return Some(Op::RegPtr { slot });
                 }
                 let width = match &info.ir_type {
@@ -14302,6 +14395,11 @@ impl Compiler {
                     _ => "i64",
                 };
                 let slot = constraints.len();
+                // `*m` keeps the operand address in the frame and avoids
+                // burning a GPR per variable (0274 needs every register for
+                // its hard-coded ESI/EDI comparison).  pushad/popad are
+                // stripped below, so ESP does not move and the frame
+                // addresses stay valid.
                 constraints.push("*m".to_string());
                 args.push(format!("ptr elementtype({}) {}", elem, info.ptr_name));
                 Some(Op::Mem {
@@ -14374,6 +14472,13 @@ impl Compiler {
                 }
                 if !used {
                     if let Some(op) = resolve_var(self, fb, tok, &mut constraints, &mut args) {
+                        // A bare STRING variable in `mov esi, a$` is the
+                        // string DATA POINTER, not the byte it points at.
+                        // `a$[n]` / `[a$]` keep the byte-load form.
+                        let op = match op {
+                            Op::PtrMem { slot, .. } => Op::RegPtr { slot },
+                            other => other,
+                        };
                         ops.push(op);
                         used = true;
                     }
@@ -14921,6 +15026,28 @@ impl Compiler {
                 if let Some(v) = object_val {
                     let slot = Val::new(ptr_name, IrType::Ptr);
                     fb.store(&v, &slot);
+                    return Ok(());
+                }
+            }
+        }
+        // `Set o = vVariant`: a VT_DISPATCH VARIANT carries the IDispatch* in
+        // its value union.  The generic expression path called
+        // pb_variant_num + fptosi and stored a numeric conversion of the
+        // pointer (1250), so pull the dispatch pointer out explicitly.
+        if let Expr::Variable(orig_name) = &assign.target {
+            let tname = normalize_name(orig_name);
+            let iface_slot = self.symbols.lookup(&tname).and_then(|info| {
+                if matches!(info.pb_type, PbType::Interface(_)) {
+                    Some(info.ptr_name.clone())
+                } else {
+                    None
+                }
+            });
+            if let Some(ptr_name) = iface_slot {
+                if matches!(self.expr_pb_type(&assign.value), Some(PbType::Variant)) {
+                    let (vptr, _) = self.compile_lvalue_ptr(fb, &assign.value)?;
+                    let obj = fb.call(&IrType::Ptr, "pb_variant_dispatch", &[vptr]);
+                    fb.store(&obj, &Val::new(ptr_name, IrType::Ptr));
                     return Ok(());
                 }
             }
@@ -16379,10 +16506,7 @@ impl Compiler {
                     };
                     let idx_val = self.compile_expr(fb, &indices[1])?;
                     let idx = self.to_i64(fb, &idx_val);
-                    let pointee = match self.expr_pb_type(&indices[0]) {
-                        Some(PbType::Pointer(inner)) => Some(*inner),
-                        _ => None,
-                    };
+                    let pointee = self.peekptr_index_elem(&indices[0]);
                     let (byte_off, byte_pb) = match &pointee {
                         Some(inner) => {
                             let elem_ir = Self::ir_type_for(inner);
@@ -16417,6 +16541,35 @@ impl Compiler {
                 }
             }
             Expr::Deref(inner) => {
+                // `@@p[i]` — a DOUBLE dereference of a pointer: the outer `@`
+                // means the indexed slot holds a pointer, so on x64 the slot
+                // stride is 8 bytes and the loaded value is a pointer.  PBWin's
+                // COM idiom `CALL DWORD @@pthis[1]` uses this to fetch a
+                // vtable entry; indexing by DWORD loaded the slot at +4 and
+                // truncated the function address (1250).
+                if let Some(args) = Self::peekptr_call(inner) {
+                    if !self.module.is_32bit() {
+                        let base = self.compile_expr(fb, &args[0])?;
+                        let base_ptr = if base.ty == IrType::Ptr {
+                            base
+                        } else {
+                            let b64 = self.to_i64(fb, &base);
+                            fb.inttoptr(&b64)
+                        };
+                        let idx_val = self.compile_expr(fb, &args[1])?;
+                        let idx = self.to_i64(fb, &idx_val);
+                        let stride = self.pointer_width() as i64;
+                        let off = fb.mul(&idx, &fb.const_i64(stride));
+                        let addr_reg = fb.next_reg();
+                        fb.raw_line(&format!(
+                            "{} = getelementptr i8, ptr {}, i64 {}",
+                            addr_reg, base_ptr.name, off.name
+                        ));
+                        let addr = Val::new(addr_reg, IrType::Ptr);
+                        let fp = fb.load(&IrType::Ptr, &addr);
+                        return Ok((fp, PbType::Pointer(Box::new(PbType::Byte))));
+                    }
+                }
                 // `@PEEKPTR(p, i)` already yields the target ADDRESS; unlike a
                 // PTR variable there is no slot to load from (sample 1250).
                 if matches!(inner.as_ref(), Expr::FunctionCall(n, _) if n.eq_ignore_ascii_case("PEEKPTR"))
@@ -31334,6 +31487,44 @@ impl Compiler {
                     }
                     continue;
                 }
+                if param.is_any && !is_byval_override {
+                    // `AS ANY` (CoTaskMemFree(pv AS ANY)) passes a pointer or
+                    // numeric scalar BY VALUE; only strings/UDTs travel by
+                    // address.  Treating ANY as an ordinary BYREF Variant
+                    // handed the callee the address of the local slot, so
+                    // `CoTaskMemFree p` freed a stack address.
+                    let arg_pb = self.expr_pb_type(inner_arg);
+                    let scalar = matches!(
+                        arg_pb,
+                        Some(
+                            PbType::Byte
+                                | PbType::Word
+                                | PbType::Dword
+                                | PbType::Long
+                                | PbType::Quad
+                                | PbType::Integer
+                                | PbType::Single
+                                | PbType::Double
+                                | PbType::Cur
+                                | PbType::CurX
+                                | PbType::Pointer(_)
+                                | PbType::Interface(_)
+                        )
+                    );
+                    if scalar {
+                        let val = self.compile_expr(fb, inner_arg)?;
+                        if val.ty == IrType::Ptr {
+                            compiled.push(val);
+                        } else {
+                            // Numeric scalars travel in the pointer-width
+                            // argument slot; to_i64 handles float and integer
+                            // sources uniformly.
+                            let iv = self.to_i64(fb, &val);
+                            compiled.push(fb.inttoptr(&iv));
+                        }
+                        continue;
+                    }
+                }
                 if param.is_byval || is_byval_override {
                     // BYVAL VARIANT: the whole 16-byte container goes by value.
                     // compile_expr on a VARIANT variable yields its numeric
@@ -33071,6 +33262,43 @@ impl Compiler {
         }
     }
 
+    /// Element type for `@(@p)[i]` (PEEKPTR).  On x64 the PBWin COM idiom
+    /// `@@pthis[1]` indexes an 8-byte vtable slot: the inner `@pthis` is
+    /// declared DWORD PTR in the 32-bit headers, but its pointed-to value is
+    /// really a pointer.  Indexing it as DWORD would load vtable slot 1 from
+    /// offset 4 and truncate the function address (1250).
+    fn peekptr_index_elem(&self, base: &Expr) -> Option<PbType> {
+        if !self.module.is_32bit() {
+            if let Expr::Deref(inner) = base {
+                if let Expr::Variable(name) = inner.as_ref() {
+                    if let Some(info) = self.symbols.lookup(&normalize_name(name)) {
+                        if matches!(info.pb_type, PbType::Pointer(_)) {
+                            return Some(PbType::Pointer(Box::new(PbType::Byte)));
+                        }
+                    }
+                }
+            }
+        }
+        match self.expr_pb_type(base) {
+            Some(PbType::Pointer(inner)) => Some(*inner),
+            _ => None,
+        }
+    }
+
+    /// Match `PEEKPTR(p, i)` possibly wrapped in one or more `Deref`s.  The
+    /// parser represents `@@p[i]` as `Deref(PEEKPTR(p, i))` (and a defensive
+    /// extra wrapper is harmless); codegen must load the pointer-sized slot
+    /// exactly once.
+    fn peekptr_call(expr: &Expr) -> Option<&[Expr]> {
+        match expr {
+            Expr::FunctionCall(n, args) if n.eq_ignore_ascii_case("PEEKPTR") && args.len() == 2 => {
+                Some(args)
+            }
+            Expr::Deref(inner) => Self::peekptr_call(inner),
+            _ => None,
+        }
+    }
+
     /// Element size in bytes, using the target pointer width for Ptr elements.
     fn array_elem_size_arch(&self, ir: &IrType) -> i32 {
         match ir {
@@ -34523,6 +34751,39 @@ impl Compiler {
                 Ok(fb.const_i32(v as i32))
             }
             Expr::Deref(_inner) => {
+                // `@@p[i]` — x64 COM vtable call.  `p` is an object pointer,
+                // so the address of slot i is `(*(void***)p) + i*8`, not
+                // `p + i*8`: the vtable pointer must be loaded first.
+                if let Expr::FunctionCall(n, args) = _inner.as_ref() {
+                    if n.eq_ignore_ascii_case("PEEKPTR")
+                        && args.len() == 2
+                        && !self.module.is_32bit()
+                        && matches!(self.expr_pb_type(&args[0]), Some(PbType::Pointer(_)))
+                    {
+                        let obj = self.compile_expr(fb, &args[0])?;
+                        let obj_ptr = if obj.ty == IrType::Ptr {
+                            obj
+                        } else {
+                            let b64 = self.to_i64(fb, &obj);
+                            fb.inttoptr(&b64)
+                        };
+                        let vt = fb.load(&IrType::Ptr, &obj_ptr);
+                        let idx_val = self.compile_expr(fb, &args[1])?;
+                        let idx = self.to_i64(fb, &idx_val);
+                        let stride = self.pointer_width() as i64;
+                        let off = fb.mul(&idx, &fb.const_i64(stride));
+                        let addr_reg = fb.next_reg();
+                        fb.raw_line(&format!(
+                            "{} = getelementptr i8, ptr {}, i64 {}",
+                            addr_reg, vt.name, off.name
+                        ));
+                        let addr = Val::new(addr_reg, IrType::Ptr);
+                        let fp = fb.load(&IrType::Ptr, &addr);
+                        let fp64 = fb.next_reg();
+                        fb.raw_line(&format!("{} = ptrtoint ptr {} to i64", fp64, fp.name));
+                        return Ok(Val::new(fp64, IrType::I64));
+                    }
+                }
                 // `@ptr` — read the value the PTR variable points to (batch306).
                 // compile_lvalue_ptr(Deref) returns the pointed-to address with
                 // the pointed-to type.
@@ -38558,10 +38819,7 @@ impl Compiler {
                     Ok(v) => self.to_i64(fb, &v),
                     Err(e) => return Some(Err(e)),
                 };
-                let pointee = match self.expr_pb_type(&args[0]) {
-                    Some(PbType::Pointer(inner)) => Some(*inner),
-                    _ => None,
-                };
+                let pointee = self.peekptr_index_elem(&args[0]);
                 let (byte_off, elem_ir, ref_like) = match pointee {
                     Some(inner) => {
                         let elem_ir = Self::ir_type_for(&inner);
