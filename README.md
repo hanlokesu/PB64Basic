@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 479 (v0.2.264). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 480 (v0.2.265). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 480 (v0.2.265): batch16 residual close-out - 1634 ListBox Pixels height/scrollbar fixed, 0389 HScroll regression fixed, 1124 ClearType capture made deterministic, 0558 classified as PB64 extra because the PB/Win reference is genuinely blank. Semantic: 49 identical / 1 pb64_extra / 0 near / 0 diff / 0 no-pair; both compilers 50/50.
 > batch 479 (v0.2.264): legacy close-out - 0903 flat ARC identical (0 px), 0274 i686 pushad/popad ESP-shift fixed (x64 target-mismatch diagnostic), 1250 x64 COM/ATL 8 s survival, CoTaskMemFree AS ANY scalar pointer 20k loop exit 0. x64/i686 --compile-all 557/0; x64 headless 395 compiled / 391 ran / 0 failed / 4 no-exe.
 > batch 478 (v0.2.263): batch16 Gary Beene corpus - 50/50 compile on both compilers; 47 identical / 3 near / 0 diff / 0 no-pair. Fixed focus-aware custom draw (0009), GRAPHIC SET VIEW scrolling and visible-area blit (0363), %DC_BRUSH/%DC_PEN/%RGB_SALMON (0449), LVN_GETDISPINFOW ANSI-to-UTF-16 conversion (0558), CASE = expressions and UDT ARRAY SORT stride (1634/1466). Near: 0558 0.858% (PB/Win blank at startup), 1634 0.812% (PrintWindow non-client origin; identical outer/client/child geometry), 1124 0.007% (anti-aliasing).
 > batch 477 (v0.2.262): help packaging fix - `Binary Index=Yes` in `PB64Basic.hhp`, plus a one-time stale `hh.dat` reset when the bundled CHM changes. No compiler language or runtime ABI change. CHM 1,573,287 B / SHA256 `2E7DD85BB7568A5C7B14E1E8DC710BEA0BA5A583C6E417A08934A51A650F7BCE`; verify_full 28/0, F1 2,148/0.
@@ -1324,19 +1325,19 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
-### v0.2.264 (2026-12-11)
+### v0.2.265 (2026-12-11)
 
-**Legacy close-out for the four items that were still open after batch 478. This is a runtime/codegen correction release; it does not claim that every compiler bug is fixed.**
+**Batch 16 residual close-out. This is a runtime and comparison-harness correction release; it does not claim that every compiler bug is fixed.**
 
-- **0903 flat ARC: 0.095% -> identical.** `pb_graphic_arc` compensated flat arcs (`flat_ry <= 4.0`) by moving both edges down (`y1++; y2++`). The PB64 stroke therefore sat one row lower than PB/Win. Moving only the end points (`y1++; y2--;`) makes the 200x200 eye capture pixel-identical: `pct_diff=0`, `mean_abs_diff=0`, `max_channel_diff=0`.
-- **0274 32-bit inline ASM.** A standalone `pushad` moved ESP by 32 bytes, while every PB variable operand was emitted as `[esp+N]`; `popad` restored ESP, so `j`, `esi` and `edi` stayed zero. On i686 those standalone `pushad`/`popad` lines are now filtered before LLVM inline-asm emission; LLVM already saves the named clobbers. The diff probe returns `j=1` (`"rr "` vs `"rX "`), the equal probe returns `j=0`. On x64 the sample is rejected with `inline ASM instruction 'pushad' is x86-only`; 0274 is a 32-bit sample, not an x64 failure to hide.
-- **1250 x64 COM/ATL.** Revalidated with the release compiler: the window `A Web Browser in a DDT dialog` stays alive for 8 seconds. The VARIANT pointer-field widening, vtable double-load and `pb_variant_dispatch` declaration from the earlier fix remain in place. This is an 8-second survival test, not an exhaustive COM suite.
-- **CoTaskMemFree `AS ANY` scalar pointer.** `CoTaskMemFree p` previously handed the callee the address of the local slot. The `AS ANY` path now passes scalar pointers by value and only strings/UDTs by address. A 20,000-iteration alloc/free probe exits 0; `examples/batch479_test.bas` runs 2,000 iterations on both targets and exits 0.
-- **Version-locked self-checks.** `batch445`-`batch460`, `batch477`, `batch478` and the new `batch479_test` now assert `v0.2.264`.
+- **1634 ListBox Pixels height.** In Pixels mode PB/Win drops `WS_VSCROLL` when the caller did not also request `WS_HSCROLL`; the list then snaps to whole rows. PB64 kept the bit and produced a 13 px taller client area. `pb_control_add_listbox_ex()` / `_ex_w()` now clear `0x00200000` only when `WS_HSCROLL` is absent, and skip the forced `SetWindowPos`. Result: `1634` is pixel-identical.
+- **0389 horizontal-scroll regression.** The first form of the 1634 fix stripped `WS_VSCROLL` unconditionally and broke the `WS_HSCROLL` sample. The runtime now keeps an explicitly requested `WS_VSCROLL` whenever `WS_HSCROLL` is present, and `pb_listbox_auto_vscroll()` skips ListBoxes that own a horizontal scrollbar. `0389` is identical again (style `0x50310083`, client `159x152` on both sides).
+- **1124 ClearType capture.** The remaining two pixels were a GDI font-smoothing difference, not a text-layout bug. The batch16 harness now disables `SPI_SETFONTSMOOTHING` for the duration of a run and restores it on exit; `1124` becomes identical.
+- **0558 owner-data ListView.** The PB/Win reference binary itself paints both owner-data ListViews blank: `LVM_GETITEMCOUNT` is 100000, but a real screen capture is empty. Removing `#Option AnsiApi` makes PB/Win draw garbled text, so the reference is internally inconsistent. PB64 renders the correct Unicode rows and is classified `pb64_extra`, not forced to reproduce the blank reference.
+- **`examples/batch480_test.bas`** checks that a Pixels ListBox with HSCROLL+VSCROLL keeps both bits and that a VSCROLL-only ListBox loses `WS_VSCROLL`. It exits 0 on x64.
 
-Verification: x64 `--compile-all` 557/0; i686 `--compile-all` 557/0; x64 `--all-headless` 395 compiled / 391 ran OK / 0 failed / 4 no-exe; `batch478` and `batch479` rerun 19/19; `cargo fmt --check`, `clippy -D warnings` and `cargo test --release -p pbcompiler` (4/4) pass. The 0903 semantic run used the release compiler and the current x64 runtime object.
+Verification: batch16 full rerun **49 identical / 1 pb64_extra / 0 near / 0 diff / 0 no_pair**; PB64Basic and PB/Win 10 both compile **50/50**. No statement-coverage change (918/920 implemented, 0 documented keywords missing). `cargo fmt --check`, `clippy -D warnings` and `cargo test --release -p pbcompiler` pass; the release gates and packaged-zip verification are recorded with the release.
 
-Boundary: 0274 remains x86-only by design; x64 reports a target mismatch instead of compiling 32-bit assembly. 0903 is the only flat-ARC sample in the current corpus; the change is limited to `flat_ry <= 4.0`.
+Boundary: `0558` is a PB/Win reference defect, not a PB64 compatibility claim. The ClearType change is a capture-normalization step, not a compiler rendering change.
 
 
 The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).

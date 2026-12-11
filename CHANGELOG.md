@@ -5,6 +5,20 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.265 (2026-12-11)
+
+**Batch 16 residual close-out. This is a runtime and comparison-harness correction release; it does not claim that every compiler bug is fixed.**
+
+- **1634 ListBox Pixels height.** In Pixels mode PB/Win drops `WS_VSCROLL` when the caller did not also request `WS_HSCROLL`; the list then snaps to whole rows. PB64 kept the bit and produced a 13 px taller client area. `pb_control_add_listbox_ex()` / `_ex_w()` now clear `0x00200000` only when `WS_HSCROLL` is absent, and skip the forced `SetWindowPos`. Result: `1634` is pixel-identical.
+- **0389 horizontal-scroll regression.** The first form of the 1634 fix stripped `WS_VSCROLL` unconditionally and broke the `WS_HSCROLL` sample. The runtime now keeps an explicitly requested `WS_VSCROLL` whenever `WS_HSCROLL` is present, and `pb_listbox_auto_vscroll()` skips ListBoxes that own a horizontal scrollbar. `0389` is identical again (style `0x50310083`, client `159x152` on both sides).
+- **1124 ClearType capture.** The remaining two pixels were a GDI font-smoothing difference, not a text-layout bug. The batch16 harness now disables `SPI_SETFONTSMOOTHING` for the duration of a run and restores it on exit; `1124` becomes identical.
+- **0558 owner-data ListView.** The PB/Win reference binary itself paints both owner-data ListViews blank: `LVM_GETITEMCOUNT` is 100000, but a real screen capture is empty. Removing `#Option AnsiApi` makes PB/Win draw garbled text, so the reference is internally inconsistent. PB64 renders the correct Unicode rows and is classified `pb64_extra`, not forced to reproduce the blank reference.
+- **`examples/batch480_test.bas`** checks that a Pixels ListBox with HSCROLL+VSCROLL keeps both bits and that a VSCROLL-only ListBox loses `WS_VSCROLL`. It exits 0 on x64.
+
+Verification: batch16 full rerun **49 identical / 1 pb64_extra / 0 near / 0 diff / 0 no_pair**; PB64Basic and PB/Win 10 both compile **50/50**. No statement-coverage change (918/920 implemented, 0 documented keywords missing). `cargo fmt --check`, `clippy -D warnings` and `cargo test --release -p pbcompiler` pass; the release gates and packaged-zip verification are recorded with the release.
+
+Boundary: `0558` is a PB/Win reference defect, not a PB64 compatibility claim. The ClearType change is a capture-normalization step, not a compiler rendering change.
+
 ### v0.2.264 (2026-12-11)
 
 **Legacy close-out for the four items that were still open after batch 478. This is a runtime/codegen correction release; it does not claim that every compiler bug is fixed.**

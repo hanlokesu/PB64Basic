@@ -23151,9 +23151,15 @@ void* pb_control_add_listbox(void* parent, long id, int x, int y, int w, int h) 
        WS_VISIBLE | WS_TABSTOP | LBS_NOTIFY | LBS_SORT.  The CHW page lists
        WS_VSCROLL in the default, but the reference compiler does not add it;
        1636's empty listbox showed a fork-only vertical scrollbar. */
-    unsigned long style = 0x1 | 0x2 | 0x10000 | 0x00200000u | 0x40000000 | 0x10000000;
+    unsigned long style = 0x1 | 0x2 | 0x10000 | 0x40000000 | 0x10000000;
     unsigned long ex = 0x200;
     int pixels = parent && pb_dlg_info_is_pixels(parent);
+    /* PBWin 10 in Pixels mode strips WS_VSCROLL from the created ListBox
+       (probe: requested 0x210000 -> actual 0x50010001) and lets Windows
+       snap the height to integral text rows (275 -> 251 with CLIENTEDGE).
+       In DLU mode the original SYNCLIST keeps WS_VSCROLL and exact 225x95.
+       Keep the DLU path untouched and match the Pixels-mode reference. */
+    if (!pixels) style |= 0x00200000u;
     pb_dlu_to_px_for(parent, &x, &y, &w, &h);
     if (!pixels) {
         h -= 11;
@@ -23222,10 +23228,13 @@ void* pb_control_add_listbox_ex(void* parent, long id, void* items, long long co
     unsigned long s = style ? ((unsigned long)style | 0x1u)  /* + LBS_NOTIFY */
                             : (0x1u | 0x2u | 0x10000u | 0x00200000u);
     s |= 0x40000000u | 0x10000000u; /* WS_CHILD | WS_VISIBLE */
+    /* Pixels-mode PBWin strips WS_VSCROLL (probe 500: 0x210000 ->
+       0x50010001) and snaps 275 -> 251; DLU-mode SYNCLIST keeps it. */
+    if (pixels && !(s & 0x00100000u) /* WS_HSCROLL */) s &= ~0x00200000u;
     void* hw = CreateWindowExA(ex, "LISTBOX", "", s,
                            x, y, w, hpx, parent,
                            (void*)(long long)id, GetModuleHandleA(0), 0);
-    if (style == 0) pb_lb_mark_default(hw);
+    if (style == 0 && !pixels) pb_lb_mark_default(hw);
     if (hw) {
         SendMessageA(hw, 0x0030, (unsigned long long)(size_t)pb_dialog_font_for(parent), 1);
         /* CreateWindowExA auto-adds WS_CLIPSIBLINGS, and the listbox (without
@@ -23234,9 +23243,13 @@ void* pb_control_add_listbox_ex(void* parent, long id, void* items, long long co
            exactly (measured original SYNCLIST: style 0x50210001 with WS_VSCROLL,
            225x95).  Restore size first, then style - SetWindowLong must be
            last or the listbox undoes WS_VSCROLL again. */
-        SetWindowPos(hw, 0, x, y, w, hpx, 0x0004u | 0x0010u);
+        /* Pixels mode: PBWin lets the listbox snap to integral rows
+           (1634: 275 -> 251).  Forcing hpx after creation defeats that
+           snap; DLU mode still needs the exact SYNCLIST height. */
+        if (!pixels) SetWindowPos(hw, 0, x, y, w, hpx, 0x0004u | 0x0010u);
         pb_set_winlong(hw, -16 /* GWL_STYLE */, (long long)s);
         pb_listbox_ownerdraw_height(hw, parent);
+        if (pixels && !(s & 0x00100000u) /* WS_HSCROLL */) pb_lb_mark_default(hw);
         /* items$() full-array reference: with batch 248's DIM type-inheritance
            fix the array is [N x Ptr], each element a full 8-byte WSTRING
            pointer.  Add every item with LB_ADDSTRING (0x0180). */
@@ -23271,14 +23284,15 @@ void* pb_control_add_listbox_ex_w(void* parent, long id, void* items, long long 
     unsigned long s = style ? ((unsigned long)style | 0x1u)
                             : (0x1u | 0x2u | 0x10000u | 0x00200000u);
     s |= 0x40000000u | 0x10000000u;
+    if (pixels && !(s & 0x00100000u) /* WS_HSCROLL */) s &= ~0x00200000u;
     void* hw = CreateWindowExA(ex, "LISTBOX", "", s,
                            x, y, w, hpx, parent,
                            (void*)(long long)id, GetModuleHandleA(0), 0);
     if (hw) {
         SendMessageA(hw, 0x0030, (unsigned long long)(size_t)pb_dialog_font_for(parent), 1);
-        SetWindowPos(hw, 0, x, y, w, hpx, 0x0004u | 0x0010u);
+        if (!pixels) SetWindowPos(hw, 0, x, y, w, hpx, 0x0004u | 0x0010u);
         pb_set_winlong(hw, -16, (long long)s);
-        if (style == 0) pb_lb_mark_default(hw);
+        if (style == 0 || (pixels && !(s & 0x00100000u) /* WS_HSCROLL */)) pb_lb_mark_default(hw);
         pb_listbox_ownerdraw_height(hw, parent);
         if (count > 0 && items) {
             long long i;
@@ -26736,6 +26750,12 @@ static void pb_listbox_auto_vscroll(void* hDlg) {
         int need;
         if (!child || !IsWindow(child)) continue;
         st = GetWindowLongA(child, -16 /* GWL_STYLE */);
+        /* A ListBox that also carries WS_HSCROLL keeps its vertical
+           scrollbar in PBWin (0389: requested VSCROLL|HSCROLL stays
+           0x50310083 even though the 12 rows would fit once the horizontal
+           bar is accounted for).  Toggling VSCROLL here removed it, which
+           also let the client grow and hid the horizontal bar. */
+        if (st & 0x00100000L /* WS_HSCROLL */) continue;
         n = (long)(intptr_t)SendMessageA(child, 0x018B /* LB_GETCOUNT */, 0, 0);
         rc.left = rc.top = rc.right = rc.bottom = 0;
         GetClientRect(child, &rc);
