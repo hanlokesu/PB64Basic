@@ -5,6 +5,21 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.266 (2026-12-11)
+
+**0274 x64 inline-ASM close-out. This is a codegen correction release; it does not make arbitrary 32-bit assembly portable to x64.**
+
+- **0274 `pushad`/`popad` on x64.** The pair is a 32-bit save/restore idiom, not an instruction the block needs: LLVM already saves every register named in the inline-asm clobber list. PB64 now drops `pushad`/`popad` on both targets. On i686 this keeps the earlier ESP fix; on x64 it removes the hard `x86-only` rejection, so the sample compiles and links.
+- **Pointer aliasing already present.** `mov esi,pa` / `mov edi,pb` and every `[esi-4]` / `[esi+ecx-4]` operand are rewritten to `rsi`/`rdi`/`rcx` on x64. Equal strings return `j=0`; different strings return `j=1`.
+- **`pushfd`/`popfd` still rejected on x64.** Those instructions change architectural flags in a way the inline block cannot model; they continue to produce the explicit `x86-only` diagnostic.
+- **`examples/batch481_test.bas`** covers an equal and an unequal 0274-style comparison in one program and exits 0 on x64 and i686.
+- **Version-locked self-checks** `batch445`-`batch460`, `batch477`, `batch478` and `batch479` now assert `v0.2.266`.
+
+Verification: x64 and i686 `--compile-all` **560/0** each; x64 `--all-headless` **397 compiled / 393 ran OK / 0 failed / 4 no-exe**; `cargo fmt --check`, `clippy -D warnings` and `cargo test --release -p pbcompiler` pass; release gates and packaged-zip verification are recorded with the release. No statement-coverage change (918/920 implemented, 0 documented keywords missing).
+
+Boundary: `pushad`/`popad` are handled because they are redundant save/restore wrappers. Other 32-bit-only instructions, 32-bit address-size assumptions and `pushfd`/`popfd` are not silently translated; they still need a target-specific rewrite or a clear x64 diagnostic.
+
+
 ### v0.2.265 (2026-12-11)
 
 **Batch 16 residual close-out. This is a runtime and comparison-harness correction release; it does not claim that every compiler bug is fixed.**

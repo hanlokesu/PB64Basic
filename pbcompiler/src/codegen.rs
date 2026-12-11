@@ -14259,13 +14259,16 @@ impl Compiler {
     /// supported; callee-saved registers are assumed preserved by the user.
     fn compile_asm_block(&mut self, fb: &mut FunctionBuilder, lines: &[String]) -> PbResult<()> {
         // pushad/popad/pushfd/popfd have no 64-bit encoding.  PBWin samples
-        // such as 0274 are deliberately 32-bit assembly; give a clear
-        // target-mismatch diagnostic on x64 instead of letting clang fail
-        // with an opaque "invalid operand" error.
+        // such as 0274 are written for 32-bit assembly, but their pushad/popad
+        // pair is only a save/restore idiom: LLVM already treats every named
+        // register as clobbered and preserves live values around the block.
+        // Drop the redundant pair on both targets.  pushfd/popfd still change
+        // architectural flags in ways the block cannot model, so keep the
+        // explicit target-mismatch diagnostic for those two on x64.
         if !self.module.is_32bit() {
             for line in lines {
                 let lower = line.to_ascii_lowercase();
-                for op in ["pushad", "popad", "pushfd", "popfd"] {
+                for op in ["pushfd", "popfd"] {
                     if lower
                         .split(|c: char| !c.is_ascii_alphanumeric())
                         .any(|t| t == op)
@@ -14282,25 +14285,19 @@ impl Compiler {
                 }
             }
         }
-        // LLVM already treats every register named in the block as clobbered
-        // and saves/restores live values around the asm.  PBWin's
-        // `pushad`/`popad` are therefore redundant here, and keeping them is
-        // actively harmful: they move ESP by 32 bytes, so every `*m` operand
-        // rendered as `[esp + N]` addresses the saved-register block instead
-        // of the PB variable (0274).  Drop the pair on i686; on x64 they are
-        // rejected above because the instructions do not exist.
-        let filtered_lines: Vec<String> = if self.module.is_32bit() {
-            lines
-                .iter()
-                .filter(|line| {
-                    let t = strip_asm_comment(line).trim().to_ascii_lowercase();
-                    t != "pushad" && t != "popad"
-                })
-                .cloned()
-                .collect()
-        } else {
-            lines.to_vec()
-        };
+        // Keeping pushad/popad is actively harmful: on i686 they move ESP by
+        // 32 bytes, so every `*m` operand rendered as `[esp + N]` addresses
+        // the saved-register block instead of the PB variable (0274).  On x64
+        // they have no encoding at all, and LLVM's clobber list already saves
+        // the registers the block names.  Drop the pair on both targets.
+        let filtered_lines: Vec<String> = lines
+            .iter()
+            .filter(|line| {
+                let t = strip_asm_comment(line).trim().to_ascii_lowercase();
+                t != "pushad" && t != "popad"
+            })
+            .cloned()
+            .collect();
         let lines = filtered_lines.as_slice();
 
         #[derive(Clone)]
