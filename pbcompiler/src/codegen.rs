@@ -31509,6 +31509,20 @@ impl Compiler {
                     match inner_arg {
                         Expr::Variable(vn) => {
                             let norm = normalize_name(vn);
+                            // PBWin accepts a bare zero-argument FUNCTION as a
+                            // BYREF ASCIIZ argument (`RegOpenKeyEx(..., hwBios, ...)`).
+                            // compile_expr already resolves that form, but this
+                            // branch used to call ensure_variable_ptr first and
+                            // reported "Missing declaration" (GH discussion #12).
+                            if self.symbols.lookup(&norm).is_none() {
+                                if let Some(info) = self.functions.get(&norm).cloned() {
+                                    if info.params.is_empty() && info.ret_type != IrType::Void {
+                                        let val = self.compile_expr(fb, inner_arg)?;
+                                        compiled.push(val);
+                                        continue;
+                                    }
+                                }
+                            }
                             let ptr_name = self.ensure_variable_ptr(fb, &norm, vn)?;
                             let pb_ty = self
                                 .expr_pb_type(&Expr::Variable(vn.clone()))
@@ -31818,6 +31832,23 @@ impl Compiler {
                                 continue;
                             }
                             let norm = normalize_name(vname);
+                            // Bare zero-argument FUNCTION result passed to a
+                            // BYREF STRING parameter: materialise the result in
+                            // a temporary slot and pass that slot's address.
+                            // PBWin accepts `Foo(hwBios)`; without this guard
+                            // the parser reported "Missing declaration" instead
+                            // of treating it as a call (GH discussion #12).
+                            if self.symbols.lookup(&norm).is_none() {
+                                if let Some(info) = self.functions.get(&norm).cloned() {
+                                    if info.params.is_empty() && info.ret_type != IrType::Void {
+                                        let val = self.compile_expr(fb, inner_arg)?;
+                                        let tmp = fb.alloca(&IrType::Ptr);
+                                        fb.store(&val, &tmp);
+                                        compiled.push(tmp);
+                                        continue;
+                                    }
+                                }
+                            }
                             let ptr_name = self.ensure_variable_ptr(fb, &norm, vname)?;
                             compiled.push(Val::new(ptr_name, IrType::Ptr));
                         }
