@@ -2979,6 +2979,12 @@ impl Compiler {
             // custom-draw colours were written past the structure.
             "DWITEMSPEC",
             "LITEMLPARAM",
+            // EDITSTREAM.dwCookie is DWORD_PTR in the SDK.  RichEdit.inc
+            // declares it DWORD, so the x64 layout put pfnCallback at +8
+            // instead of +16 and riched20 called a garbage pointer in 0612
+            // (0xC0000409).  dwCookie is the conventional DWORD_PTR cookie
+            // name across the Win32 callback APIs.
+            "DWCOOKIE",
             // WinGDI.inc declares BITMAP.bmBits AS DWORD with a `' LPVOID`
             // comment.  On x64 the SDK BITMAP is 32 bytes with bmBits at +24;
             // leaving it 4 bytes made SIZEOF(BITMAP)=24 so GetObjectA returned
@@ -10789,7 +10795,10 @@ impl Compiler {
         // reuse that packing on x64 would put iItem@4/pszText@12 and comctl32
         // then reads a misaligned pointer and faults inside CBEM_INSERTITEM.
         let mut struct_align = td.align;
-        if !self.module.is_32bit() && struct_align == 1 && self.type_needs_win64_native(td) {
+        if !self.module.is_32bit()
+            && (struct_align == 1 || name == "EDITSTREAM")
+            && self.type_needs_win64_native(td)
+        {
             struct_align = 0; // NATIVE: each field uses its natural boundary
         }
         let is_fill = td.fill;
@@ -11872,6 +11881,19 @@ impl Compiler {
             "BEGINPAINT",
             "GETDC",
             "GETWINDOWDC",
+            // WGL context handles are pointer-sized on x64 even though gl.inc
+            // declares the functions AS DWORD.  Truncating them makes the
+            // second OpenGL dialog's wglMakeCurrent/SwapBuffers fail (1207,
+            // 1211).
+            "WGLCREATECONTEXT",
+            "WGLCREATELAYERCONTEXT",
+            // GLU objects are heap pointers returned through a DWORD
+            // declaration in glu.inc.  Truncating gluNewQuadric made
+            // gluQuadricNormals dereference an invalid pointer (1211).
+            "GLUNEWQUADRIC",
+            "GLUNEWTESS",
+            "GLUNEWNURBSRENDERER",
+            "GLUNEWNURBSTESSELLATOR",
             "CREATEDC",
             "CREATECOMPATIBLEDC",
             "CREATECOMPATIBLEBITMAP",
@@ -17171,11 +17193,28 @@ impl Compiler {
         }
         collect_dims(body, &elem_types, &mut max_total, self);
 
+        let mut dynamic_names: HashSet<String> = HashSet::new();
+
+        // A REDIM-backed array whose maximum size is large must not be lowered
+        // to a stack alloca plus a giant `zeroinitializer` store.  Besides
+        // risking a stack overflow at run time (0849: `REDIM xFolders(50000)
+        // AS STRING` = 400 KB), the 50k-element aggregate store makes LLVM's
+        // InstCombine loop indefinitely on the generated IR.  Route such
+        // arrays through the existing heap-backed descriptor path, exactly as
+        // REDIMs with runtime bounds already are.
+        const REDIM_STACK_MAX_BYTES: usize = 64 * 1024;
+        for (name, (pb_type, total)) in &max_total {
+            let elem_size = self.array_elem_size_arch(&Self::array_elem_ir(pb_type));
+            let bytes = elem_size.max(0) as usize * total;
+            if bytes > REDIM_STACK_MAX_BYTES {
+                let _ = dynamic_names.insert(name.clone());
+            }
+        }
+
         // Pass 3: arrays targeted by ARRAY REDIM INCR/DECR need a heap-backed
         // descriptor.  The runtime descriptor owns the data pointer and live
         // count; element access loads the data pointer afresh, so a realloc
         // never leaves codegen GEP'ing a stale stack block.
-        let mut dynamic_names: HashSet<String> = HashSet::new();
         fn collect_dynamic_names(
             stmts: &[Statement],
             set: &mut HashSet<String>,
@@ -17780,9 +17819,25 @@ impl Compiler {
                 .lookup_array(&name)
                 .map(|a| a.dynamic)
                 .unwrap_or(false);
+            // A large static max-size buffer created by prescan (or by an
+            // earlier DIM) must be migrated to the heap descriptor here.
+            // Otherwise 0849 keeps `alloca [50001 x ptr]` + a 400 KB
+            // zeroinitializer, which overflows the stack at run time and makes
+            // LLVM InstCombine loop on the aggregate store.
+            let large_static = self
+                .symbols
+                .lookup_array(&name)
+                .map(|a| {
+                    !a.dynamic
+                        && a.total_elements > 0
+                        && self.array_elem_size_arch(&a.elem_ir_type).max(0) as usize
+                            * a.total_elements
+                            > 64 * 1024
+                })
+                .unwrap_or(false);
             let pending_global =
                 dim.scope == DimScope::Global && self.pending_global_arrays.contains_key(&name);
-            if (runtime_bound || self.call_arg_array_names.contains(&name))
+            if (runtime_bound || self.call_arg_array_names.contains(&name) || large_static)
                 && !already_dynamic
                 && !pending_global
             {
@@ -18060,11 +18115,11 @@ impl Compiler {
             // `store [200000 x ptr] zeroinitializer`, which crashes LLVM 19
             // instruction selection at `-O0/-O2`.  It would also overflow or
             // nearly exhaust the default 1 MB Windows stack at run time.
-            // Heap-back by element count as well as byte size, because the
-            // i686 pointer array stays below 1 MB yet still triggers the
-            // aggregate-store crash.  Keep the normal descriptor metadata so
-            // indexing / UBOUND / ARRAY SORT all follow the dynamic path.
-            if total > 65_536 || total.saturating_mul(elem_size) > 1_048_576 {
+            // 0849 (`REDIM xFolders(50000) AS STRING`, 400 KB) is the same
+            // class: LLVM 22 InstCombine loops forever on the 50,001-element
+            // aggregate store.  Heap-back by byte size at 64 KB, and keep the
+            // element-count guard for i686 arrays whose bytes stay below that.
+            if total > 65_536 || total.saturating_mul(elem_size) > 64 * 1024 {
                 let slot = fb.alloca(&IrType::Ptr);
                 let desc = fb.call(
                     &IrType::Ptr,

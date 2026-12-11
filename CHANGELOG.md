@@ -5,6 +5,24 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.267 (2026-12-12)
+
+**Batch 17 Gary Beene corpus. This is a codegen/runtime correction release; it does not make every 32-bit sample x64-portable.**
+
+- **0849 large `REDIM` hang.** A `REDIM x(50001) AS STRING` was emitted as a 400 KB `alloca` plus an aggregate zero store. LLVM 22 InstCombine spun on that store and the compiler never returned. Arrays above **64 KB** are now allocated through the heap descriptor (`pb_dynamic_array_new`); the same sample compiles in 1.4 s.
+- **0177 `CALL DWORD ... USING BYVAL`.** The `USING proto(args)` parser only accepted positional expressions and rejected `BYVAL`. It now consumes `BYVAL`/`BYREF` and wraps the argument in `Expr::ByvalOverride`; `0177` builds and renders identically on x64.
+- **0612 `EDITSTREAM` x64 layout.** `dwCookie` is `DWORD_PTR` in the SDK but `DWORD` in the PBWin header. It is now pointer-wide and the type uses native alignment: `{i64, i32, pad4, i64}` (24 bytes) on x64 instead of `{i32, i32, i64}`. The sample still cannot run on x64 because its source stores `StrPtr` values in a `DWORD` array; that is an x86-only source ABI, not a remaining compiler-layout bug.
+- **1207 OpenGL second dialog.** `wglCreateContext` returns a pointer-sized `HGLRC`, but `gl.inc` declares it `AS DWORD`; the x64 return was truncated. `WGLCREATECONTEXT` / `WGLCREATELAYERCONTEXT` now return pointers. Both dialogs draw the red triangle; remaining difference is 0.03% OpenGL edge antialiasing.
+- **1211 OpenGL quadric.** `gluNewQuadric` also returns a pointer through a `DWORD` declaration and is now widened. The unmodified sample still stores that pointer in `quadratic AS DWORD`, so it remains an x86-only source ABI; changing the declaration to `DWORD PTR` makes it run.
+- **`examples/batch482_test.bas`** allocates a 70,001-element string array on the heap and exits 0 on x64 and i686.
+
+Batch 17 semantic result: **37 identical / 4 near / 1 diff / 8 no_pair**, both compilers **50/50**. Near: `0820` 0.237%, `1207` 0.030%, `0208` 1.413% (themed button border), `0387` 0.010%. Diff: `0902` 4.385% (`PlgBlt` from a bitmap DC still leaves the graphic control blank). The eight `no_pair` cases are documented as source-ABI, missing-DLL, full-screen capture or taskbar-environment limits, not hidden passes.
+
+Verification: x64 and i686 `--compile-all` **561/0** each. The x64 first pass reported 559/2 because the concurrent i686 pass rebuilt the shared `batch277` SLLs for 32-bit; both affected hosts rebuilt cleanly (`rc=0`) and the final x64 count is 561/0. x64 `--all-headless` **398 compiled / 394 ran OK / 0 failed / 4 no-exe**; `cargo fmt --check`, `clippy -D warnings` and `cargo test --release -p pbcompiler` pass; the 17 release gates and packaged-zip verification are recorded with the release. No statement-coverage change (918/920 implemented, 0 documented keywords missing).
+
+Boundary: this release fixes the compiler-side causes it can prove. `0612` and `1211` still need `DWORD PTR` source changes, `0902` remains a real x64 `PlgBlt` rendering gap, and `0275` is 32-bit inline assembly that cannot be made portable automatically.
+
+
 ### v0.2.266 (2026-12-11)
 
 **0274 x64 inline-ASM close-out. This is a codegen correction release; it does not make arbitrary 32-bit assembly portable to x64.**

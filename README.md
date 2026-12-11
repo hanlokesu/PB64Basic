@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 481 (v0.2.266). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 482 (v0.2.267). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 482 (v0.2.267): batch17 Gary Beene corpus - 50/50 compile on both compilers; 37 identical / 4 near / 1 diff / 8 no_pair. Fixed a 0849 REDIM hang (arrays >64 KB now heap descriptors), 0177 `CALL DWORD ... USING BYVAL` parsing, 0612 `EDITSTREAM` x64 layout, and pointer-sized WGL/GLU returns (1207 renders at 0.030%). Remaining diff 0902 (`PlgBlt` blank); 0612/1211/0275 are x86-only source ABI. x64/i686 --compile-all 561/0 (the x64 first pass saw 559/2 because the concurrent i686 run rebuilt the shared batch277 SLLs for 32-bit; both hosts rebuilt cleanly afterwards); x64 headless 398 compiled / 394 ran / 0 failed / 4 no-exe.
 > batch 481 (v0.2.266): 0274 x64 inline ASM close-out - pushad/popad dropped on both targets because LLVM preserves named clobbers; x64 pointer aliases already rewrite esi/edi and [esi-4] operands to rsi/rdi/rcx. Equal j=0, unequal j=1; batch481 self-check exits 0 on both targets. x64/i686 --compile-all 560/0; x64 headless 397 compiled / 393 ran / 0 failed / 4 no-exe.
 > batch 480 (v0.2.265): batch16 residual close-out - 1634 ListBox Pixels height/scrollbar fixed, 0389 HScroll regression fixed, 1124 ClearType capture made deterministic, 0558 classified as PB64 extra because the PB/Win reference is genuinely blank. Semantic: 49 identical / 1 pb64_extra / 0 near / 0 diff / 0 no-pair; both compilers 50/50.
 > batch 479 (v0.2.264): legacy close-out - 0903 flat ARC identical (0 px), 0274 i686 pushad/popad ESP-shift fixed (x64 target-mismatch diagnostic), 1250 x64 COM/ATL 8 s survival, CoTaskMemFree AS ANY scalar pointer 20k loop exit 0. x64/i686 --compile-all 557/0; x64 headless 395 compiled / 391 ran / 0 failed / 4 no-exe.
@@ -1326,19 +1327,21 @@ endorsed by the PowerBASIC company.
 
 ## Changelog
 
-### v0.2.266 (2026-12-11)
+### v0.2.267 (2026-12-12)
 
-**0274 x64 inline-ASM close-out. This is a codegen correction release; it does not make arbitrary 32-bit assembly portable to x64.**
+**Batch 17 Gary Beene corpus. This is a codegen/runtime correction release; it does not make every 32-bit sample x64-portable.**
 
-- **0274 `pushad`/`popad` on x64.** The pair is a 32-bit save/restore idiom, not an instruction the block needs: LLVM already saves every register named in the inline-asm clobber list. PB64 now drops `pushad`/`popad` on both targets. On i686 this keeps the earlier ESP fix; on x64 it removes the hard `x86-only` rejection, so the sample compiles and links.
-- **Pointer aliasing already present.** `mov esi,pa` / `mov edi,pb` and every `[esi-4]` / `[esi+ecx-4]` operand are rewritten to `rsi`/`rdi`/`rcx` on x64. Equal strings return `j=0`; different strings return `j=1`.
-- **`pushfd`/`popfd` still rejected on x64.** Those instructions change architectural flags in a way the inline block cannot model; they continue to produce the explicit `x86-only` diagnostic.
-- **`examples/batch481_test.bas`** covers an equal and an unequal 0274-style comparison in one program and exits 0 on x64 and i686.
-- **Version-locked self-checks** `batch445`-`batch460`, `batch477`, `batch478` and `batch479` now assert `v0.2.266`.
+- **0849 large `REDIM` hang.** A `REDIM x(50001) AS STRING` was emitted as a 400 KB `alloca` plus an aggregate zero store. LLVM 22 InstCombine spun on that store and the compiler never returned. Arrays above **64 KB** are now allocated through the heap descriptor (`pb_dynamic_array_new`); the same sample compiles in 1.4 s.
+- **0177 `CALL DWORD ... USING BYVAL`.** The `USING proto(args)` parser only accepted positional expressions and rejected `BYVAL`. It now consumes `BYVAL`/`BYREF` and wraps the argument in `Expr::ByvalOverride`; `0177` builds and renders identically on x64.
+- **0612 `EDITSTREAM` x64 layout.** `dwCookie` is `DWORD_PTR` in the SDK but `DWORD` in the PBWin header. It is now pointer-wide and the type uses native alignment: `{i64, i32, pad4, i64}` (24 bytes) on x64 instead of `{i32, i32, i64}`. The sample still cannot run on x64 because its source stores `StrPtr` values in a `DWORD` array; that is an x86-only source ABI, not a remaining compiler-layout bug.
+- **1207 OpenGL second dialog.** `wglCreateContext` returns a pointer-sized `HGLRC`, but `gl.inc` declares it `AS DWORD`; the x64 return was truncated. `WGLCREATECONTEXT` / `WGLCREATELAYERCONTEXT` now return pointers. Both dialogs draw the red triangle; remaining difference is 0.03% OpenGL edge antialiasing.
+- **1211 OpenGL quadric.** `gluNewQuadric` also returns a pointer through a `DWORD` declaration and is now widened. The unmodified sample still stores that pointer in `quadratic AS DWORD`, so it remains an x86-only source ABI; changing the declaration to `DWORD PTR` makes it run.
+- **`examples/batch482_test.bas`** allocates a 70,001-element string array on the heap and exits 0 on x64 and i686.
 
-Verification: x64 and i686 `--compile-all` **560/0** each; x64 `--all-headless` **397 compiled / 393 ran OK / 0 failed / 4 no-exe**; `cargo fmt --check`, `clippy -D warnings` and `cargo test --release -p pbcompiler` pass; release gates and packaged-zip verification are recorded with the release. No statement-coverage change (918/920 implemented, 0 documented keywords missing).
+Batch 17 semantic result: **37 identical / 4 near / 1 diff / 8 no_pair**, both compilers **50/50**. Near: `0820` 0.237%, `1207` 0.030%, `0208` 1.413% (themed button border), `0387` 0.010%. Diff: `0902` 4.385% (`PlgBlt` from a bitmap DC still leaves the graphic control blank). The eight `no_pair` cases are documented as source-ABI, missing-DLL, full-screen capture or taskbar-environment limits, not hidden passes.
 
-Boundary: `pushad`/`popad` are handled because they are redundant save/restore wrappers. Other 32-bit-only instructions, 32-bit address-size assumptions and `pushfd`/`popfd` are not silently translated; they still need a target-specific rewrite or a clear x64 diagnostic.
+Verification: x64 and i686 `--compile-all` **561/0** each; x64 `--all-headless` **398 compiled / 394 ran OK / 0 failed / 4 no-exe**; `cargo fmt --check`, `clippy -D warnings` and `cargo test --release -p pbcompiler` pass; the 17 release gates and packaged-zip verification are recorded with the release. No statement-coverage change (918/920 implemented, 0 documented keywords missing).
 
+Boundary: this release fixes the compiler-side causes it can prove. `0612` and `1211` still need `DWORD PTR` source changes, `0902` remains a real x64 `PlgBlt` rendering gap, and `0275` is 32-bit inline assembly that cannot be made portable automatically.
 
 The current release is listed here. The complete history is in [CHANGELOG.md](CHANGELOG.md).

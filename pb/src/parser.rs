@@ -17915,7 +17915,18 @@ impl Parser {
                     let mut using_args: Vec<Expr> = Vec::new();
                     self.advance();
                     while !self.at_eol_or_eof() && self.peek() != &Token::RParen {
-                        using_args.push(self.parse_expression()?);
+                        // CALL DWORD ... USING proto(...) accepts the same
+                        // BYVAL/BYREF qualifiers as a normal argument list
+                        // (Gary Beene 0177: `Using Sub3( ByVal psl, ... )`).
+                        let byval = matches!(self.peek(), Token::Byval);
+                        if byval {
+                            self.advance();
+                        }
+                        let mut expr = self.parse_expression()?;
+                        if byval {
+                            expr = Expr::ByvalOverride(Box::new(expr));
+                        }
+                        using_args.push(expr);
                         if self.peek() == &Token::Comma {
                             self.advance();
                         } else {

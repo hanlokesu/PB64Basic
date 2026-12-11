@@ -115,7 +115,7 @@ NeExit:
 End Function
 
 Function PBMain() As Long
-   If Version$() <> "v0.2.266" Then Function = 2: Exit Function
+   If Version$() <> "v0.2.267" Then Function = 2: Exit Function
    If AsmEqual() <> 0 Then Function = 3: Exit Function
    If AsmNotEqual() <> 1 Then Function = 4: Exit Function
    Function = 0
