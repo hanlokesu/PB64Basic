@@ -22,7 +22,7 @@ FUNCTION PBMAIN() AS LONG
     DIM p(1 TO 3) AS SortPair
 
     fails = 0
-    IF VERSION$ <> "v0.2.267" THEN fails = fails + 1
+    IF VERSION$ <> "v0.2.268" THEN fails = fails + 1
     IF %DC_BRUSH <> 18 THEN fails = fails + 2
     IF %DC_PEN <> 19 THEN fails = fails + 4
     IF %RGB_SALMON <> &H007280FA& THEN fails = fails + 8

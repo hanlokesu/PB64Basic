@@ -5,6 +5,24 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.268 (2026-12-11)
+
+**Batch 17 residual close-out. This is a runtime/dialog correction release on the same 50 samples; it does not make the `no_pair` cases pass.**
+
+- **0902 bitmap-DC lifetime.** `pb_graphic_release_current_dc` deleted a bitmap DC that was still selected into the graphic control, so `PlgBlt` read from an invalid DC and the control stayed blank. `pb_graphic_attach` now reuses the saved bitmap/DC pair, and `pb_graphic_detach` / `pb_graphic_release_dc` release it only after the bitmap is no longer current. `GRAPHIC COPY` from a retained bitmap uses that same DC, because a bitmap cannot be selected into a second DC while it is still selected (this was caught by `batch403_graphic_udt_test`). `0902` is identical at 0.0%.
+- **0208 modeless default button.** A modeless dialog never received a default-pushbutton style. `pb_dialog_show_modeless` now applies `BS_DEFPUSHBUTTON` to the z-order first pushbutton when the template has no explicit default, and `pb_wndproc` answers `DM_GETDEFID` / `DM_SETDEFID`. `0208` is identical at 0.0%.
+- **0387 ListBox scroll range.** `WS_VSCROLL` was added without a scroll range, so the thumb sat at the wrong offset. `pb_listbox_auto_vscroll` now calls `SetScrollInfo(SB_VERT)` with `nMin=0`, `nMax=count-1`, `nPage=client/item` and the current top index. `0387` is identical at 0.0%.
+- **1207 capture harness.** The comparison job selected the same-sized `Main Screen` window instead of `OpenGL Canvas`, and DWM rounded the captured window's bottom corners. The harness now matches the expected title, moves the window to a fixed position, forces it to the foreground, and disables DWM corner rounding for the capture. Three consecutive runs are identical at 0.0%.
+- **Bitmap replacement ordering.** `GRAPHIC SET BITS` and `GRAPHIC SET SIZE` deleted the old bitmap before selecting the new one out of the DC. `pb_graphic_replace_bitmap` now selects the replacement first and deletes the old object last; `pb_gdi_bitmap_end` refuses only a bitmap that is still attached, and releases a saved non-current DC before deleting its bitmap.
+- **0146 / 0230 capture selection.** Both samples open a modeless child from `WM_INITDIALOG`. PB64 and PB/Win disagreed on which window was the active popup, so the final audit compared a 280x175 child against a 200x200 owner (`0146`) and a 200x100 owner against a 204x10 child (`0230`). The harness now pins the largest visible window for both runs. `0146` is identical at 0.0%; `0230` is `no_pair` because its upside-down layout depends on the taskbar/work-area geometry, not on compiler output.
+- **0820 reclassified, not "fixed".** PB/Win is a 32-bit process, so UAC file virtualization redirects its `C:\test` writes to `%LOCALAPPDATA%\VirtualStore\test`; that file exists at 104,857,600 B. PB64 is x64, cannot create `C:\test` without elevation, and reads 0 bytes, which is why it printed `0.00`. A `%TEMP%` control probe gives PB64 `0.15/0.14 s` and PBWin `0.11/0.11 s`, so `GET$`/`TIMER` are correct. The sample is recorded as `no_pair`, not as identical.
+
+Batch 17 final semantic result: **41 identical / 0 near / 0 diff / 9 no_pair**, both compilers **50/50**. The nine `no_pair` cases remain source-ABI, missing-DLL, UAC/timing, full-screen capture or desktop-environment limits; none is reported as a pass.
+
+Verification: x64 and i686 `--compile-all` **561/0** each; x64 `--all-headless` **398 compiled / 394 ran OK / 0 failed / 4 no-exe**; the 17 release gates and packaged-zip verification are recorded with the release. No statement-coverage change (918/920 implemented, 0 documented keywords missing).
+
+Boundary: the four repaired samples now match pixel-for-pixel in this environment. `0820` cannot be compared across 32/64-bit UAC virtualization with the original `C:\test` path, and the remaining `no_pair` cases still require source or environment changes.
+
 ### v0.2.267 (2026-12-12)
 
 **Batch 17 Gary Beene corpus. This is a codegen/runtime correction release; it does not make every 32-bit sample x64-portable.**

@@ -433,6 +433,8 @@ __declspec(dllimport) int __stdcall CloseHandle(void*);
 __declspec(dllimport) void* __stdcall SendMessageA(void*, unsigned int, uintptr_t, uintptr_t);
 __declspec(dllimport) int __stdcall PostMessageA(void*, unsigned long, uintptr_t, uintptr_t);
 __declspec(dllimport) void* __stdcall GetWindow(void* hWnd, unsigned int uCmd);
+__declspec(dllimport) int __stdcall GetDlgCtrlID(void* hWnd);
+__declspec(dllimport) long __stdcall SetWindowLongA(void* hWnd, int nIndex, long dwNewLong);
 __declspec(dllimport) int __stdcall GetClassNameA(void* hWnd, char* lpClassName, int nMaxCount);
 __declspec(dllimport) int __stdcall GetWindowRect(void* hWnd, pb_rect_t* lpRect);
 __declspec(dllimport) int __stdcall SetWindowPos(void* hWnd, void* hWndInsertAfter,
@@ -13598,6 +13600,41 @@ static unsigned long g_gr_fore = 0;
 static unsigned long g_gr_back = 0;
 static void* g_gr_dc = 0;
 static void* g_gr_dc_win = 0;   /* set when g_gr_dc came from GetDC(control) */
+/* GRAPHIC GET DC returns the bitmap target's memory DC.  PBWin keeps that DC
+   usable after the program attaches another target: 0902 obtains hBMPDC from a
+   50x50 eye bitmap, attaches a GRAPHIC control, and then passes hBMPDC to
+   PlgBlt from the control's DC.  The old release path deleted the bitmap DC on
+   the attach switch, so PlgBlt received a stale handle and the control stayed
+   blank.  Retain exactly one bitmap DC until its bitmap is replaced, the
+   graphic target is detached, or the bitmap is deleted. */
+static void* g_gr_bmp_dc = 0;
+static void* g_gr_bmp_dc_bmp = 0;
+static void* g_gr_bmp_dc_old = 0;
+static void* g_gr_bmp; /* tentative definition; initialised with the rest of the graphic state below */
+static void pb_graphic_release_saved_bmp_dc(void) {
+    if (!g_gr_bmp_dc) return;
+    if (g_gr_bmp_dc_old) SelectObject(g_gr_bmp_dc, g_gr_bmp_dc_old);
+    DeleteDC(g_gr_bmp_dc);
+    g_gr_bmp_dc = 0;
+    g_gr_bmp_dc_bmp = 0;
+    g_gr_bmp_dc_old = 0;
+}
+/* Replace the graphic target bitmap without ever deleting a bitmap that is
+   still selected into a DC.  GRAPHIC SET BITS / SET SIZE used to call
+   DeleteObject(old) before selecting the replacement, so the delete failed
+   (the old bitmap was still current) and the retained bitmap DC could keep a
+   dangling bitmap pointer. */
+static void pb_graphic_replace_bitmap(void* nb) {
+    if (!nb) return;
+    if (g_gr_bmp_dc && g_gr_bmp_dc != g_gr_dc)
+        pb_graphic_release_saved_bmp_dc();
+    void* old = g_gr_bmp;
+    if (g_gr_dc) SelectObject(g_gr_dc, nb);
+    else if (g_gr_bmp_dc) SelectObject(g_gr_bmp_dc, nb);
+    g_gr_bmp = nb;
+    if (g_gr_bmp_dc == g_gr_dc) g_gr_bmp_dc_bmp = nb;
+    if (old && old != nb) DeleteObject(old);
+}
 /* GRAPHIC ATTACH hDlg, id draws into an off-screen bitmap and then blits it
    into the control.  A STATIC/SS_OWNERDRAW control repaints its background on
    every WM_PAINT, so drawing directly on its DC (the pre-batch-397 path) was
@@ -14570,12 +14607,7 @@ int pb_graphic_set_bits(char* src) {
     void* nb = CreateDIBSection(g_gr_dc, (void*)bi, 0, &bits, NULL, 0);
     if (!nb) return 0;
     SetDIBits(g_gr_dc, nb, 0, (unsigned int)ah, src + 8, (void*)bi, 0);
-    if (g_gr_bmp) {
-        SelectObject(g_gr_dc, GetStockObject(5)); /* NULL_BRUSH: detach old bitmap */
-        DeleteObject(g_gr_bmp);
-    }
-    g_gr_bmp = nb;
-    SelectObject(g_gr_dc, g_gr_bmp);
+    pb_graphic_replace_bitmap(nb);
     return 1;
 }
 
@@ -14661,12 +14693,7 @@ int pb_graphic_set_size(int w, int h) {
     void* bits = NULL;
     void* nb = CreateDIBSection(g_gr_dc, (void*)bi, 0, &bits, NULL, 0);
     if (!nb) return 0;
-    if (g_gr_bmp) {
-        SelectObject(g_gr_dc, GetStockObject(5)); /* NULL_BRUSH: detach old bitmap */
-        DeleteObject(g_gr_bmp);
-    }
-    g_gr_bmp = nb;
-    SelectObject(g_gr_dc, g_gr_bmp);
+    pb_graphic_replace_bitmap(nb);
     /* GRAPHIC SET SIZE sizes the graphic window itself, not just the
        offscreen bitmap.  PBWin measures the result as the outer window
        rectangle (the Calendar sample asks for 700x252 and measures
@@ -15130,6 +15157,12 @@ static int pb_gr_blt_source(void* src, int sx, int sy, int w, int h, int dx, int
             ok = BitBlt(g_gr_dc, dx, dy, w, h, mem, sx, sy, 0x00CC0020);
             if (release) ReleaseDC(src, mem);
         }
+    } else if (g_gr_bmp_dc && src == g_gr_bmp_dc_bmp) {
+        /* The retained bitmap DC still has this bitmap selected.  A bitmap can
+           be selected into only one DC at a time, so creating a second memory
+           DC and selecting it there fails and BitBlt reads the default 1x1
+           bitmap.  Use the retained DC directly (batch403_graphic_udt_test). */
+        ok = BitBlt(g_gr_dc, dx, dy, w, h, g_gr_bmp_dc, sx, sy, 0x00CC0020);
     } else {
         void* mem = CreateCompatibleDC(g_gr_dc);
         unsigned char bi[40];
@@ -15860,12 +15893,24 @@ static void pb_graphic_release_current_dc(void) {
         return;
     }
     if (g_gr_dc_win) ReleaseDC(g_gr_dc_win, g_gr_dc);
-    else DeleteDC(g_gr_dc);
+    else if (g_gr_bmp) {
+        /* A bitmap target's DC is what GRAPHIC GET DC handed to the program.
+           Keep it alive across an attach switch instead of deleting a handle
+           the program may still use (0902 PlgBlt). */
+        if (g_gr_bmp_dc && g_gr_bmp_dc != g_gr_dc)
+            pb_graphic_release_saved_bmp_dc();
+        g_gr_bmp_dc = g_gr_dc;
+        g_gr_bmp_dc_bmp = g_gr_bmp;
+    } else DeleteDC(g_gr_dc);
     g_gr_dc = 0;
     g_gr_dc_win = 0;
 }
 int pb_graphic_attach(long long h) {
     pb_graphic_release_current_dc();
+    /* Drop any retained bitmap DC that belongs to a different bitmap before
+       the new target takes over. */
+    if (g_gr_bmp_dc && g_gr_bmp_dc_bmp != (void*)(intptr_t)h)
+        pb_graphic_release_saved_bmp_dc();
     g_gr_bmp = (void*)(intptr_t)h;
     g_gr_ctl_redraw = 0;
     g_gr_virtual_w = g_gr_virtual_h = 0;
@@ -15881,10 +15926,21 @@ int pb_graphic_attach(long long h) {
     g_gr_dc_win = 0;
     g_gr_last_ctl = 0;
     if (!g_gr_bmp) return 0;
+    if (g_gr_bmp_dc && g_gr_bmp_dc_bmp == g_gr_bmp) {
+        g_gr_dc = g_gr_bmp_dc;
+        g_gr_dc_win = 0;
+        if (!g_gr_font) g_gr_font = GetStockObject(12); /* SYSTEM_FONT */
+        if (g_gr_font) SelectObject(g_gr_dc, g_gr_font);
+        g_gr_page_x = 1.0; g_gr_page_y = 1.0;
+        return 1;
+    }
+    pb_graphic_release_saved_bmp_dc();
     g_gr_dc = CreateCompatibleDC(0);
     if (!g_gr_dc) return 0;
     g_gr_dc_win = 0;
-    SelectObject(g_gr_dc, g_gr_bmp);
+    g_gr_bmp_dc = g_gr_dc;
+    g_gr_bmp_dc_bmp = g_gr_bmp;
+    g_gr_bmp_dc_old = SelectObject(g_gr_dc, g_gr_bmp);
     /* PBWin gives a fresh graphic target the default GUI font.  Without a
        selected font GetTextExtentPoint32 returns 0x0, so GRAPHIC TEXT SIZE
        reported 0,0 on a bitmap target (measured 2026-11-21). */
@@ -15895,6 +15951,7 @@ int pb_graphic_attach(long long h) {
 }
 int pb_graphic_detach(void) {
     pb_graphic_release_current_dc();
+    pb_graphic_release_saved_bmp_dc();
     g_gr_bmp = 0;
     g_gr_virtual_w = g_gr_virtual_h = 0;
     g_gr_page_x = 1.0; g_gr_page_y = 1.0;
@@ -15914,6 +15971,14 @@ __declspec(dllimport) int __stdcall ReleaseDC(void* hWnd, void* hDC);
 __declspec(dllimport) int __stdcall IsWindow(void* hWnd);
 
 static void pb_graphic_release_dc(void) {
+    /* Releasing the live bitmap DC below also drops its retained alias. */
+    if (g_gr_bmp_dc && g_gr_bmp_dc != g_gr_dc)
+        pb_graphic_release_saved_bmp_dc();
+    else if (g_gr_bmp_dc == g_gr_dc) {
+        g_gr_bmp_dc = 0;
+        g_gr_bmp_dc_bmp = 0;
+        g_gr_bmp_dc_old = 0;
+    }
     if (g_gr_ctl_hwnd && g_gr_old_proc) {
         pb_set_winlong(g_gr_ctl_hwnd, -4 /* GWLP_WNDPROC */,
                        (long long)(size_t)g_gr_old_proc);
@@ -19250,7 +19315,17 @@ long long pb_gdi_bitmap_new(int w, int h) {
 }
 int pb_gdi_bitmap_end(long long h) {
     void* target = (void*)(intptr_t)(h == -1 ? g_last_bmp : h);
-    int ok = target ? DeleteObject(target) : 0;
+    if (!target) return 0;
+    /* A bitmap still selected into a DC cannot be deleted: DeleteObject fails
+       and the handle is left dangling for the retained graphic DC.  If the
+       retained DC is not the current target, release that DC first so the
+       bitmap can be deleted; a bitmap that is currently attached stays. */
+    if (target == g_gr_bmp) return 0;
+    if (g_gr_bmp_dc && target == g_gr_bmp_dc_bmp) {
+        if (g_gr_bmp_dc == g_gr_dc) return 0;
+        pb_graphic_release_saved_bmp_dc();
+    }
+    int ok = DeleteObject(target);
     if (target == (void*)(intptr_t)g_last_bmp) g_last_bmp = 0;
     return ok ? 1 : 0;
 }
@@ -20575,6 +20650,9 @@ static void pb_lv_paint_top_bands(void* hWnd, void* dc) {
     }
 }
 
+static void pb_default_id_set(void* hDlg, long id);
+static long pb_default_id_get(void* hDlg);
+
 #if defined(_WIN64)
 static long long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned long long wParam, unsigned long long lParam) {
     PB_CSLOG("CS WNDPROC msg=%x hwnd=%p wp=%p lp=%p cb=%p", Msg, hWnd, (void*)(size_t)wParam, (void*)(size_t)lParam, pb_dialog_cb);
@@ -20607,6 +20685,35 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
     }
     if (Msg == 0x0031) /* WM_GETFONT */ {
         return (long long)(size_t)pb_font_get(hWnd);
+    }
+    if (Msg == 0x0400) /* DM_GETDEFID */ {
+        long id = pb_default_id_get(hWnd);
+        return id ? (long long)(0x534B0000u | ((unsigned long)id & 0xFFFFu)) : 0;
+    }
+    if (Msg == 0x0402) /* DM_SETDEFID */ {
+        long old = pb_default_id_get(hWnd);
+        void* b;
+        long st;
+        if (old) {
+            b = GetDlgItem(hWnd, (int)old);
+            if (b) {
+                st = GetWindowLongA(b, -16);
+                SetWindowLongA(b, -16, st & ~1L);
+                InvalidateRect(b, 0, 1);
+            }
+        }
+        if (wParam) {
+            b = GetDlgItem(hWnd, (int)(wParam & 0xFFFF));
+            if (b) {
+                st = GetWindowLongA(b, -16);
+                SetWindowLongA(b, -16, st | 1L);
+                InvalidateRect(b, 0, 1);
+                pb_default_id_set(hWnd, (long)(wParam & 0xFFFF));
+            }
+        } else {
+            pb_default_id_set(hWnd, 0);
+        }
+        return 0;
     }
     if (Msg == 0x0006 /* WM_ACTIVATE */) {
         unsigned int wa = (unsigned int)(wParam & 0xFFFFu);
@@ -24270,8 +24377,43 @@ long long pb_window_set_long(void* h, int idx, long long newval) {
 void pb_dialog_enable(void* hDlg, int on) { EnableWindow(hDlg, on); }
 
 /* --- DIALOG HIDE / NORMALIZE / MINIMIZE / MAXIMIZE / SHOW MODELESS --- */
+/* PBWin gives the first button of a MODELESS dialog the default-pushbutton
+   frame; its MODAL dialogs (0091, 0208 Dialog3) do not.  A custom
+   PBWIN_DLG_CLASS has no DefDlgProc to do that, so mark the button here by
+   setting BS_DEFPUSHBUTTON.  An explicit %BS_DEFAULT always wins. */
+static int g_pb_show_modeless = 0;
+
+static void pb_dialog_modeless_default(void* hDlg) {
+    void* c;
+    char cls[32];
+    long st;
+    for (c = GetWindow(hDlg, 5 /* GW_CHILD */); c; c = GetWindow(c, 2 /* GW_HWNDNEXT */)) {
+        if (GetClassNameA(c, cls, (int)sizeof(cls)) <= 0) continue;
+        if (strcmp(cls, "Button") != 0) continue;
+        st = GetWindowLongA(c, -16);
+        if (st & 1L /* BS_DEFPUSHBUTTON */) {
+            pb_default_id_set(hDlg, GetDlgCtrlID(c));
+            return;
+        }
+    }
+    for (c = GetWindow(hDlg, 5 /* GW_CHILD */); c; c = GetWindow(c, 2 /* GW_HWNDNEXT */)) {
+        if (GetClassNameA(c, cls, (int)sizeof(cls)) <= 0) continue;
+        if (strcmp(cls, "Button") != 0) continue;
+        st = GetWindowLongA(c, -16);
+        if ((st & 0x0FL) == 0L /* BS_PUSHBUTTON */) {
+            SetWindowLongA(c, -16, st | 1L);
+            pb_default_id_set(hDlg, GetDlgCtrlID(c));
+            InvalidateRect(c, 0, 1);
+            return;
+        }
+    }
+}
+
 void pb_dialog_show(void* hDlg, int cmd) {
-    if (cmd == 5) pb_dispatch_init(hDlg);   /* SW_SHOW: WM_INITDIALOG once */
+    if (cmd == 5) {
+        pb_dispatch_init(hDlg);   /* SW_SHOW: WM_INITDIALOG once */
+        if (g_pb_show_modeless) pb_dialog_modeless_default(hDlg);
+    }
     ShowWindow(hDlg, cmd);
     if (cmd == 5 && hDlg) {
         void* cur = GetFocus();
@@ -24282,6 +24424,12 @@ void pb_dialog_show(void* hDlg, int cmd) {
             SetFocus(hDlg);
         if (target) pb_lastfocus_set(hDlg, target);
     }
+}
+
+void pb_dialog_show_modeless(void* hDlg, int cmd) {
+    g_pb_show_modeless = 1;
+    pb_dialog_show(hDlg, cmd);
+    g_pb_show_modeless = 0;
 }
 
 /* --- DIALOG REDRAW hDlg ---------------------------------------------
@@ -26768,6 +26916,24 @@ static void pb_listbox_auto_vscroll(void* hDlg) {
                 SetWindowPos(child, 0, 0, 0, 0, 0,
                              0x0001u | 0x0002u | 0x0004u | 0x0020u /* NOSIZE|NOMOVE|NOZORDER|FRAMECHANGED */);
                 InvalidateRect(child, 0, 1);
+            }
+            /* WM_SETFONT (or a late SetWindowLong) can leave a ListBox with
+               WS_VSCROLL but no internal scroll range; GetScrollInfo then
+               fails and the themed thumb falls back to its 15px minimum
+               (0387: 6 AA pixels on the thumb's top edge).  Publish the
+               range that PBWin reports: items 0..n-1, one page of visible
+               rows, current top index. */
+            {
+                PB_SCROLLINFO si;
+                memset(&si, 0, sizeof(si));
+                si.cbSize = (unsigned int)sizeof(si);
+                si.fMask = PB_SIF_RANGE | PB_SIF_PAGE | PB_SIF_POS;
+                si.nMin = 0;
+                si.nMax = (int)(n - 1);
+                si.nPage = (unsigned int)(rc.bottom / ih);
+                if (si.nPage == 0) si.nPage = 1;
+                si.nPos = (int)(intptr_t)SendMessageA(child, 0x018E /* LB_GETTOPINDEX */, 0, 0);
+                SetScrollInfo(child, 1 /* SB_VERT */, &si, 1);
             }
         } else if (st & 0x00200000L) {
             pb_set_winlong(child, -16, (long long)(st & ~0x00200000L));

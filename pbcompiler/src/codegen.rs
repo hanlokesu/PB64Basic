@@ -7371,6 +7371,12 @@ impl Compiler {
             false,
         );
         self.module.declare_function(
+            "pb_dialog_show_modeless",
+            &IrType::Void,
+            &[IrType::Ptr, IrType::I32],
+            false,
+        );
+        self.module.declare_function(
             "pb_dialog_stabilize",
             &IrType::Void,
             &[IrType::Ptr, IrType::I32],
@@ -27307,7 +27313,7 @@ impl Compiler {
                             self.note_reference(&upper, &fi);
                             let fn_ptr = Val::new(format!("@{}", fi.ir_name), IrType::Ptr);
                             fb.call_void("pb_register_dialog_cb_for", &[hd_ptr.clone(), fn_ptr]);
-                            fb.call_void("pb_dialog_show", &[hd_ptr, fb.const_i32(5)]);
+                            fb.call_void("pb_dialog_show_modeless", &[hd_ptr, fb.const_i32(5)]);
                         } else {
                             return Err(pb::error::PbError::parser(
                                 format!(
@@ -27360,7 +27366,10 @@ impl Compiler {
                             self.note_reference(&upper, &fi);
                             let fn_ptr = Val::new(format!("@{}", fi.ir_name), IrType::Ptr);
                             fb.call_void("pb_register_dialog_cb_for", &[hd_ptr.clone(), fn_ptr]);
-                            fb.call_void("pb_dialog_show", &[hd_ptr.clone(), fb.const_i32(5)]);
+                            fb.call_void(
+                                "pb_dialog_show_modeless",
+                                &[hd_ptr.clone(), fb.const_i32(5)],
+                            );
                             if let Some((ptr, ty, _pty)) = self.lvalue_ptr(fb, &call.args[2]) {
                                 let width = if ty == IrType::I64 { 8 } else { 4 };
                                 fb.call_void(
@@ -27413,7 +27422,10 @@ impl Compiler {
                         "pb_register_dialog_cb_for",
                         &[hd_ptr.clone(), fb.const_null_ptr()],
                     );
-                    fb.call_void("pb_dialog_show", &[hd_ptr.clone(), fb.const_i32(5)]);
+                    fb.call_void(
+                        "pb_dialog_show_modeless",
+                        &[hd_ptr.clone(), fb.const_i32(5)],
+                    );
                     if let Some((ptr, ty, _pty)) = self.lvalue_ptr(fb, &call.args[1]) {
                         let width = if ty == IrType::I64 { 8 } else { 4 };
                         fb.call_void(
@@ -27441,7 +27453,7 @@ impl Compiler {
                     );
                     let cmd = self.compile_expr(fb, &call.args[1])?;
                     let cmd32 = self.to_i32(fb, &cmd);
-                    fb.call_void("pb_dialog_show", &[hd_ptr, cmd32]);
+                    fb.call_void("pb_dialog_show_modeless", &[hd_ptr, cmd32]);
                 }
                 return Ok(());
             }
