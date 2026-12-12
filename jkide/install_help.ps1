@@ -10,6 +10,23 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+# A caller whose PSModulePath points at PowerShell 7 modules (an agent harness, a
+# patched PATH, a portable pwsh) leaves Windows PowerShell 5.1 unable to resolve
+# Get-FileHash, and then every hash check below throws and the whole help install
+# is skipped with only a WARN in setup's log.  Put the system module folder first
+# and keep a .NET fallback so the script works with any module path.
+$sysMods = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
+if ($env:PSModulePath -notlike "*$sysMods*") { $env:PSModulePath = "$sysMods;$env:PSModulePath" }
+function Get-Sha256([string]$Path) {
+    if (Get-Command Get-FileHash -ErrorAction SilentlyContinue) {
+        return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+    }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $fs = [System.IO.File]::OpenRead($Path)
+    try { return ([BitConverter]::ToString($sha.ComputeHash($fs)) -replace '-', '') }
+    finally { $fs.Dispose(); $sha.Dispose() }
+}
+
 $JkIdeDir = (Resolve-Path -LiteralPath $JkIdeDir).Path.TrimEnd('\')
 $SourceDir = (Resolve-Path -LiteralPath $SourceDir).Path.TrimEnd('\')
 
@@ -52,7 +69,7 @@ Backup-Once (Join-Path $JkIdeDir 'PB.chw') (Join-Path $JkIdeDir 'PB.chw.pbwin-ba
 # A file byte-identical to the bundled PB64Basic.chm is never accepted as the
 # original: older installs of this script copied the fork CHM over PB.chm, and a
 # second run would otherwise "restore" that copy as PBWin help.
-$srcChmHash = (Get-FileHash -LiteralPath $srcChm -Algorithm SHA256).Hash
+$srcChmHash = (Get-Sha256 $srcChm)
 # The current bundled fork and the older 1,563,021-byte fork are both NOT
 # original PBWin help.  The genuine PBWin 10 CHM is 3,266,724 bytes.  Accept
 # only a known official hash, the installed PBWin 10 copy, or an unknown file
@@ -61,11 +78,11 @@ $oldForkChmHash = '11A9ABAFFF1BA58DD4893850B80E7C372E85607550F98EAB542AC4CAA156F
 $officialHashes = @('91B8E319704CC5AE9E98F1602DF8D45A9639CE84BD5DBD3F931B46AA9B8A148B')
 $installedOfficial = 'C:\PBWin10\bin\PBWin.chm'
 if (Test-Path -LiteralPath $installedOfficial) {
-    $officialHashes += (Get-FileHash -LiteralPath $installedOfficial -Algorithm SHA256).Hash
+    $officialHashes += (Get-Sha256 $installedOfficial)
 }
 function Test-OriginalPbChm([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $false }
-    $h = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+    $h = (Get-Sha256 $Path)
     if ($h -eq $srcChmHash -or $h -eq $oldForkChmHash) { return $false }
     if ($h -in $officialHashes) { return $true }
     return ((Get-Item -LiteralPath $Path).Length -ge 2000000)
@@ -103,7 +120,7 @@ if ($origChm) {
 # word under the caret into an exact help topic.
 $destChm = Join-Path $JkIdeDir 'PB64Basic.chm'
 $chmChanged = (-not (Test-Path -LiteralPath $destChm)) -or `
-    ((Get-FileHash -LiteralPath $destChm -Algorithm SHA256).Hash -ne $srcChmHash)
+    ((Get-Sha256 $destChm) -ne $srcChmHash)
 Copy-Item -LiteralPath $srcChm -Destination $destChm -Force
 Copy-Item -LiteralPath $srcChw -Destination (Join-Path $JkIdeDir 'PB64Basic.chw') -Force
 Copy-Item -LiteralPath $srcMap -Destination (Join-Path $JkIdeDir 'PB64Basic.map') -Force

@@ -531,7 +531,7 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 485 (v0.2.274). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 485 (v0.2.275). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
 > batch 485 (v0.2.274): packaging-only follow-up - no Rust source changed and statement coverage is unchanged. A clean v0.2.273 install compiled all 561 examples but the run layer went red on 21 of 395, because 21 fixtures (batch445-batch460, batch477, batch478, batch479, batch481, batch482) asserted `IF VERSION$() <> "v0.2.269"` - an equality pin that is false on every later build. They now assert a floor instead, `LEFT$(VERSION$(), 5) <> "v0.2." OR VAL(MID$(VERSION$(), 6)) < 269`, which stays green on this and later releases and still fails an older compiler; `examples/batch485_test.bas` pins the predicate itself (running build passes, v0.2.999 passes, v0.2.100 fails, v0.3.001 rejected). `release.py` gained the `exverpin` gate, which scans `examples/*.bas` for `VERSION$() <> "vX.Y.Z"` pins and blocks the release, so the defect cannot ship again. Verified on the packaged zip in a scratch folder: `--compile-all` 561/561, `--all-headless` 395 run ok / 0 run fail / 4 no-exe (the batch277 dll/sll samples, batch297_pblibmain_test, batch401_export - all expected). `0274` (x86-only on x64) and `0820` (`no_pair`) unchanged.
 > batch 484 (v0.2.273): batch18 Gary Beene corpus - 50 previously unused samples, 50/50 compile on both compilers, semantic 40 identical / 4 near / 1 diff / 5 no-window (the diff is 1064's oscilloscope one timer tick apart; 0439's 2.2% is a PrintWindow capture limitation, a real screen grab shows the child toolbar in place). Five real defects fixed. (1) A statement-level call with a `TO` result target (`SendMessage hRE, %EM_LineIndex, i, 0 To P.cpmin`, sample 0858) raised "Unexpected token after arguments: To"; the parser now parses the target for both the bare and the parenthesised call forms and emits the assignment. (2) A GRAPHIC control on a virtual canvas rebuilt its scrollbars only when the bitmap grew, so a later WM_SIZE left the scroll range stale (0368 now identical). (3) A user `%equate` that aliases a compiler built-in equate (`%Blocked = %Blue`) was folded to 0 because the preprocessor only looked in its own table; the 786-entry built-in table moved to `pb/src/builtin_equates.rs` and the preprocessor now falls back to it (1014: 1.368% -> 0.15%). (4) `DIALOG NEW Pixels, hParent, ...` evaluated the parent and threw it away, so the child dialog became a stray top-level window; `pb_window_new_dlg` now takes the parent as its ninth `CreateWindowExA` argument (0439). (5) A ListView created with no LVS_TYPEMASK bits was forced to report view, which shows nothing when no column is ever inserted; a list that still has no columns when its first item arrives and carries a normal image list now falls back to icon view (1055 now identical). Remaining non-identical samples are boundaries, not fixes: 0276 and 0641 are x86-only source ABI (PB string header via `[esi-4]`; a pointer stored in a DWORD), 0663/0665/1019 overrun their own arrays and get PB64's subscript check (exit 9), and 0439's residual 2.2% is the capture harness - PrintWindow on PB64's dialog class does not composite WS_CHILD windows, while a real screen grab shows the toolbar drawn in place. `0274` remains x86-only on x64 and `0820` remains `no_pair`.
 > batch 483 (v0.2.272): packaging-only follow-up - batch 483 is reused, no Rust source changed and statement coverage is unchanged. It ships the two `CHK_CONSOLE.EXE` fixes made after v0.2.271. First, `CHK_CONSOLE.EXE build JKIDE_TEST.BAS` without `--target` linked with exit 630 (`machine type x64 conflicts with x86`): the wrapper assumed the 64-bit runtime while `PB64Basic.exe` used its own default target `i686-pc-windows-msvc` and the x86 SDK import libraries, so the wrapper now passes an explicit `--target x86_64-pc-windows-msvc` when the flag is omitted. Second, a bare file name had no parent folder, so the wrapper passed `--include-dir ""` and every `#INCLUDE` next to the source failed with 475; the path is now canonicalized and empty include directories are dropped. Verified in the installed folder: `Success: JKIDE_TEST.exe`, exit code 0. `0274` (x86-only on x64) and `0820` (`no_pair`) unchanged.
@@ -1336,6 +1336,32 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.275 (2026-12-12)
+
+Packaging-only again: no Rust source changed and statement coverage is
+unchanged. Two install-time defects were found while validating the v0.2.274
+package with a real `setup.bat` run on `D:`.
+
+* **The package carried five scratch folders at its root.** `_b375_stdcall_probe`
+  (1.0 MB), `_dual_check` (2.2 MB), `build_console_test` (0.5 MB) and the empty
+  `2026-12-09-batch468` / `regression_b468` were copied in because robocopy does
+  not read `.gitignore` and `build-release-v2.ps1`'s `/XD` list never named them.
+  `/XD` now also drops `_*_probe`, `_dual_check`, `build_console_test`,
+  `regression_b*` and `20*-batch*`, so the package root holds only shipped
+  material.
+* **`jkide/install_help.ps1` no longer depends on the caller's `PSModulePath`.**
+  A `PSModulePath` that points at PowerShell 7 modules (an agent harness, a
+  portable `pwsh`, a patched PATH) leaves Windows PowerShell 5.1 unable to
+  resolve `Get-FileHash`; every hash check then threw and setup printed only
+  `[WARN] PB64Basic help installation failed`, leaving JK-IDE without the fork
+  CHM (`PB64Basic.chm`) and its map. The script now prepends the system module
+  folder and falls back to a .NET SHA256 when the cmdlet is still missing.
+  Verified with a deliberately polluted `PSModulePath`: `rc=0`, CHM and MAP
+  installed, original PBWin help still backed up as `*.pbwin-bak`.
+* Install results are unchanged from v0.2.274: `--compile-all` 562/562,
+  `--all-headless` 396 run ok / 0 run fail / 4 no-exe. `0274` (x86-only on x64)
+  and `0820` (`no_pair`) unchanged.
+
 ### v0.2.274 (2026-12-12)
 
 No Rust source changed and statement coverage is unchanged: this is the
