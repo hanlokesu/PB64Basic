@@ -16441,6 +16441,20 @@ impl Parser {
 
                     // It's a sub call with parenthesized args
                     if let Expr::FunctionCall(func_name, func_args) = primary {
+                        // Official statement form with a return target:
+                        //   SendMessage(...) TO lResult&
+                        // Desugar to an assignment so the return value flows through
+                        // the normal function-call path (gbs_0858).
+                        if self.peek() == &Token::To {
+                            self.advance();
+                            let target = self.parse_expression()?;
+                            self.consume_to_eol();
+                            return Ok(Statement::Assign(AssignStmt {
+                                target,
+                                value: Expr::FunctionCall(func_name, func_args),
+                                line,
+                            }));
+                        }
                         self.consume_to_eol();
                         return Ok(Statement::Call(CallStmt {
                             name: func_name,
@@ -16525,6 +16539,20 @@ impl Parser {
                             e2
                         });
                     }
+                }
+                // Official statement form with a return target:
+                //   SendMessage hWnd, Msg, wParam, lParam TO lResult&
+                // PBWin accepts this no-paren form and assigns the function result.
+                // Desugar to an assignment (gbs_0858, 3 call sites).
+                if self.peek() == &Token::To {
+                    self.advance();
+                    let target = self.parse_expression()?;
+                    self.consume_to_eol();
+                    return Ok(Statement::Assign(AssignStmt {
+                        target,
+                        value: Expr::FunctionCall(name_clone, args),
+                        line,
+                    }));
                 }
                 // Check for leftover tokens (syntax error like MSGBOX "text"hgkugyj).
                 // Inside a single-line IF, ELSE belongs to the enclosing IF and

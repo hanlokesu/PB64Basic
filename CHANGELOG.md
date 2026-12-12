@@ -5,6 +5,33 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.272 (2026-12-12)
+
+**Packaging-only release: `CHK_CONSOLE.EXE` now builds a source passed as a bare file name and no longer links a 64-bit program against 32-bit import libraries. No compiler, language surface, keyword coverage or x86-only boundary changes; batch 483 is reused.**
+
+- **`CHK_CONSOLE.EXE build JKIDE_TEST.BAS` failed with `machine type x64 conflicts with x86` (exit 630).** With no `--target`, the wrapper assumed the 64-bit runtime (`pb_runtime_x64.obj`, output `<stem>_x64.exe`) while `PB64Basic.exe` fell back to its own default target `i686-pc-windows-msvc` and auto-detected the x86 SDK import libraries. The wrapper now passes an explicit `--target x86_64-pc-windows-msvc` when the user omits `--target`, so runtime object, SDK folder and output name agree again. `--target i686-pc-windows-msvc` still selects the 32-bit path.
+- **A bare source name lost its `#INCLUDE` folder (exit 475).** `foo.bas` has an empty parent, so the wrapper passed `--include-dir ""` and pointed the ported copy at `%TEMP%`; any `#INCLUDE` next to the source then failed with `cannot be opened ... (os error 2)`. The source path is now canonicalized before use (with the verbatim prefix stripped when the path is short enough, so the log stays readable), and empty include directories are dropped instead of passed through.
+- **Verified with the installed copy** (`D:\PB64Basic-Enhanced-v0.2.271-x64`): `CHK_CONSOLE.EXE build JKIDE_TEST.BAS` from the compiler directory now prints `--target x86_64-pc-windows-msvc`, `--include-dir C:\PBWin10\WINAPI`, `--include-dir D:\PB64Basic-Enhanced-v0.2.271-x64`, then `Linked EXE: JKIDE_TEST.exe` / `Success: JKIDE_TEST.exe` with exit code 0.
+- **Boundaries unchanged.** `0274` stays x86-only on x64 and `0820` stays `no_pair`; neither is claimed fixed. Statement coverage is unchanged (batch 483 is reused, no new keywords).
+
+### v0.2.271 (2026-12-12)
+
+**JK-IDE addon packaging release: `Run` now finds the executable. No compiler, language surface, keyword coverage or x86-only boundary changes; batch 483 is reused.**
+
+- **`Run` looked for the wrong file name.** `Compile & Run` and `Execute last compiled` hard-coded `<source>_x64.exe` (or `_x86`, or `<source>.exe`), so every project with `#COMPILE EXE "name"` stopped at `Compile OK but executable not found`. The addon now reads the name from `#COMPILE EXE` and only falls back to the stem-based name when the source has no such directive.
+- **The EXE is not next to the source.** A `#COMPILE EXE "name"` without `=` is a relative name, and `resolve_exe_path()` ignores `-o` whenever a name is present, so both PB64Basic and PBWin write the product into the compiler working directory (`Pb64Cwd` / `PbwinCwd`) while the source folder only receives `.ll` / `.obj`. `Run` probes the source folder first and then the matching compiler cwd; `Execute last compiled` tries `_x64`, `_x86` and the bare name against `Pb64Cwd`, `PbwinCwd` and `Pbxb64Cwd` before reporting a failure.
+- **`Setup.bat` now installs the addon where JK-IDE loads it.** JK-IDE 2.5 loads `userdll.dll` from `%JkIdeDir%\Addon\`, not from the folder holding `jk-ide.exe`; a root-only copy leaves the menu bar without `Compilers`. Setup writes both locations and `jkide/README-jkide.md` documents the requirement and the new `Run` resolution.
+- **Verified in a real install** (`D:\JK-IDE\JK-IDE.exe` + the v0.2.270 package): `Compilers -> PB64Basic (64bit) -> Run` prints `Success: JKIDE_DEMO.exe`, `Compile OK (EXITCODE=0)` and `Compile OK - starting: D:\PB64Basic-Enhanced-v0.2.270-x64\JKIDE_DEMO.exe`, i.e. the EXE produced in `Pb64Cwd` is found and started. The same source covers the two v0.2.270 fixes (relative `#INCLUDE` and the bare zero-argument `FUNCTION` passed to `BYREF ... AS ASCIIZ`).
+- **Boundaries unchanged.** `0274` stays x86-only on x64 and `0820` stays `no_pair`; neither is claimed fixed.
+
+### v0.2.270 (2026-12-12)
+
+**Two fixes that were already on `main` but not in v0.2.269, plus the matching JK-IDE addon changes. No language surface, keyword coverage or x86-only boundary changes.**
+
+- **Bare zero-argument `FUNCTION` passed to `BYREF ... AS ASCIIZ`.** `hwBios`, `SysManf`, `stMS`, `vmbus`, `hvvid`, `BVend`, `BModel` and `StHpV` are zero-argument functions; v0.2.268/269 looked the bare name up as a variable first and stopped with `Missing declaration: variable HWBIOS` (GH #12). The call site now resolves the zero-argument function before the variable lookup, and the minimal reproducer builds on both x64 and i686. Workaround in older builds: write `hwBios()`, or copy the result into a `LOCAL ... AS STRING` first.
+- **Relative `#INCLUDE` / `#RESOURCE` after the port step.** The x64 port copies the source to `%TEMP%\pb64_port\<name>`, so a relative include was resolved against that temp folder and failed with `475`. `resolve_asset_path()` now searches `--include-dir` first and falls back to the source folder; all five `#RESOURCE` forms (BITMAP / RCDATA / WAVE / TYPELIB, RES/PBR, the PBR/RES shorthand, ICON and MANIFEST) use it.
+- **JK-IDE addon (`jkide/userdll.dll`, rebuilt).** `Compile & Run` and `Execute last compiled` now read `#COMPILE EXE "name"` from the source instead of always looking for `<source>.exe`, so `GFX_DRAW.exe` and `VITAL SIGNS.exe` start after a successful PB/Win compile. The PB64Basic x64 (ported and raw) and x86 compile paths now also pass the PB include folder - `Pb64Inc` in `JKIDE.ini`, falling back to `PbwinInc` - which fixes `475` for sources that need `WIN32API.INC`.
+- **Boundaries unchanged.** `0274` stays x86-only on x64 and `0820` stays `no_pair`; neither is claimed fixed. Statement coverage is unchanged (batch 483 is reused, no new keywords).
 ### v0.2.269 (2026-12-11)
 
 **Performance defaults, CALLSTK formatting, and a WORD/BYTE argument-width fix. This release changes default diagnostics and one latent call-lowering bug; it does not change the x86-only boundaries recorded for `0274` / `0820`.**

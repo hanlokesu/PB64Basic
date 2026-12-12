@@ -13859,9 +13859,15 @@ static PB_CTL_RET __stdcall pb_graphic_ctl_proc(void* h, unsigned int Msg,
                extent; grow for a larger control. */
             int cw = nw > c->vw ? nw : c->vw;
             int ch = nh > c->vh ? nh : c->vh;
-            if (cw > 0 && ch > 0 && (cw != c->w || ch != c->h)) {
-                pb_graphic_resize_ctl(c, cw, ch);
-                pb_graphic_build_scrollbars(c);
+            if (cw > 0 && ch > 0) {
+                /* Rebuild the scrollbars even when the retained canvas already
+                   matches the virtual size.  0368 sets 1000x1000 on a 75x25
+                   control, so the canvas is created at full size and every
+                   later WM_SIZE used to skip this branch: the bars stayed at
+                   the 75x25 geometry (two stray arrows at the top-left) and
+                   the client was never shortened by 17 pixels. */
+                if (cw != c->w || ch != c->h) pb_graphic_resize_ctl(c, cw, ch);
+                if (c->vw > 0 || c->vh > 0) pb_graphic_build_scrollbars(c);
                 InvalidateRect(h, 0, 0);
             }
         }
@@ -20662,6 +20668,10 @@ static void* pb_lv_tab_h[16];
 static void* pb_lv_tab_parent[16];
 static void* pb_lv_tab_hdr[16];
 static int   pb_lv_tab_explicit[16];
+/* 1055: see pb_lv_autoreport_drop - report view is this runtime's default,
+   not necessarily the program's intent. */
+static int   pb_lv_tab_autoreport[16];
+static int   pb_lv_tab_iconlist[16];
 
 static void pb_lv_paint_top_bands(void* hWnd, void* dc) {
     if (!hWnd || !dc) return;
@@ -21411,7 +21421,8 @@ void* pb_window_new(const char* title, int x, int y, int w, int h) {
              pb_window_new (the WINDOW statement) keeps its historical
              create-and-show behaviour. */
 void* pb_window_new_dlg(const char* title, int x, int y, int w, int h,
-                        unsigned long style, unsigned long exstyle, int units) {
+                        unsigned long style, unsigned long exstyle, int units,
+                        void* parent) {
     __declspec(dllimport) void __stdcall InitCommonControls(void); InitCommonControls();
     static int dlg_registered = 0;
     if (!dlg_registered) {
@@ -21514,9 +21525,15 @@ void* pb_window_new_dlg(const char* title, int x, int y, int w, int h,
         outer_w += 2;
         outer_h += 2;
     }
+    /* DIALOG NEW hParent, ... used to compile the parent operand and throw it
+       away, so a child dialog (WS_CHILD) was created with a NULL parent and
+       Windows turned it into a stray popup.  0439's toolbar was a separate
+       75x40 window instead of a strip inside its 250x100 dialog.  hWndParent
+       is the parent for WS_CHILD and the owner for a popup, which is exactly
+       what PBWin's parent operand means. */
     void* hwnd = CreateWindowExA(dwEx, "PBWIN_DLG_CLASS", title, dwStyle,
         px, py, outer_w, outer_h,
-        0, 0, GetModuleHandleA(0), 0);
+        parent, 0, GetModuleHandleA(0), 0);
     if (hwnd) {
 
         pb_live_dialogs++;
@@ -25959,6 +25976,14 @@ void* pb_control_add_listview(void* parent, long id, int x, int y, int w, int ht
                 pb_lv_tab_parent[i] = parent;
                 pb_lv_tab_hdr[i] = hdr;
                 pb_lv_tab_explicit[i] = 0;
+                /* 1055: remember that the report view is this runtime's
+                   default, not the program's choice, so the first item on a
+                   column-less list with a normal image list can fall back to
+                   icon view (see pb_lv_autoreport_drop). */
+                pb_lv_tab_autoreport[i] =
+                    (user_style && (user_style & 0x3u) == 0u &&
+                     (user_style & 0x20000000u) == 0u) ? 1 : 0;
+                pb_lv_tab_iconlist[i] = 0;
                 break;
             }
         /* PBWin10's DDT list view does not set %LVS_EX_FULLROWSELECT,
@@ -27544,6 +27569,33 @@ void pb_listview_insert_column(void* hDlg, long id, int col, const char* text,
     free(wt);
 }
 
+/* ---- LVS_REPORT default vs icon view (batch18 1055) ---------------------
+   PBWin10's DDT LISTVIEW defaults to LVS_REPORT when the style operand
+   carries no LVS_TYPEMASK bits (0294 passes only %WS_Border and paints a
+   column header).  1055 passes %WS_Child Or %WS_Visible Or %WS_VScroll Or
+   %WS_TabStop - likewise no type bits - yet PBWin10 paints large icons.
+   The difference is that 1055 never inserts a column and attaches a normal
+   image list.  Keep the report default, but drop it when the first item
+   arrives on a list that still has no columns and carries a normal image
+   list; that reproduces both renders and never touches explicit type bits. */
+static int pb_lv_slot(void* h) {
+    if (!h) return -1;
+    for (int i = 0; i < 16; i++)
+        if (pb_lv_tab_h[i] == h) return i;
+    return -1;
+}
+
+static void pb_lv_autoreport_drop(void* h) {
+    int i = pb_lv_slot(h);
+    if (i < 0 || !pb_lv_tab_autoreport[i] || !pb_lv_tab_iconlist[i]) return;
+    void* hdr = (void*)(size_t)SendMessageA(h, PB_LVM_GETHEADER, 0, 0);
+    if (hdr && (int)(intptr_t)SendMessageA(hdr, 0x1200 /* HDM_GETITEMCOUNT */, 0, 0) > 0)
+        return;
+    long style = (long)(intptr_t)GetWindowLongA(h, -16 /* GWL_STYLE */);
+    SetWindowLongA(h, -16, style & ~0x1L /* LVS_REPORT */);
+    pb_lv_tab_autoreport[i] = 0;
+}
+
 /* ---------------- LISTVIEW INSERT ITEM ----------------
    item& is the documented row number, but LVM_INSERTITEM always appends,
    so iItem is advisory only and the row lands at the end of the control.
@@ -27559,6 +27611,7 @@ void pb_listview_insert_item(void* hDlg, long id, int item, int image,
        silently skips the insertion (batch6 0553 therefore has ten rows, not
        eleven).  Clamping 0 to the first slot duplicated that row at the end. */
     if (item < 1) { free(wt); return; }
+    pb_lv_autoreport_drop(h);
     memset(&it, 0, sizeof(it));
     it.mask     = PB_LVIF_TEXT | PB_LVIF_IMAGE;
     it.iItem    = pb_lv_idx(item);
@@ -28075,6 +28128,10 @@ void pb_listview_set_imagelist(void* hDlg, long id, void* hLst, int which) {
     void* h = pb_lv_hwnd(hDlg, id);
     void* himl = pb_il_get((long long)(intptr_t)hLst);
     if (!h) return;
+    if (which == 0 /* LVSIL_NORMAL */) {
+        int i = pb_lv_slot(h);
+        if (i >= 0) pb_lv_tab_iconlist[i] = 1;
+    }
     SendMessageA(h, PB_LVM_SETIMAGELIST, (unsigned int)which,
                  (pb_lparam_t)(size_t)himl);
 }

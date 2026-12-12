@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::builtin_equates::PB_BUILTIN_EQUATES;
 use crate::error::{PbError, PbResult};
 
 /// A resolved source line with file origin tracking.
@@ -2374,7 +2375,19 @@ impl Preprocessor {
             if let Some(&val) = self.constants.get(&s.to_uppercase()) {
                 return val;
             }
+            // PBWin pre-defines its compiler built-ins (compiler-built-in.inc:
+            // %BLACK/%BLUE/%RED/... colour equates and the Windows equates).
+            // Those never enter self.constants, so `%Blocked = %Blue` used to
+            // fold to 0 while a direct `%Blue` in code resolved correctly.
+            // batch18 1014 drew every particle black through exactly this.
+            if let Some(v) = builtin_equate_value(&s.to_uppercase()) {
+                return v;
+            }
             return 0;
+        }
+        // Bare name on the right of an equate (`%X = TRUE`).
+        if let Some(v) = builtin_equate_value(&format!("%{}", s.to_uppercase())) {
+            return v;
         }
 
         // Simple integer
@@ -3301,6 +3314,9 @@ impl<'a> ConstExprParser<'a> {
         if let Some(v) = self.constants.get(&key) {
             return Some(*v);
         }
+        if let Some(v) = builtin_equate_value(&key) {
+            return Some(v);
+        }
         self.constants
             .iter()
             .find(|(k, _)| k.trim_start_matches('%').eq_ignore_ascii_case(&upper))
@@ -3463,4 +3479,12 @@ impl<'a> ConstExprParser<'a> {
             _ => None,
         }
     }
+}
+
+/// Case-insensitive lookup in the shared PB/Win built-in equate table.
+fn builtin_equate_value(name_upper: &str) -> Option<i64> {
+    PB_BUILTIN_EQUATES
+        .iter()
+        .find(|(k, _)| *k == name_upper)
+        .map(|(_, v)| *v)
 }
