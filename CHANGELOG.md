@@ -5,6 +5,37 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.278 (2026-12-12)
+
+`--opt 0|1|2|3` can pin the clang optimization level per build. Measuring it
+settled a question the project had been guessing at: `-O2` was already the
+default for ordinary programs, and lowering the level makes PB64Basic slower,
+so `-O1` is not adopted as a speed-up.
+
+* **What the pipeline actually did.** A program whose largest function stays
+  below the split threshold is compiled as one unit at `-O2`. Only when a
+  function is large enough to split does the main unit go to `-O0` and the split
+  module try `-O1`, then `-O0 -fast-isel`, then plain `-O0`. BigFloat at 104
+  limbs (23.6k IR lines) does not split, so it was always `-O2`. An earlier
+  public statement that the normal path was `-O0` was wrong and has been
+  corrected in the thread where it was made.
+* **Same IR, three levels, five runs each** (SIG_LEN=104, one pass, medians in
+  seconds): x64 `-O0` 4.48, `-O1` 4.06, `-O2` 3.23; i686 `-O0` 3.22, `-O1` 2.62,
+  `-O2` 2.71. All six binaries wrote byte-identical numeric results, so the
+  levels differ only in speed.
+* **Decision.** The default is unchanged. `-O1` is not a speed lever here: on
+  x64 it costs about 20% against `-O2`. The distance to PB/CC (about 2.4x on
+  Johan's same-machine 104-limb numbers) and to FreeBASIC has to be closed in
+  the IR we emit, not in the `-O` digit.
+* **The switch.** `--opt N` forces every object to `-ON`, including the split
+  module, which tries N first and falls back to the existing chain. A missing
+  value, a non-number or a value above 3 exits with code 2 instead of being
+  ignored; `--help` lists the option.
+
+Boundary: measured on one machine (i9-9900K), single-threaded, one integer
+workload. It does not predict other programs; it only rules out "the missing
+speed-up is `-O1`".
+
 ### v0.2.277 (2026-12-12)
 
 `CODEPTR(<code label>)` now works: a `label:` followed by `! db ...` can be taken

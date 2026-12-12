@@ -42,6 +42,10 @@ pub struct CompileOptions {
     pub runtime_lib: Option<String>, // path to pb_runtime.obj
     pub lib_dir: Option<String>,     // path to directory containing import libraries (.lib)
     pub split_threshold: usize,      // split functions exceeding this many IR lines (0 = disabled)
+    /// `--opt N`: force the clang optimization level (0-3) for every object.
+    /// None keeps the historical split: single module -O2, split main -O0.
+    /// Exposed so the same IR can be built at several levels for A/B timing.
+    pub opt_level: Option<u8>,
     pub target: String, // LLVM target triple (e.g. "i686-pc-windows-msvc", "x86_64-pc-windows-msvc")
     /// `OPTION EXPLICIT` is in effect: every variable must be declared.
     pub option_explicit: bool,
@@ -217,6 +221,11 @@ pub fn compile(
     };
     let (main_ir, split_ir) = split_large_functions(&ir, threshold);
 
+    let forced_opt = opts.opt_level.map(|n| format!("-O{}", n));
+    if let Some(ref level) = forced_opt {
+        eprintln!("[PB64Basic] Forcing clang optimization level {}", level);
+    }
+
     let mut obj_paths: Vec<std::path::PathBuf> = Vec::new();
 
     if let Some(ref split_ir_content) = split_ir {
@@ -227,7 +236,9 @@ pub fn compile(
 
         let main_obj_path = output_path.with_extension("main.obj");
         // Use -O0 to avoid clang 17.0.1 crashes (Register Coalescer, DAG ISel)
-        compile_with_clang(&main_ll_path, &main_obj_path, "-O0", &opts.target)?;
+        // unless the user pinned a level with --opt.
+        let main_opt = forced_opt.as_deref().unwrap_or("-O0");
+        compile_with_clang(&main_ll_path, &main_obj_path, main_opt, &opts.target)?;
         eprintln!("[PB64Basic] Wrote main object: {}", main_obj_path.display());
         obj_paths.push(main_obj_path);
 
@@ -241,7 +252,12 @@ pub fn compile(
         );
 
         let split_obj_path = output_path.with_extension("split.obj");
-        compile_split_module(&split_ll_path, &split_obj_path, &opts.target)?;
+        compile_split_module(
+            &split_ll_path,
+            &split_obj_path,
+            &opts.target,
+            forced_opt.as_deref(),
+        )?;
         eprintln!(
             "[PB64Basic] Wrote split object: {}",
             split_obj_path.display()
@@ -250,7 +266,8 @@ pub fn compile(
     } else {
         // No split needed → compile as one unit
         let obj_path = output_path.with_extension("obj");
-        compile_with_clang(&ll_path, &obj_path, "-O2", &opts.target)?;
+        let single_opt = forced_opt.as_deref().unwrap_or("-O2");
+        compile_with_clang(&ll_path, &obj_path, single_opt, &opts.target)?;
         eprintln!("[PB64Basic] Wrote object: {}", obj_path.display());
         obj_paths.push(obj_path);
     }
@@ -321,10 +338,38 @@ fn compile_with_clang(
 /// Tries multiple strategies since these functions can crash clang's default ISel.
 /// If all strategies fail, returns the last clang diagnostic and fails the build
 /// rather than substituting empty stub functions.
-fn compile_split_module(ll_path: &Path, obj_path: &Path, target: &str) -> PbResult<()> {
+fn compile_split_module(
+    ll_path: &Path,
+    obj_path: &Path,
+    target: &str,
+    forced_opt: Option<&str>,
+) -> PbResult<()> {
     let target_flag = format!("--target={}", target);
     let ll_str = ll_path.to_string_lossy();
     let obj_str = obj_path.to_string_lossy();
+
+    // Strategy 0: the level the user pinned with --opt, if any.
+    if let Some(level) = forced_opt {
+        eprintln!("[PB64Basic] Compiling split module with {}...", level);
+        let result = std::process::Command::new("clang")
+            .args([
+                "-c",
+                level,
+                "-ffunction-sections",
+                "-fdata-sections",
+                &target_flag,
+                ll_str.as_ref(),
+                "-o",
+                obj_str.as_ref(),
+            ])
+            .output();
+
+        if let Ok(output) = &result {
+            if output.status.success() {
+                return Ok(());
+            }
+        }
+    }
 
     // Strategy 1: Try -O1 (lighter optimization, may avoid DAG explosion)
     eprintln!("[PB64Basic] Compiling split module with -O1...");

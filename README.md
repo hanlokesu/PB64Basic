@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 487 (v0.2.277). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 488 (v0.2.278). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 488 (v0.2.278): measurement-only release - `--opt 0|1|2|3` is now a build switch, and the first A/B of the same IR at three levels showed `-O2` was already the fastest: five-run medians at SIG_LEN=104 are x64 4.48 / 4.06 / 3.23 s and i686 3.22 / 2.62 / 2.71 s for -O0/-O1/-O2, with byte-identical numeric output from all six binaries. `-O1` is not adopted; the default stays -O2 for single-unit builds and -O0 for the split main module. `--opt` rejects a missing or out-of-range value with exit code 2. Full: x64 `--compile-all` 566/0, i686 566/0, x64 `--all-headless` 403 compiled / 399 ran OK / 0 failed / 4 no-exe, `cargo test` 9/9, fmt/clippy 0. No statement coverage change (952 rows, 918 implemented).
 > batch 487 (v0.2.277): `CODEPTR(<code label>)` - a `label:` followed by `! db ...` is now addressable. LLVM 22's i686 COFF backend miscompiles `blockaddress` to 1 (reproduced with plain C), so the compiler emits the label's bytes as a 4-byte-aligned .rdata constant and returns that address; the inline `db` bytes stay in place. Inline-asm label folding is now driven by references across the whole run, so forward targets such as `NeLoop:` keep folding into the block while `! db` data labels stay PB labels - the old backward-only check left unresolved `neexit`/`eqexit` symbols in `batch481_test`. Johan's `Detect HyperV.bas` (PUMP pid 159) now compiles and runs on i686 ("Not inside a Hyper-V virtual machine."), and the x64 build links (the sample itself is x86-only: `StrPtr` in a `DWORD`, `esi`/`edi`). `examples/batch487_test.bas` pins the bytes, a DWORD read and a second table; x64/i686 exit 0. Full: x64 `--compile-all` 566/0, i686 566/0, x64 `--all-headless` 403 compiled / 399 ran OK / 0 failed / 4 no-exe, `cargo test` 4/4, fmt/clippy 0. Boundary: only plain `db` byte lists are materialised (`db "AB"`, `dw`, `dd` still unsupported); the pointer is read-only.
 > batch 486 (v0.2.276): batch18 residual close-out - 0993's bisector exposed two real gaps.  A `GRAPHIC PIE` whose start and end angles are a sub-pixel apart (`a-0.001, a+0.001`) rounds both endpoints onto the same pixel, and GDI answers a coincident start/end with a full ellipse, so the wedge colour repainted the whole outline: the reference was a blue upper arc, a red lower-right arc and a dark-red bisector, PB64 was a black ellipse.  `pb_graphic_pie` now draws just the two radii for that degenerate sweep and `pb_graphic_arc` skips it.  Second, `%rgb_DarkRed` was unknown and folded to 0 because the built-in table carried only 29 of the 139 `%RGB_*` names that PBWin's `compiler-built-in.inc` defines; the remaining 111 unique names are now compiled in with their exact values.  0993 went 0.934% -> 0.237% (residual one-pixel arc antialiasing).  `examples/batch486_test.bas` pins a colour sample and the degenerate-pie path.  Remaining batch18 non-identical samples are boundaries: 1217 GDI+ wide-line antialiasing, 0439 PrintWindow child-window capture, 1064 timer phase, 1014 animation frame, five `no_pair` x86-only ABI or own-array overrun.  `0274` remains x86-only on x64 and `0820` remains `no_pair`.
 > batch 485 (v0.2.274): packaging-only follow-up - no Rust source changed and statement coverage is unchanged. A clean v0.2.273 install compiled all 561 examples but the run layer went red on 21 of 395, because 21 fixtures (batch445-batch460, batch477, batch478, batch479, batch481, batch482) asserted `IF VERSION$() <> "v0.2.269"` - an equality pin that is false on every later build. They now assert a floor instead, `LEFT$(VERSION$(), 5) <> "v0.2." OR VAL(MID$(VERSION$(), 6)) < 269`, which stays green on this and later releases and still fails an older compiler; `examples/batch485_test.bas` pins the predicate itself (running build passes, v0.2.999 passes, v0.2.100 fails, v0.3.001 rejected). `release.py` gained the `exverpin` gate, which scans `examples/*.bas` for `VERSION$() <> "vX.Y.Z"` pins and blocks the release, so the defect cannot ship again. Verified on the packaged zip in a scratch folder: `--compile-all` 561/561, `--all-headless` 395 run ok / 0 run fail / 4 no-exe (the batch277 dll/sll samples, batch297_pblibmain_test, batch401_export - all expected). `0274` (x86-only on x64) and `0820` (`no_pair`) unchanged.
@@ -1338,6 +1339,37 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.278 (2026-12-12)
+
+`--opt 0|1|2|3` can pin the clang optimization level per build. Measuring it
+settled a question the project had been guessing at: `-O2` was already the
+default for ordinary programs, and lowering the level makes PB64Basic slower,
+so `-O1` is not adopted as a speed-up.
+
+* **What the pipeline actually did.** A program whose largest function stays
+  below the split threshold is compiled as one unit at `-O2`. Only when a
+  function is large enough to split does the main unit go to `-O0` and the split
+  module try `-O1`, then `-O0 -fast-isel`, then plain `-O0`. BigFloat at 104
+  limbs (23.6k IR lines) does not split, so it was always `-O2`. An earlier
+  public statement that the normal path was `-O0` was wrong and has been
+  corrected in the thread where it was made.
+* **Same IR, three levels, five runs each** (SIG_LEN=104, one pass, medians in
+  seconds): x64 `-O0` 4.48, `-O1` 4.06, `-O2` 3.23; i686 `-O0` 3.22, `-O1` 2.62,
+  `-O2` 2.71. All six binaries wrote byte-identical numeric results, so the
+  levels differ only in speed.
+* **Decision.** The default is unchanged. `-O1` is not a speed lever here: on
+  x64 it costs about 20% against `-O2`. The distance to PB/CC (about 2.4x on
+  Johan's same-machine 104-limb numbers) and to FreeBASIC has to be closed in
+  the IR we emit, not in the `-O` digit.
+* **The switch.** `--opt N` forces every object to `-ON`, including the split
+  module, which tries N first and falls back to the existing chain. A missing
+  value, a non-number or a value above 3 exits with code 2 instead of being
+  ignored; `--help` lists the option.
+
+Boundary: measured on one machine (i9-9900K), single-threaded, one integer
+workload. It does not predict other programs; it only rules out "the missing
+speed-up is `-O1`".
+
 ### v0.2.277 (2026-12-12)
 
 `CODEPTR(<code label>)` now works: a `label:` followed by `! db ...` can be taken

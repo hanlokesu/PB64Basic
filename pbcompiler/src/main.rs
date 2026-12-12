@@ -161,6 +161,7 @@ fn real_main() {
         eprintln!(
             "       [--small]  link against the system VC++/UCRT DLLs instead of the static CRT"
         );
+        eprintln!("       [--opt 0|1|2|3]  pin the clang optimization level (default: -O2 single unit, -O0 split main)");
         eprintln!("       PB64Basic --version");
         process::exit(2);
     }
@@ -327,6 +328,27 @@ fn real_main() {
     let split_threshold = get_flag_value(&args, "--split-threshold")
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(0);
+    // --opt N: pin the clang optimization level for every object.  Default is
+    // unchanged (single module -O2, split main -O0); this exists so the same
+    // IR can be built at 0/1/2/3 and compared without patching the compiler.
+    let opt_flag_present = args.iter().any(|a| a == "--opt");
+    let opt_level = match get_flag_value(&args, "--opt") {
+        Some(s) => match s.parse::<u8>() {
+            Ok(n) if n <= 3 => Some(n),
+            _ => {
+                eprintln!(
+                    "[PB64Basic] Error: --opt expects 0, 1, 2 or 3 (got '{}').",
+                    s
+                );
+                process::exit(2);
+            }
+        },
+        None if opt_flag_present => {
+            eprintln!("[PB64Basic] Error: --opt needs a value: 0, 1, 2 or 3.");
+            process::exit(2);
+        }
+        None => None,
+    };
     let include_dirs = collect_include_dirs(&args);
 
     let mut opts = codegen::CompileOptions {
@@ -345,6 +367,7 @@ fn real_main() {
         runtime_lib,
         lib_dir,
         split_threshold,
+        opt_level,
         target,
         option_explicit: false,
         stack_size: None,
@@ -491,6 +514,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--lib-dir",
     "--target",
     "--split-threshold",
+    "--opt",
     "--include-dir",
 ];
 
