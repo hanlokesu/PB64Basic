@@ -112,6 +112,16 @@ fn main() {
     }
 
     let mut args = raw.clone();
+    // PB64Basic's own DEFAULT_TARGET is i686, while this wrapper (and the
+    // shipped x64 release binaries) assume 64-bit Windows when --target is
+    // omitted. Make that assumption explicit: otherwise the x64 runtime
+    // object and the `_x64` output name meet an i686 codegen and the x86 SDK
+    // import libraries, and lld-link fails with
+    // "machine type x64 conflicts with x86".
+    if target.is_empty() && is_windows {
+        args.push("--target".to_string());
+        args.push("x86_64-pc-windows-msvc".to_string());
+    }
     if !has_flag(&raw, "--runtime-lib") && is_windows && (is_x64_windows || is_i686) {
         if let Some(rt) = runtime_lib_for(&home, &real, is_i686) {
             println!("[CHK_CONSOLE] runtime: {}", rt.display());
