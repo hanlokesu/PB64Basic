@@ -11,7 +11,7 @@
 Global BigStrings() As String
 
 Function PBMain() As Long
-   If Version$() <> "v0.2.269" Then Function = 2: Exit Function
+   If Left$(Version$(), 5) <> "v0.2." Or Val(Mid$(Version$(), 6)) < 269 Then Function = 2: Exit Function
 
    ReDim BigStrings(70000) As String
    BigStrings(0) = "first"
