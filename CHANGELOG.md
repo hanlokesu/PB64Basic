@@ -5,6 +5,43 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.277 (2026-12-12)
+
+`CODEPTR(<code label>)` now works: a `label:` followed by `! db ...` can be taken
+as an address from PowerBASIC, so PB/Win sources that build read-only tables in
+the code segment compile and run instead of failing with "Missing declaration".
+
+* **The address is a real one.** LLVM 22's 32-bit COFF backend miscompiles
+  `blockaddress` - a plain C `static void *t = &&label;` compiled with
+  `clang --target=i686-pc-windows-msvc` emits `.long 1` - so the compiler does
+  not use it. `setup_gosub_context` now collects every `label:` that is followed
+  by a run of plain `! db` byte lines, emits the bytes as a 4-byte-aligned
+  `.rdata` constant, and `CODEPTR(label)` returns that address. The original
+  `db` bytes stay in the code stream, so the layout is unchanged for anything
+  that reads the label through inline assembly.
+* **ASM label folding is reference-driven over the whole run.** A plain PB label
+  used as an inline-asm branch target is still folded into the asm block (and
+  renamed `L<proc>_<label>`), including forward references such as `NeLoop:`
+  followed later by `jnz NeLoop`; a label that introduces `! db` data stays a PB
+  label so `CODEPTR` has something to point at. The previous rule (fold only if
+  an earlier line already named the label) left unresolved symbols in
+  `examples/batch481_test.bas`.
+* **Verified against the real report.** Johan's `Detect HyperV.bas` (PUMP thread
+  28, pid 159) compiles to `DetectHyperV.exe` for i686 and prints "Not inside a
+  Hyper-V virtual machine." - the same verdict as PB/Win on this machine, and no
+  crash. The x64 build links as well; that sample is x86-only by construction
+  (it stores `StrPtr` in a `DWORD` and uses `esi`/`edi`), so it still faults at
+  line 480 on x64.
+* **New coverage.** `examples/batch487_test.bas` pins the table contents:
+  `PEEK(BYTE, p+n)` for the four bytes, `PEEK(DWORD, p) = &H44434241`, and a
+  second `db` table behind a second label. x64 and i686 both exit 0.
+
+Boundary: only a plain `db` byte list is materialised; a label whose data uses
+`db "AB"` or `dw`/`dd` is not addressable through `CODEPTR` yet and still
+reports the usual missing-declaration error. The returned pointer lives in
+`.rdata`, so writing through it faults - the same way writing into PB/Win's code
+segment does.
+
 ### v0.2.272 (2026-12-12)
 
 **Packaging-only release: `CHK_CONSOLE.EXE` now builds a source passed as a bare file name and no longer links a 64-bit program against 32-bit import libraries. No compiler, language surface, keyword coverage or x86-only boundary changes; batch 483 is reused.**

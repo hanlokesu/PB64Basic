@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 486 (v0.2.276). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 487 (v0.2.277). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 487 (v0.2.277): `CODEPTR(<code label>)` - a `label:` followed by `! db ...` is now addressable. LLVM 22's i686 COFF backend miscompiles `blockaddress` to 1 (reproduced with plain C), so the compiler emits the label's bytes as a 4-byte-aligned .rdata constant and returns that address; the inline `db` bytes stay in place. Inline-asm label folding is now driven by references across the whole run, so forward targets such as `NeLoop:` keep folding into the block while `! db` data labels stay PB labels - the old backward-only check left unresolved `neexit`/`eqexit` symbols in `batch481_test`. Johan's `Detect HyperV.bas` (PUMP pid 159) now compiles and runs on i686 ("Not inside a Hyper-V virtual machine."), and the x64 build links (the sample itself is x86-only: `StrPtr` in a `DWORD`, `esi`/`edi`). `examples/batch487_test.bas` pins the bytes, a DWORD read and a second table; x64/i686 exit 0. Full: x64 `--compile-all` 566/0, i686 566/0, x64 `--all-headless` 403 compiled / 399 ran OK / 0 failed / 4 no-exe, `cargo test` 4/4, fmt/clippy 0. Boundary: only plain `db` byte lists are materialised (`db "AB"`, `dw`, `dd` still unsupported); the pointer is read-only.
 > batch 486 (v0.2.276): batch18 residual close-out - 0993's bisector exposed two real gaps.  A `GRAPHIC PIE` whose start and end angles are a sub-pixel apart (`a-0.001, a+0.001`) rounds both endpoints onto the same pixel, and GDI answers a coincident start/end with a full ellipse, so the wedge colour repainted the whole outline: the reference was a blue upper arc, a red lower-right arc and a dark-red bisector, PB64 was a black ellipse.  `pb_graphic_pie` now draws just the two radii for that degenerate sweep and `pb_graphic_arc` skips it.  Second, `%rgb_DarkRed` was unknown and folded to 0 because the built-in table carried only 29 of the 139 `%RGB_*` names that PBWin's `compiler-built-in.inc` defines; the remaining 111 unique names are now compiled in with their exact values.  0993 went 0.934% -> 0.237% (residual one-pixel arc antialiasing).  `examples/batch486_test.bas` pins a colour sample and the degenerate-pie path.  Remaining batch18 non-identical samples are boundaries: 1217 GDI+ wide-line antialiasing, 0439 PrintWindow child-window capture, 1064 timer phase, 1014 animation frame, five `no_pair` x86-only ABI or own-array overrun.  `0274` remains x86-only on x64 and `0820` remains `no_pair`.
 > batch 485 (v0.2.274): packaging-only follow-up - no Rust source changed and statement coverage is unchanged. A clean v0.2.273 install compiled all 561 examples but the run layer went red on 21 of 395, because 21 fixtures (batch445-batch460, batch477, batch478, batch479, batch481, batch482) asserted `IF VERSION$() <> "v0.2.269"` - an equality pin that is false on every later build. They now assert a floor instead, `LEFT$(VERSION$(), 5) <> "v0.2." OR VAL(MID$(VERSION$(), 6)) < 269`, which stays green on this and later releases and still fails an older compiler; `examples/batch485_test.bas` pins the predicate itself (running build passes, v0.2.999 passes, v0.2.100 fails, v0.3.001 rejected). `release.py` gained the `exverpin` gate, which scans `examples/*.bas` for `VERSION$() <> "vX.Y.Z"` pins and blocks the release, so the defect cannot ship again. Verified on the packaged zip in a scratch folder: `--compile-all` 561/561, `--all-headless` 395 run ok / 0 run fail / 4 no-exe (the batch277 dll/sll samples, batch297_pblibmain_test, batch401_export - all expected). `0274` (x86-only on x64) and `0820` (`no_pair`) unchanged.
 > batch 484 (v0.2.273): batch18 Gary Beene corpus - 50 previously unused samples, 50/50 compile on both compilers, semantic 40 identical / 4 near / 1 diff / 5 no-window (the diff is 1064's oscilloscope one timer tick apart; 0439's 2.2% is a PrintWindow capture limitation, a real screen grab shows the child toolbar in place). Five real defects fixed. (1) A statement-level call with a `TO` result target (`SendMessage hRE, %EM_LineIndex, i, 0 To P.cpmin`, sample 0858) raised "Unexpected token after arguments: To"; the parser now parses the target for both the bare and the parenthesised call forms and emits the assignment. (2) A GRAPHIC control on a virtual canvas rebuilt its scrollbars only when the bitmap grew, so a later WM_SIZE left the scroll range stale (0368 now identical). (3) A user `%equate` that aliases a compiler built-in equate (`%Blocked = %Blue`) was folded to 0 because the preprocessor only looked in its own table; the 786-entry built-in table moved to `pb/src/builtin_equates.rs` and the preprocessor now falls back to it (1014: 1.368% -> 0.15%). (4) `DIALOG NEW Pixels, hParent, ...` evaluated the parent and threw it away, so the child dialog became a stray top-level window; `pb_window_new_dlg` now takes the parent as its ninth `CreateWindowExA` argument (0439). (5) A ListView created with no LVS_TYPEMASK bits was forced to report view, which shows nothing when no column is ever inserted; a list that still has no columns when its first item arrives and carries a normal image list now falls back to icon view (1055 now identical). Remaining non-identical samples are boundaries, not fixes: 0276 and 0641 are x86-only source ABI (PB string header via `[esi-4]`; a pointer stored in a DWORD), 0663/0665/1019 overrun their own arrays and get PB64's subscript check (exit 9), and 0439's residual 2.2% is the capture harness - PrintWindow on PB64's dialog class does not composite WS_CHILD windows, while a real screen grab shows the toolbar drawn in place. `0274` remains x86-only on x64 and `0820` remains `no_pair`.
@@ -1337,6 +1338,43 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.277 (2026-12-12)
+
+`CODEPTR(<code label>)` now works: a `label:` followed by `! db ...` can be taken
+as an address from PowerBASIC, so PB/Win sources that build read-only tables in
+the code segment compile and run instead of failing with "Missing declaration".
+
+* **The address is a real one.** LLVM 22's 32-bit COFF backend miscompiles
+  `blockaddress` - a plain C `static void *t = &&label;` compiled with
+  `clang --target=i686-pc-windows-msvc` emits `.long 1` - so the compiler does
+  not use it. `setup_gosub_context` now collects every `label:` that is followed
+  by a run of plain `! db` byte lines, emits the bytes as a 4-byte-aligned
+  `.rdata` constant, and `CODEPTR(label)` returns that address. The original
+  `db` bytes stay in the code stream, so the layout is unchanged for anything
+  that reads the label through inline assembly.
+* **ASM label folding is reference-driven over the whole run.** A plain PB label
+  used as an inline-asm branch target is still folded into the asm block (and
+  renamed `L<proc>_<label>`), including forward references such as `NeLoop:`
+  followed later by `jnz NeLoop`; a label that introduces `! db` data stays a PB
+  label so `CODEPTR` has something to point at. The previous rule (fold only if
+  an earlier line already named the label) left unresolved symbols in
+  `examples/batch481_test.bas`.
+* **Verified against the real report.** Johan's `Detect HyperV.bas` (PUMP thread
+  28, pid 159) compiles to `DetectHyperV.exe` for i686 and prints "Not inside a
+  Hyper-V virtual machine." - the same verdict as PB/Win on this machine, and no
+  crash. The x64 build links as well; that sample is x86-only by construction
+  (it stores `StrPtr` in a `DWORD` and uses `esi`/`edi`), so it still faults at
+  line 480 on x64.
+* **New coverage.** `examples/batch487_test.bas` pins the table contents:
+  `PEEK(BYTE, p+n)` for the four bytes, `PEEK(DWORD, p) = &H44434241`, and a
+  second `db` table behind a second label. x64 and i686 both exit 0.
+
+Boundary: only a plain `db` byte list is materialised; a label whose data uses
+`db "AB"` or `dw`/`dd` is not addressable through `CODEPTR` yet and still
+reports the usual missing-declaration error. The returned pointer lives in
+`.rdata`, so writing through it faults - the same way writing into PB/Win's code
+segment does.
+
 ### v0.2.276 (2026-12-12)
 
 Closes the two real defects left open by the batch18 corpus (sample 0993).

@@ -388,6 +388,25 @@ impl ModuleBuilder {
         )
     }
 
+    /// Emit a private constant byte array in .rdata and return a GEP constant
+    /// expression pointing at its first byte.  Used by CODEPTR(label): the
+    /// 32-bit COFF backend miscompiles `blockaddress` (it emits 1), so the
+    /// bytes that follow a code label are materialised here instead.
+    pub fn add_bytes_global(&mut self, bytes: &[u8]) -> String {
+        let name = format!(".bytes.{}", self.str_counter);
+        self.str_counter += 1;
+        let escaped: String = bytes.iter().map(|b| format!("\\{:02X}", b)).collect();
+        writeln!(
+            self.globals,
+            "@{} = private unnamed_addr constant [{} x i8] c\"{}\", align 4",
+            name,
+            bytes.len(),
+            escaped
+        )
+        .unwrap();
+        format!("@{}", name)
+    }
+
     /// Create a WIDE (UTF-16) string constant in the standard COM BSTR
     /// layout: 4-byte LE byte count (UTF-16 payload, no terminator) +
     /// UTF-16LE payload + 2 NUL bytes (batch280).  The returned value is a

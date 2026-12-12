@@ -1417,6 +1417,10 @@ struct Compiler {
     // GOSUB/RETURN context for the current function being compiled
     gosub_context: Option<GosubContext>,
 
+    // CODEPTR(label): label name -> GEP constant expression pointing at the
+    // materialised byte table for that label (see add_bytes_global).
+    codptr_label_globals: HashMap<String, String>,
+
     // ON ERROR GOTO context for the current function
     // handler block name (None = error trapping disabled)
     onerror_handler: Option<String>,
@@ -1781,6 +1785,7 @@ impl Compiler {
             msgbox_title_name: String::new(),
             type_layouts: HashMap::new(),
             gosub_context: None,
+            codptr_label_globals: HashMap::new(),
             onerror_handler: None,
             onerror_checkpoints: Vec::new(),
             try_exit_stack: Vec::new(),
@@ -12738,6 +12743,101 @@ impl Compiler {
         (labels, gosub_targets)
     }
 
+    /// Collect `label:` + run-of-`! db` byte tables used by CODEPTR(label).
+    fn collect_label_data(stmts: &[Statement], out: &mut Vec<(String, Vec<u8>)>) {
+        let mut i = 0;
+        while i < stmts.len() {
+            if let Statement::Label(name) = &stmts[i] {
+                let mut bytes: Vec<u8> = Vec::new();
+                let mut j = i + 1;
+                let mut pure_data = true;
+                while j < stmts.len() {
+                    match &stmts[j] {
+                        Statement::Asm(text) => match Self::parse_db_bytes(text) {
+                            Some(b) => bytes.extend_from_slice(&b),
+                            None => {
+                                pure_data = false;
+                                break;
+                            }
+                        },
+                        _ => break,
+                    }
+                    j += 1;
+                }
+                if pure_data && !bytes.is_empty() {
+                    out.push((name.clone(), bytes));
+                }
+            }
+            // Recurse into nested bodies, same containers as collect_labels.
+            match &stmts[i] {
+                Statement::If(s) => {
+                    Self::collect_label_data(&s.then_body, out);
+                    for clause in &s.elseif_clauses {
+                        Self::collect_label_data(&clause.body, out);
+                    }
+                    Self::collect_label_data(&s.else_body, out);
+                }
+                Statement::For(s) => Self::collect_label_data(&s.body, out),
+                Statement::ForEach(s) => Self::collect_label_data(&s.body, out),
+                Statement::DoLoop(s) => Self::collect_label_data(&s.body, out),
+                Statement::WhileWend(s) => Self::collect_label_data(&s.body, out),
+                Statement::SelectCase(s) => {
+                    Self::collect_label_data(&s.pre_body, out);
+                    for case in &s.cases {
+                        Self::collect_label_data(&case.body, out);
+                    }
+                    Self::collect_label_data(&s.else_body, out);
+                }
+                Statement::Block(inner) => Self::collect_label_data(inner, out),
+                Statement::Try(s) => {
+                    Self::collect_label_data(&s.body, out);
+                    Self::collect_label_data(&s.catch, out);
+                    Self::collect_label_data(&s.finally, out);
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+
+    /// Parse `! db 1,2,3` (possibly several lines) into bytes.
+    /// Returns None when any line is not a plain `db` byte list.
+    fn parse_db_bytes(text: &str) -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let lower = line.to_ascii_lowercase();
+            if !lower.starts_with("db") {
+                return None;
+            }
+            let rest = &line[2..];
+            if !rest.starts_with(|c: char| c.is_whitespace()) {
+                return None;
+            }
+            for item in rest.split(',') {
+                let item = item.trim();
+                if item.is_empty() {
+                    return None;
+                }
+                let value = if let Some(hex) =
+                    item.strip_prefix("0x").or_else(|| item.strip_prefix("0X"))
+                {
+                    u32::from_str_radix(hex, 16).ok()?
+                } else {
+                    item.parse::<u32>().ok()?
+                };
+                if value > 0xFF {
+                    return None;
+                }
+                out.push(value as u8);
+            }
+        }
+        Some(out)
+    }
+
     fn collect_labels_recursive(
         stmts: &[Statement],
         labels: &mut HashSet<String>,
@@ -12799,6 +12899,16 @@ impl Compiler {
 
     /// Set up GOSUB context for a function body (if it has any labels/gosubs).
     fn setup_gosub_context(&mut self, fb: &mut FunctionBuilder, body: &[Statement]) {
+        // CODEPTR(label): materialise the bytes of every data label as a
+        // .rdata constant before the body is compiled.
+        self.codptr_label_globals.clear();
+        let mut label_data: Vec<(String, Vec<u8>)> = Vec::new();
+        Self::collect_label_data(body, &mut label_data);
+        for (name, bytes) in label_data {
+            let gep = self.module.add_bytes_global(&bytes);
+            self.codptr_label_globals.insert(normalize_name(&name), gep);
+        }
+
         let (labels, gosub_targets) = Self::collect_labels(body);
         // Filter out labels that are actually known SUB/FUNCTION names (parser ambiguity)
         let labels: HashSet<String> = labels
@@ -12907,6 +13017,20 @@ impl Compiler {
                 // register state is preserved across them (PB semantics).
                 let mut seq = vec![t.clone()];
                 let mut j = idx + 1;
+                // Judge label references against the whole candidate run: a
+                // label may be defined before the branch that names it
+                // (`NeLoop:` ... `jnz NeLoop`), so looking only at the lines
+                // already merged misses forward references.
+                let mut run_refs: Vec<String> = Vec::new();
+                let mut k = idx;
+                while k < stmts.len() {
+                    match &stmts[k] {
+                        Statement::Asm(t2) => run_refs.push(t2.clone()),
+                        Statement::Label(_) => {}
+                        _ => break,
+                    }
+                    k += 1;
+                }
                 // A plain PB label used as an ASM loop target must become a
                 // module-unique assembler label.  Keeping the bare name makes
                 // COFF emit a real symbol and two procedures using the same
@@ -12923,17 +13047,30 @@ impl Compiler {
                         // its loop target (`lp1:` followed by `! jns short
                         // lp1`).  LLVM inline asm cannot branch to a label
                         // outside the asm block, so pull the label into the
-                        // block when more ASM follows it.
-                        if j + 1 < stmts.len() && matches!(stmts[j + 1], Statement::Asm(_)) {
-                            let fn_name = self.current_fn_name.clone().unwrap_or_default();
-                            let qualified = format!("L{}_{}", fn_name, name);
-                            let def_idx = seq.len();
-                            asm_labels.push((name.clone(), qualified.clone(), def_idx));
-                            seq.push(format!("{}:", qualified));
-                            j += 1;
-                        } else {
+                        // block.
+                        let referenced = run_refs
+                            .iter()
+                            .any(|line| replace_asm_label_ref(line, name, "\u{1}") != *line);
+                        // A label that merely introduces a data table
+                        // (`! db ...`) must stay a PB label, or CODEPTR(name)
+                        // has no data to point at; every other label keeps the
+                        // historic behaviour of being folded into the block.
+                        let next_is_asm =
+                            j + 1 < stmts.len() && matches!(stmts[j + 1], Statement::Asm(_));
+                        let data_table = next_is_asm
+                            && match &stmts[j + 1] {
+                                Statement::Asm(t2) => Self::parse_db_bytes(t2).is_some(),
+                                _ => false,
+                            };
+                        if !referenced && (data_table || !next_is_asm) {
                             break;
                         }
+                        let fn_name = self.current_fn_name.clone().unwrap_or_default();
+                        let qualified = format!("L{}_{}", fn_name, name);
+                        let def_idx = seq.len();
+                        asm_labels.push((name.clone(), qualified.clone(), def_idx));
+                        seq.push(format!("{}:", qualified));
+                        j += 1;
                     } else {
                         break;
                     }
@@ -38267,6 +38404,16 @@ impl Compiler {
                     if let Some(info) = self.subs.get(&up).cloned() {
                         let target = self.codptr_address(&info);
                         let gv = Val::new(target, IrType::Ptr);
+                        return Some(Ok(fb.ptrtoint64(&gv)));
+                    }
+                    // CODEPTR(LabelName) — PB/Win lets a label carry a data
+                    // table (`label:` followed by `! db ...`) and takes its
+                    // address this way.  LLVM's 32-bit COFF backend emits 1
+                    // for `blockaddress`, so the bytes were materialised as a
+                    // .rdata constant by setup_gosub_context and we hand out
+                    // that address instead (same contents, same lifetime).
+                    if let Some(gep) = self.codptr_label_globals.get(&up) {
+                        let gv = Val::new(gep.clone(), IrType::Ptr);
                         return Some(Ok(fb.ptrtoint64(&gv)));
                     }
                 }
