@@ -63,6 +63,17 @@ fn main() {
         eprintln!("[CHK_CONSOLE] ERROR: source not found: {}", source.display());
         exit(2);
     }
+    // A bare `foo.bas` has an empty parent, which used to reach the compiler
+    // as `--include-dir ""` and broke every `#INCLUDE` next to the source.
+    // Resolve to an absolute path once so the source directory is always real.
+    let source = std::fs::canonicalize(&source).unwrap_or(source);
+    // Keep the log/argument form readable: canonicalize() returns a verbatim
+    // `\\?\` path on Windows, which then shows up in every -o / --include-dir
+    // line the user sees.  Drop the prefix for ordinary-length paths only.
+    let source = match source.to_str() {
+        Some(s) if s.len() <= 240 && s.starts_with(r"\\?\") => PathBuf::from(&s[4..]),
+        _ => source,
+    };
 
     let target = option_value(&raw, "--target").unwrap_or_default();
     let is_i686 = target.to_ascii_lowercase().contains("i686");
@@ -565,6 +576,9 @@ fn read_source(path: &Path) -> String {
 
 fn add_include_dir(args: &mut Vec<String>, dir: &Path) {
     let value = dir.to_string_lossy().to_string();
+    if value.trim().is_empty() {
+        return;
+    }
     let mut exists = false;
     let mut i = 0;
     while i + 1 < args.len() {
