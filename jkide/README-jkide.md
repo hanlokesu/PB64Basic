@@ -101,7 +101,10 @@ The `Compilers` menu appears between `Options` and `Tools`. Its items:
 
 `Setup.bat` **always overwrites the addon files** whenever you answer `Y` to
 the JK-IDE question - the five `User_*.bas` sources go into the `Addon\`
-folder and the prebuilt `userdll.dll` replaces the one next to `jk-ide.exe`.
+folder and the prebuilt `userdll.dll` is written to **both** `Addon\` and the
+folder next to `jk-ide.exe`. JK-IDE 2.5 loads the DLL from `Addon\`, so a DLL
+in the root alone is not enough: the `Compilers` menu only appears once
+`Addon\userdll.dll` exists (fix landed after v0.2.270).
 So if you already have JK-IDE (installed by an earlier PB64Basic release, by
 the author's package, or manually):
 
@@ -194,6 +197,18 @@ The menu reports compile errors the way JK-IDE itself does:
   Output Window (lines containing "Error " turn red automatically) and the
   editor jumps to the first error line with a red marker.
 * Success shows the compiler output and `EXITCODE=0` in the Output Window.
+
+### Run: which EXE gets started (fix after v0.2.270)
+
+`Compilers -> <compiler> -> Run` compiles first, then launches the product.
+The name comes from `#COMPILE EXE "name"` when present, otherwise
+`<stem>_x64.exe` / `<stem>_x86.exe` / `<stem>.exe`. A name without `=` is a
+relative name, so PB64Basic and PBWin write the EXE into the compiler working
+directory (`Pb64Cwd` / `PbwinCwd`), not next to the source. Run therefore
+probes the source folder first and then the matching compiler cwd before it
+reports "executable not found". Before v0.2.271 Run always looked for
+`<stem>_x64.exe` in the source folder and failed on any `#COMPILE EXE "name"`
+project.
 
 ## If the auto-download fails
 

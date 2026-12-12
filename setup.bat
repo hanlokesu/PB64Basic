@@ -217,6 +217,9 @@ copy /Y "%~dp0jkide\User_Menu.bas"   "%ADDON%\" >nul
 copy /Y "%~dp0jkide\User_Exit.bas"   "%ADDON%\" >nul
 copy /Y "%~dp0jkide\Userdll.bas"     "%ADDON%\" >nul
 copy /Y "%~dp0jkide\userdll.dll"     "%JKIDE_DIR%\" >nul
+rem JK-IDE 2.5 loads the addon from %JKIDE_DIR%\Addon\, not from the root, so
+rem the DLL has to exist in both places or the Compilers menu never appears.
+copy /Y "%~dp0jkide\userdll.dll"     "%ADDON%\" >nul
 copy /Y "%~dp0jkide\JK_Restore.exe" "%JKIDE_DIR%\" >nul
 rem A package downloaded from the internet keeps the Mark-of-the-Web on every
 rem file.  Windows then shows "Open File - Security Warning" each time

@@ -691,7 +691,7 @@ FUNCTION JK_RunCompiler(BYVAL which AS LONG) AS LONG
         IF RIGHT$(srcDir, 1) = "\" THEN srcDir = LEFT$(srcDir, LEN(srcDir) - 1)
         portOut = ENVIRON$("TEMP") + "\pb64_port\" + srcStem
         portSrc = portOut + "\" + srcStem + ".pb64" + srcExt
-        exeOut = LEFT$(f, LEN(f) - 4) + "_x64.exe"
+        exeOut = JK_TargetExePath$(f, "_x64")
         args = "build " + CHR$(34) + portSrc + CHR$(34) + " -o " + CHR$(34) + exeOut + CHR$(34) + " --exe --target x86_64-pc-windows-msvc --runtime-lib " + runtime
         args = args + " --include-dir " + CHR$(34) + portOut + CHR$(34)
         args = args + " --include-dir " + CHR$(34) + srcDir + CHR$(34)
@@ -712,7 +712,7 @@ FUNCTION JK_RunCompiler(BYVAL which AS LONG) AS LONG
       END IF
       IF LEN(runtime) = 0 THEN runtime = "pb_runtime_x86.obj"
       prepath = "set PATH=C:\Program Files\LLVM\bin;%PATH%" + $CRLF   ' clang must be findable by the LLVM backend
-      args = "build " + CHR$(34) + f + CHR$(34) + " --exe --target i686-pc-windows-msvc --runtime-lib " + runtime + " -o " + CHR$(34) + LEFT$(f, LEN(f) - 4) + "_x86.exe" + CHR$(34)
+      args = "build " + CHR$(34) + f + CHR$(34) + " --exe --target i686-pc-windows-msvc --runtime-lib " + runtime + " -o " + CHR$(34) + JK_TargetExePath$(f, "_x86") + CHR$(34)
       IF LEN(pb64Inc) THEN args = args + " --include-dir " + CHR$(34) + pb64Inc + CHR$(34)
     CASE %JKCOMP_PBXB64
       compname = "PBXB64"
@@ -723,7 +723,7 @@ FUNCTION JK_RunCompiler(BYVAL which AS LONG) AS LONG
         FUNCTION = 0
         EXIT FUNCTION
       END IF
-      args = "--gui -O3 -o " + CHR$(34) + LEFT$(f, LEN(f) - 4) + ".exe" + CHR$(34) + " " + CHR$(34) + f + CHR$(34)
+      args = "--gui -O3 -o " + CHR$(34) + JK_TargetExePath$(f, "") + CHR$(34) + " " + CHR$(34) + f + CHR$(34)
     CASE %JKCOMP_ANDROID_ARM64, %JKCOMP_ANDROID_X86, %JKCOMP_ANDROID_BOTH, %JKCOMP_RUN_ANDROID
       compname = "Android APK"
       isAndroid = 1
@@ -1035,6 +1035,61 @@ NoExeName:
   ON ERROR GOTO 0
   FUNCTION = ""
 END FUNCTION
+
+FUNCTION JK_StemOf$(BYVAL srcFile AS STRING) AS STRING
+' File name without folder and without extension
+' ("D:\x\TEST270E.BAS" -> "TEST270E", "...\JKIDE_DEMO.exe" -> "JKIDE_DEMO").
+' The Run commands need the bare stem for taskkill; the old code recomputed it
+' inline three times and always appended "_x64"/"_x86", which broke as soon as
+' #COMPILE EXE renamed the product (HAN 2026-12-12).
+  LOCAL s AS STRING
+  s = PATHNAME$(NAMEX, srcFile)
+  IF INSTR(s, ".") > 0 THEN s = LEFT$(s, INSTR(s, ".") - 1)
+  FUNCTION = s
+END FUNCTION
+
+FUNCTION JK_TargetExePath$(BYVAL srcFile AS STRING, BYVAL defExtra AS STRING) AS STRING
+' Full path of the EXE the next compile of srcFile will produce.
+' `#COMPILE EXE "name"` outranks `-o` (pbcompiler/src/codegen.rs:944
+' resolve_target_path returns the explicit name before looking at -o), so the
+' Run commands must resolve exactly that name instead of guessing
+' "<source>_x64.exe".  defExtra is the per-compiler fallback suffix:
+' "_x64" (PB64Basic 64bit), "_x86" (32bit), "" (PBWin / PBXB64).
+  LOCAL dir AS STRING
+  LOCAL nm AS STRING
+  dir = PATHNAME$(PATH, srcFile)
+  IF LEN(dir) > 0 THEN
+    IF RIGHT$(dir, 1) <> "\" THEN dir = dir + "\"
+  END IF
+  nm = JK_SourceExeName$(srcFile)
+  IF LEN(nm) = 0 THEN nm = JK_StemOf$(srcFile) + defExtra + ".exe"
+  FUNCTION = dir + nm
+END FUNCTION
+
+FUNCTION JK_FindProducedExe$(BYVAL exePath AS STRING, BYVAL compCwd AS STRING) AS STRING
+' Where did the linker actually write the EXE?
+' PB/Win and PB64Basic create the product in the compiler's current directory
+' unless the name carries a path: a #COMPILE EXE "name" without "=" is a plain
+' relative name (pbcompiler/src/codegen.rs:918 -> PathBuf::from(name)), so with
+' cwd = Pb64Cwd / PbwinCwd the EXE lands there, not next to the source.  Prefer
+' the copy next to the source, then the compiler cwd, then return exePath so the
+' caller can still report the expected location (HAN 2026-12-12, PUMP tid=142).
+  LOCAL cand AS STRING
+  IF ISFILE(exePath) THEN
+    FUNCTION = exePath
+    EXIT FUNCTION
+  END IF
+  IF LEN(compCwd) > 0 THEN
+    IF RIGHT$(compCwd, 1) <> "\" THEN compCwd = compCwd + "\"
+    cand = compCwd + PATHNAME$(NAMEX, exePath)
+    IF ISFILE(cand) THEN
+      FUNCTION = cand
+      EXIT FUNCTION
+    END IF
+  END IF
+  FUNCTION = exePath
+END FUNCTION
+
 SUB JK_RunCompiledExe(BYVAL exePath AS STRING)
   LOCAL exeDir AS STRING
   LOCAL zOp AS ASCIIZ * 16
@@ -1066,7 +1121,7 @@ SUB JK_RunLastCompiled()
 ' to the active source and start it via ShellExecuteA; the IDE's own handler
 ' passes only the bare file name, which fails when the source folder contains
 ' spaces (HAN 2026-12-07).
-  LOCAL f AS STRING, stem AS STRING, exePath AS STRING, exeName AS STRING
+  LOCAL f AS STRING, stem AS STRING, exePath AS STRING
   f = JK_ActiveFile$()
   IF ISFALSE ISFILE(f) THEN f = JK_ResolveActiveFile$(f)
   IF LEN(f) = 0 THEN
@@ -1078,9 +1133,21 @@ SUB JK_RunLastCompiled()
     stem = MID$(stem, INSTR(stem, "\") + 1)
   LOOP
   IF INSTR(stem, ".") > 0 THEN stem = LEFT$(stem, INSTR(stem, ".") - 1)
-  exeName = JK_SourceExeName$(f)
-  IF LEN(exeName) = 0 THEN exeName = stem + ".exe"
-  exePath = LEFT$(f, LEN(f) - LEN(stem) - 4) + "\" + exeName
+  ' "Execute last compiled" is compiler-agnostic, so probe the per-compiler
+  ' default names when #COMPILE EXE did not pin one: _x64, then _x86, then the
+  ' plain PBWin/PBXB64 name (HAN 2026-12-12).
+  exePath = JK_TargetExePath$(f, "_x64")
+  IF ISFALSE ISFILE(exePath) THEN
+    IF ISFILE(JK_TargetExePath$(f, "_x86")) THEN
+      exePath = JK_TargetExePath$(f, "_x86")
+    ELSEIF ISFILE(JK_TargetExePath$(f, "")) THEN
+      exePath = JK_TargetExePath$(f, "")
+    END IF
+  END IF
+  ' The product may sit in the compiler cwd instead of the source folder.
+  IF ISFALSE ISFILE(exePath) THEN exePath = JK_FindProducedExe$(exePath, JK_IniValue$("Compilers", "Pb64Cwd"))
+  IF ISFALSE ISFILE(exePath) THEN exePath = JK_FindProducedExe$(exePath, JK_IniValue$("Compilers", "PbwinCwd"))
+  IF ISFALSE ISFILE(exePath) THEN exePath = JK_FindProducedExe$(exePath, JK_IniValue$("Compilers", "Pbxb64Cwd"))
   JK_RunCompiledExe exePath
 END SUB
 
@@ -1268,45 +1335,35 @@ FUNCTION JK_CompileAndRun(BYVAL which AS LONG) AS LONG
       END IF
       rc = JK_CompilePBWinSync()
       IF rc = 0 THEN
-        JK_RunCompiledExe exePath
+        JK_RunCompiledExe JK_FindProducedExe$(exePath, wd)
       ELSE
         JK_DeleteStaleExe exePath, runStem
         JK_SendOutput "PBWin 10 compile failed - not running (EXITCODE=" + TRIM$(STR$(rc)) + ")", &HFF
       END IF
     CASE %JKCOMP_RUN_PB64
-      exePath = LEFT$(f, LEN(f) - 4) + "_x64.exe"
-      stem = f
-      DO WHILE INSTR(stem, "\") > 0
-        stem = MID$(stem, INSTR(stem, "\") + 1)
-      LOOP
-      IF INSTR(stem, ".") > 0 THEN stem = LEFT$(stem, INSTR(stem, ".") - 1)
-      stem = stem + "_x64"
+      exePath = JK_TargetExePath$(f, "_x64")
+      stem = JK_StemOf$(exePath)
       IF JK_DeleteStaleExe(exePath, stem) = 0 THEN
         FUNCTION = -1
         EXIT FUNCTION
       END IF
       rc = JK_RunCompiler(%JKCOMP_PB64)
       IF rc = 0 THEN
-        JK_RunCompiledExe exePath
+        JK_RunCompiledExe JK_FindProducedExe$(exePath, JK_IniValue$("Compilers", "Pb64Cwd"))
       ELSE
         JK_DeleteStaleExe exePath, stem
         JK_SendOutput "PB64Basic (64bit) compile failed - not running (EXITCODE=" + TRIM$(STR$(rc)) + ")", &HFF
       END IF
     CASE %JKCOMP_RUN_PB64X86
-      exePath = LEFT$(f, LEN(f) - 4) + "_x86.exe"
-      stem = f
-      DO WHILE INSTR(stem, "\") > 0
-        stem = MID$(stem, INSTR(stem, "\") + 1)
-      LOOP
-      IF INSTR(stem, ".") > 0 THEN stem = LEFT$(stem, INSTR(stem, ".") - 1)
-      stem = stem + "_x86"
+      exePath = JK_TargetExePath$(f, "_x86")
+      stem = JK_StemOf$(exePath)
       IF JK_DeleteStaleExe(exePath, stem) = 0 THEN
         FUNCTION = -1
         EXIT FUNCTION
       END IF
       rc = JK_RunCompiler(%JKCOMP_PB64X86)
       IF rc = 0 THEN
-        JK_RunCompiledExe exePath
+        JK_RunCompiledExe JK_FindProducedExe$(exePath, JK_IniValue$("Compilers", "Pb64Cwd"))
       ELSE
         JK_DeleteStaleExe exePath, stem
         JK_SendOutput "PB64Basic (32bit) compile failed - not running (EXITCODE=" + TRIM$(STR$(rc)) + ")", &HFF
@@ -1319,19 +1376,15 @@ FUNCTION JK_CompileAndRun(BYVAL which AS LONG) AS LONG
         JK_SendOutput "Android build/install failed - not launched (EXITCODE=" + TRIM$(STR$(rc)) + ")", &HFF
       END IF
     CASE %JKCOMP_RUN_PBXB64
-      exePath = LEFT$(f, LEN(f) - 4) + ".exe"
-      stem = f
-      DO WHILE INSTR(stem, "\") > 0
-        stem = MID$(stem, INSTR(stem, "\") + 1)
-      LOOP
-      IF INSTR(stem, ".") > 0 THEN stem = LEFT$(stem, INSTR(stem, ".") - 1)
+      exePath = JK_TargetExePath$(f, "")
+      stem = JK_StemOf$(exePath)
       IF JK_DeleteStaleExe(exePath, stem) = 0 THEN
         FUNCTION = -1
         EXIT FUNCTION
       END IF
       rc = JK_RunCompiler(%JKCOMP_PBXB64)
       IF rc = 0 THEN
-        JK_RunCompiledExe exePath
+        JK_RunCompiledExe JK_FindProducedExe$(exePath, JK_IniValue$("Compilers", "Pbxb64Cwd"))
       ELSE
         JK_DeleteStaleExe exePath, stem
         JK_SendOutput "PBXB64 compile failed - not running (EXITCODE=" + TRIM$(STR$(rc)) + ")", &HFF
