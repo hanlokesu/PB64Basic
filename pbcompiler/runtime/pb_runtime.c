@@ -15871,6 +15871,9 @@ int pb_graphic_arc(int x1, int y1, int x2, int y2, double start, double end, int
     int sx = 0, sy = 0, ex = 0, ey = 0;
     pb_angle_point(cx, cy, rx, ry, start, &sx, &sy);
     pb_angle_point(cx, cy, rx, ry, end, &ex, &ey);
+    /* A sub-pixel sweep rounds both endpoints to the same pixel and GDI
+       answers with a full ellipse.  PBWin leaves nothing visible. */
+    if (sx == ex && sy == ey && fabs(end - start) < 3.141592653589793) return 1;
     void* pen = CreatePen(g_gr_style, g_gr_width, (unsigned long)(unsigned int)color);
     void* old = SelectObject(g_gr_dc, pen);
     int ok = Arc(g_gr_dc, x1, y1, x2, y2, sx, sy, ex, ey);
@@ -15887,6 +15890,21 @@ int pb_graphic_pie(int x1, int y1, int x2, int y2, double start, double end, int
     pb_angle_point(cx, cy, rx, ry, end, &ex, &ey);
     void* pen = CreatePen(g_gr_style, g_gr_width, (unsigned long)(unsigned int)color);
     void* oldp = SelectObject(g_gr_dc, pen);
+    /* 0993 draws its bisector as Pie(..., a-0.001, a+0.001, %rgb_DarkRed).
+       At that span both endpoints land on the same pixel and GDI answers
+       with a full ellipse, so the wedge colour painted the whole outline.
+       PBWin shows just the two radii, so emit those and skip Pie. */
+    if (sx == ex && sy == ey && fabs(end - start) < 3.141592653589793) {
+        int mx = (int)lround(cx), my = (int)lround(cy);
+        MoveToEx(g_gr_dc, mx, my, 0);
+        LineTo(g_gr_dc, sx, sy);
+        MoveToEx(g_gr_dc, mx, my, 0);
+        LineTo(g_gr_dc, ex, ey);
+        SelectObject(g_gr_dc, oldp);
+        if (pen) DeleteObject(pen);
+        pb_graphic_present_ctl();
+        return 1;
+    }
     void* br = fillstyle ? CreateSolidBrush((unsigned long)(unsigned int)fillcolor) : GetStockObject(5);
     void* oldb = SelectObject(g_gr_dc, br);
     int ok = Pie(g_gr_dc, x1, y1, x2, y2, sx, sy, ex, ey);
