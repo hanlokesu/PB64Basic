@@ -2290,8 +2290,14 @@ impl Preprocessor {
             return false;
         }
 
-        // Handle expr - expr (non-zero is true)
-        // Simple: just check if it's a defined constant
+        // Bare integer/arithmetic expression: PB/Win treats a non-zero
+        // constant expression as true.  `#IF 1` / `#IF 0` are common legacy
+        // enable/disable guards; before this fallback every bare number (and
+        // any expression that was not a comparison or %CONSTANT) evaluated to
+        // false, silently dropping the whole guarded block.
+        if let Some(v) = self.eval_arith_expr(s) {
+            return v != 0.0;
+        }
         false
     }
 
@@ -3487,4 +3493,25 @@ fn builtin_equate_value(name_upper: &str) -> Option<i64> {
         .iter()
         .find(|(k, _)| *k == name_upper)
         .map(|(_, v)| *v)
+}
+
+#[cfg(test)]
+mod if_condition_tests {
+    use super::*;
+
+    #[test]
+    fn bare_integer_literals_are_truthy() {
+        let p = Preprocessor::new();
+        assert!(p.evaluate_if_condition("1"));
+        assert!(p.evaluate_if_condition("2"));
+        assert!(p.evaluate_if_condition("&H1"));
+        assert!(!p.evaluate_if_condition("0"));
+    }
+
+    #[test]
+    fn arithmetic_literal_is_truthy() {
+        let p = Preprocessor::new();
+        assert!(p.evaluate_if_condition("2 + 3"));
+        assert!(!p.evaluate_if_condition("2 - 2"));
+    }
 }
