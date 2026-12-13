@@ -623,42 +623,87 @@ fn parse_compile_directive(line: &str) -> Option<CompileDirective> {
     };
     Some(CompileDirective { kind, has_eq, name })
 }
-/// Auto-detect the Windows SDK import-library directory so users do not have
-/// to pass --lib-dir by hand. Scans the standard install roots and picks the
-/// newest installed version whose `um\x64` folder exists.
-fn detect_sdk_lib_dir(target: &str) -> Option<String> {
-    let roots = [
+/// Roots to scan for the Windows SDK import libraries.
+///
+/// The registry value `KitsRoot10` is authoritative: once an SDK has been
+/// installed, its location is "locked" and later installers keep using that
+/// drive, so a machine can legitimately sit outside `C:\Program Files*`.
+/// Hard-coding only the two Program Files roots therefore misses those
+/// machines even though the SDK (and its registry entry) is perfectly valid.
+fn sdk_install_roots() -> Vec<String> {
+    let mut roots: Vec<String> = Vec::new();
+    for key in [
+        r"HKLM\SOFTWARE\Microsoft\Windows Kits\Installed Roots",
+        r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots",
+    ] {
+        let out = std::process::Command::new("reg")
+            .args(["query", key, "/v", "KitsRoot10"])
+            .output();
+        if let Ok(o) = out {
+            if o.status.success() {
+                let text = String::from_utf8_lossy(&o.stdout);
+                for line in text.lines() {
+                    // "    KitsRoot10    REG_SZ    D:\Windows Kits\10\"
+                    if let Some(p) = line.find("REG_SZ") {
+                        let value = line[p + "REG_SZ".len()..].trim();
+                        if !value.is_empty() {
+                            roots.push(Path::new(value).join("Lib").to_string_lossy().into_owned());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for r in [
         r"C:\Program Files (x86)\Windows Kits\10\Lib",
         r"C:\Program Files\Windows Kits\10\Lib",
-    ];
+    ] {
+        roots.push(r.to_string());
+    }
+    let mut seen = std::collections::HashSet::new();
+    roots.retain(|r| seen.insert(r.to_lowercase()));
+    roots
+}
+
+/// Newest version folder under one SDK root whose `um\<arch>` directory exists.
+fn newest_um_lib(root: &Path, arch: &str) -> Option<(Vec<u64>, String)> {
+    let entries = std::fs::read_dir(root).ok()?;
     let mut best: Option<(Vec<u64>, String)> = None;
-    for root in roots.iter() {
-        let root_path = Path::new(root);
-        let entries = match std::fs::read_dir(root_path) {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            // Version folders look like "10.0.26100.0"; skip non-version names.
-            let ver: Vec<u64> = name
-                .split('.')
-                .filter_map(|s| s.parse::<u64>().ok())
-                .collect();
-            if ver.is_empty() {
-                continue;
-            }
-            let arch = if target.contains("i686") || target.contains("i386") {
-                "x86"
-            } else {
-                "x64"
-            };
-            let um_dir = root_path.join(&name).join("um").join(arch);
-            if !um_dir.is_dir() {
-                continue;
-            }
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // Version folders look like "10.0.26100.0"; skip non-version names.
+        let ver: Vec<u64> = name
+            .split('.')
+            .filter_map(|s| s.parse::<u64>().ok())
+            .collect();
+        if ver.is_empty() {
+            continue;
+        }
+        let um_dir = root.join(&name).join("um").join(arch);
+        if !um_dir.is_dir() {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(bv, _)| ver > *bv) {
+            best = Some((ver, um_dir.to_string_lossy().into_owned()));
+        }
+    }
+    best
+}
+
+/// Auto-detect the Windows SDK import-library directory so users do not have
+/// to pass --lib-dir by hand. Scans the registry-declared root plus the two
+/// Program Files roots and picks the newest version whose `um\<arch>` exists.
+fn detect_sdk_lib_dir(target: &str) -> Option<String> {
+    let arch = if target.contains("i686") || target.contains("i386") {
+        "x86"
+    } else {
+        "x64"
+    };
+    let mut best: Option<(Vec<u64>, String)> = None;
+    for root in sdk_install_roots() {
+        if let Some((ver, path)) = newest_um_lib(Path::new(&root), arch) {
             if best.as_ref().is_none_or(|(bv, _)| ver > *bv) {
-                best = Some((ver, um_dir.to_string_lossy().into_owned()));
+                best = Some((ver, path));
             }
         }
     }
@@ -1547,4 +1592,52 @@ fn base64_encode(data: &[u8]) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod sdk_root_tests {
+    use super::*;
+    use std::fs;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("pb64_sdk_scan_{}_{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn newest_version_with_um_arch_wins() {
+        let root = scratch("newest");
+        for (v, arch) in [
+            ("10.0.100.0", "x64"),
+            ("10.0.22000.0", "x64"),
+            ("10.0.30000.0", "arm64"),
+        ] {
+            fs::create_dir_all(root.join(v).join("um").join(arch)).unwrap();
+        }
+        let (ver, path) = newest_um_lib(&root, "x64").expect("x64 um dir");
+        assert_eq!(ver, vec![10, 0, 22000, 0]);
+        assert!(path.contains("10.0.22000.0"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn version_without_um_arch_is_skipped() {
+        let root = scratch("skip");
+        fs::create_dir_all(root.join("10.0.9.0").join("um").join("x64")).unwrap();
+        fs::create_dir_all(root.join("10.0.10.0").join("Include")).unwrap();
+        let (ver, _) = newest_um_lib(&root, "x64").expect("older version still usable");
+        assert_eq!(ver, vec![10, 0, 9, 0]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn arch_selects_the_matching_um_dir() {
+        let root = scratch("arch");
+        fs::create_dir_all(root.join("10.0.1.0").join("um").join("x86")).unwrap();
+        assert!(newest_um_lib(&root, "x86").is_some());
+        assert!(newest_um_lib(&root, "x64").is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
 }
