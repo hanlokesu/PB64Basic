@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 488 (v0.2.278). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 489 (v0.2.279). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 489 (v0.2.279): Windows SDK detection reads the registry KitsRoot10 value (HKLM, plus the WOW6432Node view) before falling back to the two Program Files roots, then picks the newest Lib\<version>\um\<arch> across all of them - the SDK root is fixed by the first install and can sit on any drive, so the old C:\Program Files-only scan could resolve nothing. Three unit tests cover newest-version selection, a version without um\<arch>, and arch matching; behaviour on this machine is unchanged (10.0.26100.0\um\x86 and um\x64). Examples: two untracked "- Copy" fixtures and their build products were removed, and batch489_test pins the v0.2.279 floor. Full: 567 .bas files, 565 standalone programs compiled 0 failed on x64 and i686 (2 _inc fragments); x64 --all-headless 403 compiled / 399 ran OK / 0 failed / 4 no-exe; cargo test 7/7, fmt/clippy 0. No statement coverage change (952 rows, 918 implemented).
 > batch 488 (v0.2.278): measurement-only release - `--opt 0|1|2|3` is now a build switch, and the first A/B of the same IR at three levels showed `-O2` was already the fastest: five-run medians at SIG_LEN=104 are x64 4.48 / 4.06 / 3.23 s and i686 3.22 / 2.62 / 2.71 s for -O0/-O1/-O2, with byte-identical numeric output from all six binaries. `-O1` is not adopted; the default stays -O2 for single-unit builds and -O0 for the split main module. `--opt` rejects a missing or out-of-range value with exit code 2. Full: x64 `--compile-all` 566/0, i686 566/0, x64 `--all-headless` 403 compiled / 399 ran OK / 0 failed / 4 no-exe, `cargo test` 9/9, fmt/clippy 0. No statement coverage change (952 rows, 918 implemented).
 > batch 487 (v0.2.277): `CODEPTR(<code label>)` - a `label:` followed by `! db ...` is now addressable. LLVM 22's i686 COFF backend miscompiles `blockaddress` to 1 (reproduced with plain C), so the compiler emits the label's bytes as a 4-byte-aligned .rdata constant and returns that address; the inline `db` bytes stay in place. Inline-asm label folding is now driven by references across the whole run, so forward targets such as `NeLoop:` keep folding into the block while `! db` data labels stay PB labels - the old backward-only check left unresolved `neexit`/`eqexit` symbols in `batch481_test`. Johan's `Detect HyperV.bas` (PUMP pid 159) now compiles and runs on i686 ("Not inside a Hyper-V virtual machine."), and the x64 build links (the sample itself is x86-only: `StrPtr` in a `DWORD`, `esi`/`edi`). `examples/batch487_test.bas` pins the bytes, a DWORD read and a second table; x64/i686 exit 0. Full: x64 `--compile-all` 566/0, i686 566/0, x64 `--all-headless` 403 compiled / 399 ran OK / 0 failed / 4 no-exe, `cargo test` 4/4, fmt/clippy 0. Boundary: only plain `db` byte lists are materialised (`db "AB"`, `dw`, `dd` still unsupported); the pointer is read-only.
 > batch 486 (v0.2.276): batch18 residual close-out - 0993's bisector exposed two real gaps.  A `GRAPHIC PIE` whose start and end angles are a sub-pixel apart (`a-0.001, a+0.001`) rounds both endpoints onto the same pixel, and GDI answers a coincident start/end with a full ellipse, so the wedge colour repainted the whole outline: the reference was a blue upper arc, a red lower-right arc and a dark-red bisector, PB64 was a black ellipse.  `pb_graphic_pie` now draws just the two radii for that degenerate sweep and `pb_graphic_arc` skips it.  Second, `%rgb_DarkRed` was unknown and folded to 0 because the built-in table carried only 29 of the 139 `%RGB_*` names that PBWin's `compiler-built-in.inc` defines; the remaining 111 unique names are now compiled in with their exact values.  0993 went 0.934% -> 0.237% (residual one-pixel arc antialiasing).  `examples/batch486_test.bas` pins a colour sample and the degenerate-pie path.  Remaining batch18 non-identical samples are boundaries: 1217 GDI+ wide-line antialiasing, 0439 PrintWindow child-window capture, 1064 timer phase, 1014 animation frame, five `no_pair` x86-only ABI or own-array overrun.  `0274` remains x86-only on x64 and `0820` remains `no_pair`.
@@ -1339,6 +1340,35 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.279 (2026-12-13)
+
+Windows SDK detection now finds installations outside `C:\Program Files*`.
+
+* **Why.** The SDK install root is fixed by the first install and can sit on
+  any drive. Detection scanned only `C:\Program Files` and
+  `C:\Program Files (x86)`, so a machine whose SDK lives elsewhere resolved no
+  `um\<arch>` directory and could not link.
+* **What changed.** `detect_sdk_lib_dir` reads
+  `HKLM\SOFTWARE\Microsoft\Windows Kits\Installed Roots\KitsRoot10` and the
+  WOW6432Node view, appends the two Program Files roots, de-duplicates them,
+  and picks the newest `Lib\<version>\um\<arch>` across every root. Three unit
+  tests cover newest-version selection, a version without `um\<arch>`, and arch
+  matching.
+* **Behaviour on this machine is unchanged**: the registry value and the old
+  scan resolve to the same `10.0.26100.0\um\x86` and `um\x64`.
+* **Examples cleanup.** Two untracked copies, `batch316_Menu_Test - Copy.bas`
+  and `batch327_test - Copy.bas`, were removed together with their build
+  products, so the repository and the shipped package now carry the same
+  example set.
+* **Verification.** 567 `.bas` files in the tree: 565 standalone programs
+  compiled with 0 failures on both x64 and i686 (the two `_inc.bas` files are
+  `#INCLUDE` fragments, not programs). x64 `--all-headless` 403 compiled /
+  399 ran OK / 0 failed / 4 no-exe. `cargo test --release -p pbcompiler` 7/7,
+  `cargo fmt --check` and `clippy -D warnings` clean.
+* **Boundary.** This is a build-time lookup only. It does not change code
+  generation, the runtime ABI or statement coverage (952 rows, 918
+  implemented).
+
 ### v0.2.278 (2026-12-12)
 
 `--opt 0|1|2|3` can pin the clang optimization level per build. Measuring it
