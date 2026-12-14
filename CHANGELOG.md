@@ -5,6 +5,239 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.281 (2026-12-14)
+
+Packaging-only follow-up: the installer now asks PB/Win where its headers are, and lets the user choose when several PowerBASIC installations are present.
+
+* **The report.** A batch run against v0.2.280 resolved `PBCC50\WINAPI` although the only PowerBASIC installation on that machine was PB/Win 10, with its headers moved to `E:\PBWIN10\WINAPI`. The headers PB/CC ships are a different set, and a new PowerBASIC user has no PB/CC at all.
+* **Why it happened.** `setup.ps1` took the first folder that contained `Win32Api.inc`. Two orderings could put PB/CC first: the registry walk enumerated `HKCU\Software\PowerBASIC` recursively (the `PB/CC` key sorts before `PB/Win`), and every `Program Files` candidate was probed before any drive-root installation, so a PB/CC under `Program Files (x86)` beat `C:\PBWin10` or `E:\PBWIN10`. The installer never read `PBWin.ini`.
+* **PBWin.ini first.** For each PB/Win installation the setup reads `[Paths]` `Include0..Include7` from `<install>\bin\PBWin.ini` and probes those folders before the conventional `\WINAPI`, so a moved or portable header folder is found with no switch. `Win32Api.inc` is still required, so a stale ini entry cannot win over a real header set.
+* **Numbered choice.** With more than one installation the setup prints them - PB/Win, PB/DLL, PB/CC, newest version first, PB/CC flagged as a different header set - and asks for a number; Enter takes the first. Invalid input re-asks. `-NonInteractive` (or a redirected stdin) takes the first automatically, and `-IncludeDir` still wins over everything.
+* **Scope.** No compiler source change, no statement coverage change (952 rows, 918 implemented); batch 490 is reused, as with the earlier packaging-only releases.
+
+### v0.2.280 (2026-12-14)
+
+`#IF` now evaluates bare numeric and bitwise constant expressions the way
+PB/Win does, so legacy `#IF 1` guards no longer disappear.
+
+* **The bug.** Walt Decker's `LEGACY_000.bas` compiled under PB/Win 10 but
+  failed on PB64Basic at line 50 with `unknown statement/subroutine
+  DWMSETWINDOWATTRIBUTE` (exit 462). The `DECLARE` sat inside `#IF 1 ...
+  #ENDIF`; the old evaluator treated the bare `1` as false, dropped the whole
+  block before parsing, and the call had no declaration. The same failure
+  applied to any bare numeric constant, so `#IF 0` and `#IF 1` both looked
+  inactive.
+* **The fix.** A bare constant expression is now evaluated for its truth
+  value, not silently defaulted to false. The evaluator first uses the exact
+  64-bit integer path when the expression contains no `/`, `\` or `CVQ`; that
+  path resolves decimal/hex literals, parentheses, `+ - *`, bitwise
+  `AND/OR/XOR/NOT`, shifts and `TRUE`/`FALSE`/built-in equates. Expressions
+  that need PBWin's floating-point divide and banker's rounding, or `CVQ`,
+  still go through `eval_arith_expr`.
+* **Two connected evaluator defects.** `split_top_level` used to leave the
+  separator at the end of the previous operand (`#IF 1 AND 1` became
+  `["1 AND ", "1"]`), so every bare `AND`/`OR` expression evaluated false.
+  It now ends each segment before the separator. Separately, an early exact
+  integer evaluation keeps `AND`/`OR` bitwise: `&H1000 AND &H0FFF` is zero
+  even though both operands are non-zero; the boolean splitter is reserved
+  for `%DEF` and comparison guards.
+* **Built-in booleans.** A bare `%TRUE` / `%FALSE` (and any built-in equate
+  such as `%BLUE`) now resolves through the shared built-in table instead of
+  the old `self.constants`-only lookup, which returned false for every
+  compiler built-in.
+* **Tests.** `cargo test -p pb` now has 11 unit tests, including bare decimal,
+  hex, arithmetic, parentheses, `NOT`, `AND`/`OR` splitting, bitwise masks,
+  `TRUE`/`FALSE` and built-in equates. `examples/batch490_test.bas` pins the
+  v0.2.280 floor, a `DECLARE` inside `#IF 1`, the `#IF 2 + 3` / `#IF 2 - 2`
+  pair, `%TRUE`/`%FALSE`, `NOT 0`/`NOT -1`, `(1)`, `1 AND 1` and `1 OR 0`.
+* **Verification.** Full: 568 `.bas` files, 566 standalone programs compiled 0 failed on x64 and i686 (2 `_inc` fragments); x64 `--all-headless` 404 compiled / 400 ran OK / 0 failed / 4 no-exe; `cargo test` 11/11 (`-p pb`) and 7/7 (`--release -p pbcompiler`), fmt/clippy 0. No statement coverage change (952 rows, 918 implemented).
+* **Boundary.** This is compile-time `#IF` evaluation only; code generation,
+  the runtime ABI and statement coverage are unchanged (952 rows, 918
+  implemented). `/` and `\` retain PBWin's floating-point divide plus
+  banker's rounding, and `CVQ` keeps its existing byte-packing semantics.
+
+### v0.2.279 (2026-12-13)
+
+Windows SDK detection now finds installations outside `C:\Program Files*`.
+
+* **Why.** The SDK install root is fixed by the first install and can sit on
+  any drive. Detection scanned only `C:\Program Files` and
+  `C:\Program Files (x86)`, so a machine whose SDK lives elsewhere resolved no
+  `um\<arch>` directory and could not link.
+* **What changed.** `detect_sdk_lib_dir` reads
+  `HKLM\SOFTWARE\Microsoft\Windows Kits\Installed Roots\KitsRoot10` and the
+  WOW6432Node view, appends the two Program Files roots, de-duplicates them,
+  and picks the newest `Lib\<version>\um\<arch>` across every root. Three unit
+  tests cover newest-version selection, a version without `um\<arch>`, and arch
+  matching.
+* **Behaviour on this machine is unchanged**: the registry value and the old
+  scan resolve to the same `10.0.26100.0\um\x86` and `um\x64`.
+* **Examples cleanup.** Two untracked copies, `batch316_Menu_Test - Copy.bas`
+  and `batch327_test - Copy.bas`, were removed together with their build
+  products, so the repository and the shipped package now carry the same
+  example set.
+* **Verification.** 567 `.bas` files in the tree: 565 standalone programs
+  compiled with 0 failures on both x64 and i686 (the two `_inc.bas` files are
+  `#INCLUDE` fragments, not programs). x64 `--all-headless` 403 compiled /
+  399 ran OK / 0 failed / 4 no-exe. `cargo test --release -p pbcompiler` 7/7,
+  `cargo fmt --check` and `clippy -D warnings` clean.
+* **Boundary.** This is a build-time lookup only. It does not change code
+  generation, the runtime ABI or statement coverage (952 rows, 918
+  implemented).
+
+### v0.2.278 (2026-12-12)
+
+`--opt 0|1|2|3` can pin the clang optimization level per build. Measuring it
+settled a question the project had been guessing at: `-O2` was already the
+default for ordinary programs, and lowering the level makes PB64Basic slower,
+so `-O1` is not adopted as a speed-up.
+
+* **What the pipeline actually did.** A program whose largest function stays
+  below the split threshold is compiled as one unit at `-O2`. Only when a
+  function is large enough to split does the main unit go to `-O0` and the split
+  module try `-O1`, then `-O0 -fast-isel`, then plain `-O0`. BigFloat at 104
+  limbs (23.6k IR lines) does not split, so it was always `-O2`. An earlier
+  public statement that the normal path was `-O0` was wrong and has been
+  corrected in the thread where it was made.
+* **Same IR, three levels, five runs each** (SIG_LEN=104, one pass, medians in
+  seconds): x64 `-O0` 4.48, `-O1` 4.06, `-O2` 3.23; i686 `-O0` 3.22, `-O1` 2.62,
+  `-O2` 2.71. All six binaries wrote byte-identical numeric results, so the
+  levels differ only in speed.
+* **Decision.** The default is unchanged. `-O1` is not a speed lever here: on
+  x64 it costs about 20% against `-O2`. The distance to PB/CC (about 2.4x on
+  Johan's same-machine 104-limb numbers) and to FreeBASIC has to be closed in
+  the IR we emit, not in the `-O` digit.
+* **The switch.** `--opt N` forces every object to `-ON`, including the split
+  module, which tries N first and falls back to the existing chain. A missing
+  value, a non-number or a value above 3 exits with code 2 instead of being
+  ignored; `--help` lists the option.
+
+Boundary: measured on one machine (i9-9900K), single-threaded, one integer
+workload. It does not predict other programs; it only rules out "the missing
+speed-up is `-O1`".
+
+### v0.2.277 (2026-12-12)
+
+`CODEPTR(<code label>)` now works: a `label:` followed by `! db ...` can be taken
+as an address from PowerBASIC, so PB/Win sources that build read-only tables in
+the code segment compile and run instead of failing with "Missing declaration".
+
+* **The address is a real one.** LLVM 22's 32-bit COFF backend miscompiles
+  `blockaddress` - a plain C `static void *t = &&label;` compiled with
+  `clang --target=i686-pc-windows-msvc` emits `.long 1` - so the compiler does
+  not use it. `setup_gosub_context` now collects every `label:` that is followed
+  by a run of plain `! db` byte lines, emits the bytes as a 4-byte-aligned
+  `.rdata` constant, and `CODEPTR(label)` returns that address. The original
+  `db` bytes stay in the code stream, so the layout is unchanged for anything
+  that reads the label through inline assembly.
+* **ASM label folding is reference-driven over the whole run.** A plain PB label
+  used as an inline-asm branch target is still folded into the asm block (and
+  renamed `L<proc>_<label>`), including forward references such as `NeLoop:`
+  followed later by `jnz NeLoop`; a label that introduces `! db` data stays a PB
+  label so `CODEPTR` has something to point at. The previous rule (fold only if
+  an earlier line already named the label) left unresolved symbols in
+  `examples/batch481_test.bas`.
+* **Verified against the real report.** Johan's `Detect HyperV.bas` (PUMP thread
+  28, pid 159) compiles to `DetectHyperV.exe` for i686 and prints "Not inside a
+  Hyper-V virtual machine." - the same verdict as PB/Win on this machine, and no
+  crash. The x64 build links as well; that sample is x86-only by construction
+  (it stores `StrPtr` in a `DWORD` and uses `esi`/`edi`), so it still faults at
+  line 480 on x64.
+* **New coverage.** `examples/batch487_test.bas` pins the table contents:
+  `PEEK(BYTE, p+n)` for the four bytes, `PEEK(DWORD, p) = &H44434241`, and a
+  second `db` table behind a second label. x64 and i686 both exit 0.
+
+Boundary: only a plain `db` byte list is materialised; a label whose data uses
+`db "AB"` or `dw`/`dd` is not addressable through `CODEPTR` yet and still
+reports the usual missing-declaration error. The returned pointer lives in
+`.rdata`, so writing through it faults - the same way writing into PB/Win's code
+segment does.
+
+### v0.2.276 (2026-12-12)
+
+Closes the two real defects left open by the batch18 corpus (sample 0993).
+
+* **A sub-pixel `GRAPHIC PIE` no longer paints the whole ellipse.** GDI's `Pie`
+  treats a start point that rounds onto the end point as a full ellipse, so
+  `Graphic Pie ..., a-0.001, a+0.001, %rgb_DarkRed` - 0993's bisector - repainted
+  the entire outline in the wedge colour.  The reference shows a blue upper arc,
+  a red lower-right arc and a dark-red bisector; PB64 showed a black ellipse.
+  `pb_graphic_pie` now detects the degenerate sweep and draws only the two radii,
+  and `pb_graphic_arc` skips it because PBWin leaves nothing visible.  0993 went
+  from 0.934% to 0.237%, the remainder being one-pixel arc antialiasing.
+* **The missing part of PBWin's built-in HTML colour set is now compiled in.**
+  `compiler-built-in.inc` defines 139 `%RGB_*` names; the built-in table carried
+  29, so `%rgb_DarkRed` (0993) folded to 0 and the bisector rendered black.  The
+  remaining 111 unique names were imported with their exact `&H` values, and
+  `examples/batch486_test.bas` pins a sample of them plus the degenerate-pie
+  path.
+* The rest of batch18 stays non-identical by nature, not by defect: 1217 is GDI+
+  wide-line antialiasing, 0439 is the PrintWindow child-window capture limit,
+  1064 is one timer tick of animation phase, 1014 an animation frame, and the
+  five `no_pair` samples overrun their own arrays or use x86-only source ABI.
+  `0274` (x86-only on x64) and `0820` (`no_pair`) are unchanged.
+### v0.2.275 (2026-12-12)
+
+Packaging-only again: no Rust source changed and statement coverage is
+unchanged. Two install-time defects were found while validating the v0.2.274
+package with a real `setup.bat` run on `D:`.
+
+* **The package carried five scratch folders at its root.** `_b375_stdcall_probe`
+  (1.0 MB), `_dual_check` (2.2 MB), `build_console_test` (0.5 MB) and the empty
+  `2026-12-09-batch468` / `regression_b468` were copied in because robocopy does
+  not read `.gitignore` and `build-release-v2.ps1`'s `/XD` list never named them.
+  `/XD` now also drops `_*_probe`, `_dual_check`, `build_console_test`,
+  `regression_b*` and `20*-batch*`, so the package root holds only shipped
+  material.
+* **`jkide/install_help.ps1` no longer depends on the caller's `PSModulePath`.**
+  A `PSModulePath` that points at PowerShell 7 modules (an agent harness, a
+  portable `pwsh`, a patched PATH) leaves Windows PowerShell 5.1 unable to
+  resolve `Get-FileHash`; every hash check then threw and setup printed only
+  `[WARN] PB64Basic help installation failed`, leaving JK-IDE without the fork
+  CHM (`PB64Basic.chm`) and its map. The script now prepends the system module
+  folder and falls back to a .NET SHA256 when the cmdlet is still missing.
+  Verified with a deliberately polluted `PSModulePath`: `rc=0`, CHM and MAP
+  installed, original PBWin help still backed up as `*.pbwin-bak`.
+* Install results are unchanged from v0.2.274: `--compile-all` 562/562,
+  `--all-headless` 396 run ok / 0 run fail / 4 no-exe. `0274` (x86-only on x64)
+  and `0820` (`no_pair`) unchanged.
+
+### v0.2.274 (2026-12-12)
+
+No Rust source changed and statement coverage is unchanged: this is the
+packaging-only follow-up that makes a fresh install's run layer clean.
+
+* **21 examples no longer hard-pin one exact version.** `batch445`-`batch460`,
+  `batch477`, `batch478`, `batch479`, `batch481` and `batch482` asserted
+  `IF VERSION$() <> "v0.2.269"`, which is true on every later build. A clean
+  v0.2.273 install therefore reported 21 run failures out of 395 while all 561
+  examples compiled. The assertion is now a floor - v0.2 line, patch >= 269,
+  `LEFT$(VERSION$(), 5) <> "v0.2." OR VAL(MID$(VERSION$(), 6)) < 269` - so a
+  newer release stays green and an older compiler still fails.
+* **`examples/batch485_test.bas`** pins that predicate: the running build
+  passes, `v0.2.999` passes, `v0.2.100` fails and `v0.3.001` is rejected.
+* **`release.py` gained the `exverpin` gate.** It scans `examples/*.bas` for
+  `VERSION$() <> "vX.Y.Z"` equality pins and blocks the release, so an example
+  that would fail on the next version can no longer ship.
+* Verified on the packaged zip (extracted to a scratch folder, not the repo):
+  `--compile-all` 561/561 compiled, `--all-headless` 395 run ok / 0 run fail,
+  4 no-exe (the two `batch277` dll/sll samples, `batch297_pblibmain_test` and
+  `batch401_export`, all expected). `0274` (x86-only on x64) and `0820`
+  (`no_pair`) unchanged.
+
+### v0.2.273 (2026-12-12)
+
+**Gary Beene batch 18: 50 previously unused samples, 50/50 compile on both compilers, and five real defects fixed in the parser, the preprocessor, codegen and the runtime. Batch 484.**
+
+- **A statement-level call could not return a value (`TO` target).** `SendMessage hRE, %EM_LineIndex, i, 0 To P.cpmin` (sample 0858, lines 62/65/71) raised `Unexpected token after arguments: To`, so the sample would not compile at all. Both call paths - the bare `Name arg, arg To target` form and the parenthesised `Name(args) To target` form - now parse the target and emit the assignment that stores the call's result. 0858 is pixel-identical to PB/Win.
+- **A user `%equate` that aliases a compiler built-in equate folded to 0.** `%Blocked = %Blue`, `%Filled = %Red` (sample 1014) became 0 while `%Blue` written directly was 16711680, so the canvas drew black blocks and black sand. The 786-entry built-in table lived only in `codegen.rs`; it moved to `pb/src/builtin_equates.rs` and the preprocessor now falls back to it when a name is not in its own include/constant table. 1014 went from 1.368% to 0.15% (an animation frame).
+- **`DIALOG NEW hParent` dropped the parent.** The parent operand was compiled and thrown away and `CreateWindowExA` was called with a literal `0`, so `Dialog New Pixels, hDlg, ... %WS_Child` (sample 0439) became a stray 75x40 top-level window instead of a toolbar inside its dialog. `pb_window_new_dlg` now takes the parent as its ninth argument (parent for `WS_CHILD`, owner for a popup, exactly PB/Win's meaning), the call site widens any non-pointer operand with `value_as_ptr` instead of passing an `i32` where the prototype expects a `ptr`, and the IR prototype itself was still declared with eight parameters - all three were needed before 0439 rendered and before every other dialog got its parent back (the stale prototype alone made 0404 open no top-level window).
+- **A GRAPHIC control on a virtual canvas kept a stale scroll range.** Scrollbars were only rebuilt when the bitmap grew, so a later `WM_SIZE` left the range at the old size (0368). They are now rebuilt on every resize; 0368 is identical.
+- **A column-less ListView with a normal image list rendered as an empty report view.** The runtime forces `LVS_REPORT` when the style operand carries no `LVS_TYPEMASK` bits, which is right for 0294 (it inserts a column and PB/Win paints a header) but wrong for 1055, where PB/Win paints large icons. A list that still has no columns when its first item arrives and carries a `%LVSIL_NORMAL` image list now falls back to icon view; 1055 is identical.
+- **Semantic result: 40 identical / 4 near / 1 diff / 5 no-window out of 50.** Both compilers built all 50 samples. The single `diff` is `1064_oscilloscope_with_moving_sine_wave` at 5.785%: both sides draw the same sine but one timer tick apart, so a still grab cannot pin the same frame; the other near pairs are 1217 (0.245%, antialiasing), 0993 (0.934%), 0439 (2.176%, capture limitation below) and 1014 (0.198%, sand mid-fall).
+- **Boundaries unchanged and not claimed as fixed.** `0276` and `0641` are x86-only source ABI (PB string header read through `[esi-4]`; a pointer stored in a `DWORD`), `0663`/`0665`/`1019` overrun their own arrays and hit PB64's subscript check (`exit=9`), and `0439`'s residual 2.2% is the capture harness: `PrintWindow` on PB64's dialog class does not composite `WS_CHILD` windows, while a real screen grab shows the toolbar drawn in place. `0274` stays x86-only on x64 and `0820` stays `no_pair`.
+- **New fixture `examples/batch484_test.bas`** asserts the three language-level changes: `AddTwo 3, 4 To n` stores 7, `%MYBLUE = %BLUE` keeps 16711680 and `%MYRED = %RED` keeps 255, and `DIALOG NEW Pixels, hDlg, ... %WS_Child` produces a window whose `GWL_STYLE` has `WS_CHILD`. It exits 0 on x86_64 and i686.
+
 ### v0.2.278 (2026-12-12)
 
 `--opt 0|1|2|3` can pin the clang optimization level per build. Measuring it
