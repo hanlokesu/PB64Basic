@@ -1,4 +1,4 @@
-﻿# PB64Basic — Official Statement Coverage Matrix
+# PB64Basic — Official Statement Coverage Matrix
 
 > **Last updated from batch 490 (v0.2.281)** — 2026-12-14. All statements through batch 490 are reflected in this matrix.
 
