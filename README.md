@@ -1,4 +1,4 @@
-# PB64Basic
+﻿# PB64Basic
 
 [**Latest changes**](https://github.com/hanlokesu/PB64Basic/releases) · [**Download latest**](https://github.com/hanlokesu/PB64Basic/releases/latest)  
 [**How to use**](#getting-started-new-users) · [**Documentation map**](docs/INDEX.md) · [**JK-IDE integration**](jkide/README-jkide.md) · [**PB/CC**](docs/PBCC.md) · [**PB64Basic Android**](PB64Basic-Android/README.md) · [**PB64Basic x64**](docs/TARGETS.md#x64-target) · [**PB64Basic x86**](docs/TARGETS.md#x86-target) · [**PB64Basic CHM**](jkide/README.md#pb64basic-chm) · [**Comparison videos**](#comparison-videos)
@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 490 (v0.2.280). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 490 (v0.2.281). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 490 (v0.2.281): packaging-only follow-up - the Windows installer now reads `[Paths]` `Include0..Include7` from `<install>\bin\PBWin.ini` for every PB/Win installation before falling back to `\WINAPI`, and when several PowerBASIC installations are found it prints a numbered list (PB/Win, PB/DLL, PB/CC, newest version first, PB/CC flagged as a different header set) and asks the user which headers to use. PB/CC is offered only when no PB/Win installation exists; `-NonInteractive` keeps the unattended path and `-IncludeDir` still wins over both. No Rust source change, no statement coverage change (952 rows, 918 implemented).
 > batch 490 (v0.2.280): bare `#IF` conditions are now truthy and bitwise, not silently false - `#IF 1` keeps its block, `AND`/`OR` operands split correctly, and `TRUE`/`FALSE`/built-in equates resolve. The exact 64-bit path handles literals, arithmetic, bitwise masks and shifts; `/`, `\` and `CVQ` keep PBWin float semantics. `batch490_test.bas` pins the floor and a `DECLARE` inside `#IF 1`; 11 unit tests, full regression numbers in the changelog. No statement coverage change (952 rows, 918 implemented).
 > batch 489 (v0.2.279): Windows SDK detection reads the registry KitsRoot10 value (HKLM, plus the WOW6432Node view) before falling back to the two Program Files roots, then picks the newest Lib\<version>\um\<arch> across all of them - the SDK root is fixed by the first install and can sit on any drive, so the old C:\Program Files-only scan could resolve nothing. Three unit tests cover newest-version selection, a version without um\<arch>, and arch matching; behaviour on this machine is unchanged (10.0.26100.0\um\x86 and um\x64). Examples: two untracked "- Copy" fixtures and their build products were removed, and batch489_test pins the v0.2.279 floor. Full: 567 .bas files, 565 standalone programs compiled 0 failed on x64 and i686 (2 _inc fragments); x64 --all-headless 403 compiled / 399 ran OK / 0 failed / 4 no-exe; cargo test 7/7, fmt/clippy 0. No statement coverage change (952 rows, 918 implemented).
 > batch 488 (v0.2.278): measurement-only release - `--opt 0|1|2|3` is now a build switch, and the first A/B of the same IR at three levels showed `-O2` was already the fastest: five-run medians at SIG_LEN=104 are x64 4.48 / 4.06 / 3.23 s and i686 3.22 / 2.62 / 2.71 s for -O0/-O1/-O2, with byte-identical numeric output from all six binaries. `-O1` is not adopted; the default stays -O2 for single-unit builds and -O0 for the split main module. `--opt` rejects a missing or out-of-range value with exit code 2. Full: x64 `--compile-all` 566/0, i686 566/0, x64 `--all-headless` 403 compiled / 399 ran OK / 0 failed / 4 no-exe, `cargo test` 9/9, fmt/clippy 0. No statement coverage change (952 rows, 918 implemented).
@@ -1341,6 +1342,16 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.281 (2026-12-14)
+
+Packaging-only follow-up: the installer now asks PB/Win where its headers are, and lets the user choose when several PowerBASIC installations are present.
+
+* **The report.** A batch run against v0.2.280 resolved `PBCC50\WINAPI` although the only PowerBASIC installation on that machine was PB/Win 10, with its headers moved to `E:\PBWIN10\WINAPI`. The headers PB/CC ships are a different set, and a new PowerBASIC user has no PB/CC at all.
+* **Why it happened.** `setup.ps1` took the first folder that contained `Win32Api.inc`. Two orderings could put PB/CC first: the registry walk enumerated `HKCU\Software\PowerBASIC` recursively (the `PB/CC` key sorts before `PB/Win`), and every `Program Files` candidate was probed before any drive-root installation, so a PB/CC under `Program Files (x86)` beat `C:\PBWin10` or `E:\PBWIN10`. The installer never read `PBWin.ini`.
+* **PBWin.ini first.** For each PB/Win installation the setup reads `[Paths]` `Include0..Include7` from `<install>\bin\PBWin.ini` and probes those folders before the conventional `\WINAPI`, so a moved or portable header folder is found with no switch. `Win32Api.inc` is still required, so a stale ini entry cannot win over a real header set.
+* **Numbered choice.** With more than one installation the setup prints them - PB/Win, PB/DLL, PB/CC, newest version first, PB/CC flagged as a different header set - and asks for a number; Enter takes the first. Invalid input re-asks. `-NonInteractive` (or a redirected stdin) takes the first automatically, and `-IncludeDir` still wins over everything.
+* **Scope.** No compiler source change, no statement coverage change (952 rows, 918 implemented); batch 490 is reused, as with the earlier packaging-only releases.
+
 ### v0.2.280 (2026-12-14)
 
 `#IF` now evaluates bare numeric and bitwise constant expressions the way
