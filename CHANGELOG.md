@@ -5,6 +5,16 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.284 (2026-12-15)
+
+Calling-convention fix: an explicit `BYREF ... AS ANY` parameter now receives the address of the argument, not its value.
+
+* **The report.** Walt Decker's DWM frame demo declares `DwmSetWindowAttribute` with `BYREF pvAttribute AS ANY` and calls it with `policy` (1 = legacy, 2 = modern). Under PB/Win 10 the frame changes; under PB64Basic v0.2.283 the dialog and label work, but the frame does not change and the call returns `0x800703E6` (`ERROR_INVALID_ACCESS`).
+* **Why it happened.** The parser recorded `AS ANY` but dropped the explicit `BYREF`; `compile_call_args` then sent every `AS ANY` argument through the by-value path. The call site passed `policy` itself as the pointer, so `DwmSetWindowAttribute` read address `0x1`. `CONTROL SET TEXT` was unaffected, which is why the label still changed and hid the failure.
+* **Fix.** `Param` and `ParamInfo` now carry `is_byref`; the parser sets it when `BYREF` is present. The `AS ANY` fast path is taken only when `is_any && !is_byref && !is_byval_override`; an explicit `BYREF` falls through to the normal by-reference path and passes the variable's address. The generated call now passes `ptr %r2` (the `policy` alloca) instead of `inttoptr`.
+* **Tests.** New parser test `declare_byref_any_keeps_explicit_byref`. The same demo returns `rc=0` on x64 and i686, and the frame switches between legacy and modern. `cargo test -p pb` 16/16, `cargo test --release -p pbcompiler` 7/7, fmt/clippy 0.
+* **Full regression.** x64 `--compile-all` 566/0, i686 `--compile-all` 566/0, x64 `--all-headless` 404 compiled / 400 ran OK / 0 failed / 4 no-exe. No statement coverage change (952 rows, 918 implemented); batch 490 is reused.
+
 ### v0.2.283 (2026-12-15)
 
 Compatibility fix: an un-aliased `DECLARE ... LIB "x.dll"` now imports the name exactly as written, and a run-time lookup that misses falls back to a case-insensitive export scan.
