@@ -19,6 +19,11 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1 -IncludeDir "C:\PBWin10"
 #   powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1 -Android
 #   powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1 -Rebuild
+#   powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1 -NonInteractive
+#
+# -NonInteractive uses the first detected PowerBASIC include folder without
+# asking.  By default, when more than one PowerBASIC installation is found,
+# setup prints a numbered list and lets the user choose.
 #
 # -Rebuild forces a source rebuild even when the release ZIP already contains
 # PB64Basic.exe and pb_runtime_x64.obj / pb_runtime_x86.obj.
@@ -27,7 +32,8 @@ param(
     [string]$IncludeDir = "",
     [switch]$Android,
     [string]$AndroidRoot = "",
-    [switch]$Rebuild
+    [switch]$Rebuild,
+    [switch]$NonInteractive
 )
 
 $ErrorActionPreference = 'Continue'
@@ -96,25 +102,98 @@ function Get-UniquePBIncludeCandidate {
     }
 }
 
+# Product / version labels used by the include picker.
+function Get-PBProductRank {
+    param([string]$Product)
+    switch ($Product) {
+        'PBWin' { return 0 }
+        'PBDLL' { return 1 }
+        'PBCC'  { return 2 }
+        default { return 3 }
+    }
+}
+
+function Get-PBProductLabel {
+    param($Candidate)
+    $ver = Get-PBVersionNumber $Candidate.Dir
+    $name = switch ($Candidate.Product) {
+        'PBWin' { 'PB/Win' }
+        'PBDLL' { 'PB/DLL' }
+        'PBCC'  { 'PB/CC' }
+        default { 'PowerBASIC' }
+    }
+    if ($ver) { return "$name $ver" }
+    return $name
+}
+
+function Get-PBVersionNumber {
+    param([string]$Dir)
+    foreach ($seg in ($Dir -split '[\\/]')) {
+        if ($seg -match '^PB(?:Win|DLL|CC)(\d+)$') { return [int]$Matches[1] }
+    }
+    return 0
+}
+
+# Several installations can be present (PB/Win 10, PB/DLL 6, PB/CC 5/6, portable
+# copies on other drives).  The user picks; the ranking below only decides the
+# menu order and the default.  PB/CC is last because its header set differs and
+# a new PowerBASIC user has no PB/CC at all.
+function Select-PowerBasicInclude {
+    param($Candidates, [switch]$NonInteractive)
+
+    $list = @($Candidates | Where-Object { $_ -and $_.Dir })
+    if ($list.Count -eq 0) { return $null }
+
+    $ranked = @($list | Sort-Object `
+        @{ Expression = { Get-PBProductRank $_.Product } }, `
+        @{ Expression = { -(Get-PBVersionNumber $_.Dir) } }, `
+        @{ Expression = { $_.Dir } })
+    if ($ranked.Count -eq 1) { return $ranked[0] }
+
+    $auto = $NonInteractive -or [Console]::IsInputRedirected
+    Write-Host ''
+    Write-Host '   Several PowerBASIC include folders were found:' -ForegroundColor Cyan
+    for ($i = 0; $i -lt $ranked.Count; $i++) {
+        $note = if ($ranked[$i].Product -eq 'PBCC') { '  (console headers differ from PB/Win)' } else { '' }
+        Write-Host ("   [{0}] {1}  - {2}{3}" -f ($i + 1), $ranked[$i].Dir, (Get-PBProductLabel $ranked[$i]), $note)
+    }
+    if ($auto) {
+        Write-Hint ("No interactive console: using [1] {0}" -f $ranked[0].Dir)
+        return $ranked[0]
+    }
+    while ($true) {
+        $answer = ''
+        try { $answer = Read-Host ("   Select the folder to use [1-{0}, Enter = 1]" -f $ranked.Count) }
+        catch { Write-Hint 'No console input available; using [1].'; return $ranked[0] }
+        if (-not $answer) { return $ranked[0] }
+        if ($answer -match '^\s*(\d+)\s*$') {
+            $n = [int]$Matches[1]
+            if ($n -ge 1 -and $n -le $ranked.Count) { return $ranked[$n - 1] }
+        }
+        Write-Warn ("Enter a number between 1 and {0}." -f $ranked.Count)
+    }
+}
+
 function Find-PowerBasicIncludes {
     param([string]$Explicit)
+
+    $found = @()
 
     # An explicit -IncludeDir is the user's own answer and always wins.
     if ($Explicit) {
         $hit = Test-PBIncludeRoot $Explicit
         if ($hit) {
-            return [PSCustomObject]@{
+            return @([PSCustomObject]@{
                 Dir      = $hit
-                File     = [System.IO.Path]::Combine($hit, 'Win32Api.inc')
                 Explicit = $true
                 Source   = '-IncludeDir'
                 Product  = 'PBWin'
-            }
+            })
         }
     }
 
     # PB/Win (and PB/DLL) headers are the ones PB64Basic targets.  PB/CC is
-    # collected separately and used only when no PB/Win installation exists:
+    # collected separately and only offered when no PB/Win installation exists:
     # its header set differs, and a new PowerBASIC user has no PB/CC at all.
     $winCands = @()
     $ccCands = @()
@@ -123,7 +202,7 @@ function Find-PowerBasicIncludes {
     # registered executable first: HKCU\Software\PowerBASIC holds both a
     # PB/Win and a PB/CC subkey, and enumerating them alphabetically puts
     # "PB/CC" first.  That used to make the installer report PBCC50\WINAPI on
-    # a machine whose only PB/Win install was C:\PBWin10 (msg from Walt).
+    # a machine whose only PB/Win install was C:\PBWin10.
     foreach ($regRoot in @(
         'HKCU:\SOFTWARE\PowerBASIC',
         'HKLM:\SOFTWARE\PowerBASIC',
@@ -230,46 +309,40 @@ function Find-PowerBasicIncludes {
     # fallback for older installations that never wrote the ini.
     foreach ($candidate in (Get-UniquePBIncludeCandidate $winCands)) {
         if (-not (Test-Path -LiteralPath $candidate.Dir -PathType Container)) { continue }
+        $hit = $null
+        $source = $candidate.Source
         foreach ($iniDir in (Get-PBWinIniIncludeDirs $candidate.Dir)) {
             $hit = Test-PBIncludeRoot $iniDir
-            if ($hit) {
-                return [PSCustomObject]@{
-                    Dir      = $hit
-                    File     = [System.IO.Path]::Combine($hit, 'Win32Api.inc')
-                    Explicit = $false
-                    Source   = "$($candidate.Source) (PBWin.ini)"
-                    Product  = 'PBWin'
-                }
-            }
+            if ($hit) { $source = "$($candidate.Source) (PBWin.ini)"; break }
         }
-        $hit = Test-PBIncludeRoot $candidate.Dir
+        if (-not $hit) { $hit = Test-PBIncludeRoot $candidate.Dir }
         if ($hit) {
-            return [PSCustomObject]@{
-                Dir      = $hit
-                File     = [System.IO.Path]::Combine($hit, 'Win32Api.inc')
-                Explicit = $false
-                Source   = $candidate.Source
-                Product  = 'PBWin'
+            $found += [PSCustomObject]@{ Dir = $hit; Explicit = $false; Source = $source; Product = 'PBWin' }
+        }
+    }
+
+    # Pass 2: PB/CC, offered only when no PB/Win installation exists.
+    if ($found.Count -eq 0) {
+        foreach ($candidate in (Get-UniquePBIncludeCandidate $ccCands)) {
+            if (-not (Test-Path -LiteralPath $candidate.Dir -PathType Container)) { continue }
+            $hit = Test-PBIncludeRoot $candidate.Dir
+            if ($hit) {
+                $found += [PSCustomObject]@{ Dir = $hit; Explicit = $false; Source = $candidate.Source; Product = 'PBCC' }
             }
         }
     }
 
-    # Pass 2: PB/CC only when no PB/Win installation exists.  The caller warns
-    # that these are the console product's headers.
-    foreach ($candidate in (Get-UniquePBIncludeCandidate $ccCands)) {
-        if (-not (Test-Path -LiteralPath $candidate.Dir -PathType Container)) { continue }
-        $hit = Test-PBIncludeRoot $candidate.Dir
-        if ($hit) {
-            return [PSCustomObject]@{
-                Dir      = $hit
-                File     = [System.IO.Path]::Combine($hit, 'Win32Api.inc')
-                Explicit = $false
-                Source   = $candidate.Source
-                Product  = 'PBCC'
-            }
-        }
+    # One entry per directory (the same folder can be reached from the registry
+    # and from a drive scan).
+    $unique = @()
+    $seen = @{}
+    foreach ($c in $found) {
+        $key = $c.Dir.ToLowerInvariant()
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        $unique += $c
     }
-    return $null
+    return $unique
 }
 
 # Find winget even when the App Execution Alias is not on PATH.  This matters
@@ -810,7 +883,8 @@ if ($sdk) {
 
 # ---------- 5. PowerBASIC WinAPI includes ----------
 Write-Step 'STEP 5: Checking for PowerBASIC WinAPI includes (optional)...'
-$pbInc = Find-PowerBasicIncludes -Explicit $IncludeDir
+$pbCandidates = @(Find-PowerBasicIncludes -Explicit $IncludeDir)
+$pbInc = Select-PowerBasicInclude -Candidates $pbCandidates -NonInteractive:$NonInteractive
 if ($IncludeDir -and (-not $pbInc -or $pbInc.Source -ne '-IncludeDir')) {
     Write-Warn "-IncludeDir does not contain Win32Api.inc: $IncludeDir (install root or WinAPI folder both accepted)"
 }
