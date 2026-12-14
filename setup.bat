@@ -410,7 +410,7 @@ if exist "%JKIDE_DIR%\JK-IDE.ini" if defined PBWIN (
 )
 if exist "%~dp0jkide\PB64Basic.chm" (
     "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0jkide\install_help.ps1" -JkIdeDir "%JKIDE_DIR%" -SourceDir "%~dp0jkide"
-    if errorlevel 1 echo [WARN] PB64Basic help installation failed; PbHelpFile remains the native PBWin fallback
+    if errorlevel 1 echo [WARN] PB64Basic help installation failed; PbHelpFile stays on the native PBWin help. JK-IDE does not need closing: close only the window named above, then run jkide\install_help.ps1 again - no full setup.
 )
 echo [OK] JK-IDE integration installed. Restart JK-IDE to see the Compilers menu.
 :skip_jk

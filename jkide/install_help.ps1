@@ -154,7 +154,11 @@ function Assert-NotLocked([string]$Path) {
         } catch {
             if ($attempt -eq 1 -and (Close-HelpHolders $Path)) { continue }
             $who = if ($script:LockHolders.Count -gt 0) { $script:LockHolders -join ', ' } else { 'another program' }
-            throw "$Path is open in $who. Close it, then run setup again."
+            # JK-IDE never keeps this file open - it only launches hh.exe - so the
+            # IDE can stay open for the whole setup.  Only a non-viewer holder (a
+            # scanner, another editor, Explorer's preview pane) reaches this line,
+            # and the cure is to close that one window and re-run THIS script.
+            throw "$Path is open in $who. Close that window only, then run jkide\install_help.ps1 again. JK-IDE can stay open and setup.bat does not have to be re-run."
         }
     }
 }
@@ -310,3 +314,4 @@ Write-Host "     PB.chm / PB.chw             = same original help (legacy name)"
 Write-Host "     PB64Basic.chm / .chw        = fork help; F1 + PB64BASIC.CHM"
 Write-Host "     PB64Basic.map               = F1 word-to-topic index"
 Write-Host "     original PBWin help backup  = *.pbwin-bak"
+Write-Host "     JK-IDE may stay open: F1 / Open PB Help re-read JKIDE.ini on every press, no restart needed"
