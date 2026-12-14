@@ -531,7 +531,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 489 (v0.2.279). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 490 (v0.2.280). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 490 (v0.2.280): bare `#IF` conditions are now truthy and bitwise, not silently false - `#IF 1` keeps its block, `AND`/`OR` operands split correctly, and `TRUE`/`FALSE`/built-in equates resolve. The exact 64-bit path handles literals, arithmetic, bitwise masks and shifts; `/`, `\` and `CVQ` keep PBWin float semantics. `batch490_test.bas` pins the floor and a `DECLARE` inside `#IF 1`; 11 unit tests, full regression numbers in the changelog. No statement coverage change (952 rows, 918 implemented).
 > batch 489 (v0.2.279): Windows SDK detection reads the registry KitsRoot10 value (HKLM, plus the WOW6432Node view) before falling back to the two Program Files roots, then picks the newest Lib\<version>\um\<arch> across all of them - the SDK root is fixed by the first install and can sit on any drive, so the old C:\Program Files-only scan could resolve nothing. Three unit tests cover newest-version selection, a version without um\<arch>, and arch matching; behaviour on this machine is unchanged (10.0.26100.0\um\x86 and um\x64). Examples: two untracked "- Copy" fixtures and their build products were removed, and batch489_test pins the v0.2.279 floor. Full: 567 .bas files, 565 standalone programs compiled 0 failed on x64 and i686 (2 _inc fragments); x64 --all-headless 403 compiled / 399 ran OK / 0 failed / 4 no-exe; cargo test 7/7, fmt/clippy 0. No statement coverage change (952 rows, 918 implemented).
 > batch 488 (v0.2.278): measurement-only release - `--opt 0|1|2|3` is now a build switch, and the first A/B of the same IR at three levels showed `-O2` was already the fastest: five-run medians at SIG_LEN=104 are x64 4.48 / 4.06 / 3.23 s and i686 3.22 / 2.62 / 2.71 s for -O0/-O1/-O2, with byte-identical numeric output from all six binaries. `-O1` is not adopted; the default stays -O2 for single-unit builds and -O0 for the split main module. `--opt` rejects a missing or out-of-range value with exit code 2. Full: x64 `--compile-all` 566/0, i686 566/0, x64 `--all-headless` 403 compiled / 399 ran OK / 0 failed / 4 no-exe, `cargo test` 9/9, fmt/clippy 0. No statement coverage change (952 rows, 918 implemented).
 > batch 487 (v0.2.277): `CODEPTR(<code label>)` - a `label:` followed by `! db ...` is now addressable. LLVM 22's i686 COFF backend miscompiles `blockaddress` to 1 (reproduced with plain C), so the compiler emits the label's bytes as a 4-byte-aligned .rdata constant and returns that address; the inline `db` bytes stay in place. Inline-asm label folding is now driven by references across the whole run, so forward targets such as `NeLoop:` keep folding into the block while `! db` data labels stay PB labels - the old backward-only check left unresolved `neexit`/`eqexit` symbols in `batch481_test`. Johan's `Detect HyperV.bas` (PUMP pid 159) now compiles and runs on i686 ("Not inside a Hyper-V virtual machine."), and the x64 build links (the sample itself is x86-only: `StrPtr` in a `DWORD`, `esi`/`edi`). `examples/batch487_test.bas` pins the bytes, a DWORD read and a second table; x64/i686 exit 0. Full: x64 `--compile-all` 566/0, i686 566/0, x64 `--all-headless` 403 compiled / 399 ran OK / 0 failed / 4 no-exe, `cargo test` 4/4, fmt/clippy 0. Boundary: only plain `db` byte lists are materialised (`db "AB"`, `dw`, `dd` still unsupported); the pointer is read-only.
@@ -1340,6 +1341,47 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.280 (2026-12-14)
+
+`#IF` now evaluates bare numeric and bitwise constant expressions the way
+PB/Win does, so legacy `#IF 1` guards no longer disappear.
+
+* **The bug.** Walt Decker's `LEGACY_000.bas` compiled under PB/Win 10 but
+  failed on PB64Basic at line 50 with `unknown statement/subroutine
+  DWMSETWINDOWATTRIBUTE` (exit 462). The `DECLARE` sat inside `#IF 1 ...
+  #ENDIF`; the old evaluator treated the bare `1` as false, dropped the whole
+  block before parsing, and the call had no declaration. The same failure
+  applied to any bare numeric constant, so `#IF 0` and `#IF 1` both looked
+  inactive.
+* **The fix.** A bare constant expression is now evaluated for its truth
+  value, not silently defaulted to false. The evaluator first uses the exact
+  64-bit integer path when the expression contains no `/`, `\` or `CVQ`; that
+  path resolves decimal/hex literals, parentheses, `+ - *`, bitwise
+  `AND/OR/XOR/NOT`, shifts and `TRUE`/`FALSE`/built-in equates. Expressions
+  that need PBWin's floating-point divide and banker's rounding, or `CVQ`,
+  still go through `eval_arith_expr`.
+* **Two connected evaluator defects.** `split_top_level` used to leave the
+  separator at the end of the previous operand (`#IF 1 AND 1` became
+  `["1 AND ", "1"]`), so every bare `AND`/`OR` expression evaluated false.
+  It now ends each segment before the separator. Separately, an early exact
+  integer evaluation keeps `AND`/`OR` bitwise: `&H1000 AND &H0FFF` is zero
+  even though both operands are non-zero; the boolean splitter is reserved
+  for `%DEF` and comparison guards.
+* **Built-in booleans.** A bare `%TRUE` / `%FALSE` (and any built-in equate
+  such as `%BLUE`) now resolves through the shared built-in table instead of
+  the old `self.constants`-only lookup, which returned false for every
+  compiler built-in.
+* **Tests.** `cargo test -p pb` now has 11 unit tests, including bare decimal,
+  hex, arithmetic, parentheses, `NOT`, `AND`/`OR` splitting, bitwise masks,
+  `TRUE`/`FALSE` and built-in equates. `examples/batch490_test.bas` pins the
+  v0.2.280 floor, a `DECLARE` inside `#IF 1`, the `#IF 2 + 3` / `#IF 2 - 2`
+  pair, `%TRUE`/`%FALSE`, `NOT 0`/`NOT -1`, `(1)`, `1 AND 1` and `1 OR 0`.
+* **Verification.** Full: 568 `.bas` files, 566 standalone programs compiled 0 failed on x64 and i686 (2 `_inc` fragments); x64 `--all-headless` 404 compiled / 400 ran OK / 0 failed / 4 no-exe; `cargo test` 11/11 (`-p pb`) and 7/7 (`--release -p pbcompiler`), fmt/clippy 0. No statement coverage change (952 rows, 918 implemented).
+* **Boundary.** This is compile-time `#IF` evaluation only; code generation,
+  the runtime ABI and statement coverage are unchanged (952 rows, 918
+  implemented). `/` and `\` retain PBWin's floating-point divide plus
+  banker's rounding, and `CVQ` keeps its existing byte-packing semantics.
+
 ### v0.2.279 (2026-12-13)
 
 Windows SDK detection now finds installations outside `C:\Program Files*`.

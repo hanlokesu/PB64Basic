@@ -2198,6 +2198,19 @@ impl Preprocessor {
         }
         let s = stripped.as_str();
 
+        // Exact integer fast path.  `AND` / `OR` in a PB constant expression
+        // are bitwise, not logical: `&H1000 AND &H0FFF` is zero even though
+        // both operands are non-zero.  The boolean splitter below treats them
+        // as logical connectives (needed for `%DEF` and comparison guards),
+        // so evaluate a plain integer expression as a whole first.  Division
+        // and CVQ keep the PBWin float path.
+        let needs_float_semantics = s.contains('/') || s.contains('\\') || s.contains("CVQ");
+        if !needs_float_semantics {
+            if let Some(v) = eval_integer_expression(s, &self.constants) {
+                return v != 0;
+            }
+        }
+
         // OR binds loosest.
         if let Some(parts) = split_top_level(s, " OR ") {
             if parts.len() > 1 {
@@ -2282,19 +2295,13 @@ impl Preprocessor {
             }
         }
 
-        // Handle bare %CONSTANT (true if non-zero)
-        if s.starts_with('%') {
-            if let Some(&val) = self.constants.get(s) {
-                return val != 0;
-            }
-            return false;
-        }
-
         // Bare integer/arithmetic expression: PB/Win treats a non-zero
         // constant expression as true.  `#IF 1` / `#IF 0` are common legacy
         // enable/disable guards; before this fallback every bare number (and
         // any expression that was not a comparison or %CONSTANT) evaluated to
-        // false, silently dropping the whole guarded block.
+        // false, silently dropping the whole guarded block.  The exact integer
+        // fast path above handles the common forms; float division and CVQ
+        // still need eval_arith_expr.
         if let Some(v) = self.eval_arith_expr(s) {
             return v != 0.0;
         }
@@ -2898,7 +2905,8 @@ impl<'a> ArithParser<'a> {
 fn split_top_level<'a>(s: &'a str, sep: &str) -> Option<Vec<&'a str>> {
     let bytes = s.as_bytes();
     let mut depth = 0i32;
-    let mut starts: Vec<usize> = vec![0];
+    let mut parts: Vec<&'a str> = Vec::new();
+    let mut start = 0usize;
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
@@ -2906,19 +2914,27 @@ fn split_top_level<'a>(s: &'a str, sep: &str) -> Option<Vec<&'a str>> {
             b')' => depth -= 1,
             _ => {
                 if depth == 0 && s[i..].starts_with(sep) {
-                    starts.push(i + sep.len());
+                    // The segment ends *before* the separator.  The old
+                    // implementation advanced the next start past the
+                    // separator but pushed only starts, so the previous
+                    // segment kept a trailing " AND " / " OR ": `#IF 1 AND 1`
+                    // became ["1 AND ", "1"] and the first operand never
+                    // evaluated, making every bare AND/OR expression false.
+                    parts.push(&s[start..i]);
                     i += sep.len();
+                    start = i;
                     continue;
                 }
             }
         }
         i += 1;
     }
-    if starts.len() < 2 {
-        return None;
+    if parts.is_empty() {
+        None
+    } else {
+        parts.push(&s[start..]);
+        Some(parts)
     }
-    starts.push(s.len());
-    Some(starts.windows(2).map(|w| &s[w[0]..w[1]]).collect())
 }
 
 /// Find `needle` at top-level (paren depth 0).  Used to locate comparison
@@ -3513,5 +3529,48 @@ mod if_condition_tests {
         let p = Preprocessor::new();
         assert!(p.evaluate_if_condition("2 + 3"));
         assert!(!p.evaluate_if_condition("2 - 2"));
+    }
+
+    #[test]
+    fn builtin_equates_and_booleans_are_truthy() {
+        let p = Preprocessor::new();
+        assert!(p.evaluate_if_condition("%TRUE"));
+        assert!(!p.evaluate_if_condition("%FALSE"));
+        assert!(p.evaluate_if_condition("TRUE"));
+        assert!(!p.evaluate_if_condition("FALSE"));
+        assert!(p.evaluate_if_condition("%BLUE"));
+    }
+
+    #[test]
+    fn parentheses_and_not_are_evaluated() {
+        let p = Preprocessor::new();
+        assert!(p.evaluate_if_condition("(1)"));
+        assert!(!p.evaluate_if_condition("((0))"));
+        assert!(p.evaluate_if_condition("NOT 0"));
+        // PB `NOT` is bitwise at compile time: NOT 1 is -2 (non-zero), and
+        // NOT -1 is 0.  Only the truth value matters here.
+        assert!(p.evaluate_if_condition("NOT 1"));
+        assert!(!p.evaluate_if_condition("NOT -1"));
+    }
+
+    #[test]
+    fn and_or_bare_operands_are_split_correctly() {
+        let p = Preprocessor::new();
+        assert!(p.evaluate_if_condition("1 AND 1"));
+        assert!(!p.evaluate_if_condition("1 AND 0"));
+        assert!(p.evaluate_if_condition("0 OR 1"));
+        assert!(!p.evaluate_if_condition("0 OR 0"));
+        assert!(p.evaluate_if_condition("(1 = 1) AND (2 > 1)"));
+        assert!(p.evaluate_if_condition("(1 = 0) OR (2 > 1)"));
+        assert!(!p.evaluate_if_condition("(1 = 0) OR (2 = 0)"));
+    }
+
+    #[test]
+    fn integer_masks_keep_64_bit_precision() {
+        let p = Preprocessor::new();
+        // 64-bit masks must stay integers: the exact evaluator resolves AND
+        // bitwise, while a float round-trip can lose the low bits.
+        assert!(p.evaluate_if_condition("&H1000000000000000"));
+        assert!(!p.evaluate_if_condition("&H1000000000000000 AND &H0FFFFFFFFFFFFFFF"));
     }
 }
