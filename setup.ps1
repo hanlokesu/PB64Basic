@@ -50,15 +50,80 @@ function Write-Hint($msg)  { Write-Host "   $msg" -ForegroundColor Gray }
 # Newer installers commonly use "Program Files (x86)\PBWin10"; older installers
 # often used C:\PBDLL61 / C:\PBWin70 / C:\PBWin90. The registry records the
 # active compiler path under HKCU\Software\PowerBASIC\PB/Win\<version>\Compiler.
+# Probe one candidate root for Win32Api.inc.  PB/Win keeps the headers in
+# <root>\WINAPI, but portable copies and older products are not consistent, so
+# the usual layouts are tried.  Returns the directory holding the file.
+function Test-PBIncludeRoot {
+    param([string]$Root)
+    if (-not $Root) { return $null }
+    foreach ($sub in @('', 'WINAPI', 'WinApi', 'WINAPI\INC', 'WinApi\INC', 'INC')) {
+        $dir = if ($sub) { $Root.TrimEnd('\') + '\' + $sub } else { $Root }
+        $file = [System.IO.Path]::Combine($dir, 'Win32Api.inc')
+        if (Test-Path -LiteralPath $file -PathType Leaf) { return $dir }
+    }
+    return $null
+}
+
+# PB/Win records its include search list in PBWin.ini [Paths] Include0..Include7.
+# That is the authoritative answer for an installation whose headers are not in
+# <root>\WINAPI (moved or portable copy), so it is consulted before any folder
+# guessing.  PB/CC writes PBCC.ini instead and does not ship the same header
+# set as PB/Win, so it is never mixed in as a substitute.
+function Get-PBWinIniIncludeDirs {
+    param([string]$InstallRoot)
+    if (-not $InstallRoot) { return @() }
+    $ini = Join-Path $InstallRoot 'bin\PBWin.ini'
+    if (-not (Test-Path -LiteralPath $ini -PathType Leaf)) { return @() }
+    $dirs = @()
+    foreach ($line in (Get-Content -LiteralPath $ini -ErrorAction SilentlyContinue)) {
+        if ($line -match '^\s*Include[0-7]\s*=\s*(.*?)\s*$') {
+            $value = $Matches[1].Trim().Trim('"').Trim()
+            if ($value) { $dirs += $value }
+        }
+    }
+    return $dirs
+}
+
+function Get-UniquePBIncludeCandidate {
+    param($Candidates)
+    $seen = @{}
+    foreach ($c in $Candidates) {
+        if (-not $c.Dir) { continue }
+        try { $full = [System.IO.Path]::GetFullPath($c.Dir) } catch { continue }
+        if ($seen.ContainsKey($full)) { continue }
+        $seen[$full] = $true
+        [PSCustomObject]@{ Dir = $full; Explicit = $c.Explicit; Source = $c.Source }
+    }
+}
+
 function Find-PowerBasicIncludes {
     param([string]$Explicit)
 
-    $candidates = @()
+    # An explicit -IncludeDir is the user's own answer and always wins.
     if ($Explicit) {
-        $candidates += [PSCustomObject]@{ Dir = $Explicit; Explicit = $true; Source = '-IncludeDir' }
+        $hit = Test-PBIncludeRoot $Explicit
+        if ($hit) {
+            return [PSCustomObject]@{
+                Dir      = $hit
+                File     = [System.IO.Path]::Combine($hit, 'Win32Api.inc')
+                Explicit = $true
+                Source   = '-IncludeDir'
+                Product  = 'PBWin'
+            }
+        }
     }
 
-    # Registry-recorded compiler paths (newest active installation first).
+    # PB/Win (and PB/DLL) headers are the ones PB64Basic targets.  PB/CC is
+    # collected separately and used only when no PB/Win installation exists:
+    # its header set differs, and a new PowerBASIC user has no PB/CC at all.
+    $winCands = @()
+    $ccCands = @()
+
+    # Registry-recorded compiler paths.  The product is taken from the
+    # registered executable first: HKCU\Software\PowerBASIC holds both a
+    # PB/Win and a PB/CC subkey, and enumerating them alphabetically puts
+    # "PB/CC" first.  That used to make the installer report PBCC50\WINAPI on
+    # a machine whose only PB/Win install was C:\PBWin10 (msg from Walt).
     foreach ($regRoot in @(
         'HKCU:\SOFTWARE\PowerBASIC',
         'HKLM:\SOFTWARE\PowerBASIC',
@@ -71,13 +136,18 @@ function Find-PowerBasicIncludes {
             if (-not $props -or -not $props.Compiler) { continue }
             $compiler = ([string]$props.Compiler).Trim('"')
             if (-not (Test-Path -LiteralPath $compiler)) { continue }
+            $exeName = Split-Path -Leaf $compiler
+            $isCc = if ($exeName -match '^PBCC') { $true }
+                    elseif ($exeName -match '^(PBWin|PBDLL)') { $false }
+                    else { $key.Name -match 'PB[/\\]CC' }
+            $product = if ($isCc) { 'PBCC' } else { 'PBWin' }
             $binDir = Split-Path -Parent $compiler
             $installRoot = Split-Path -Parent $binDir
-            if ($binDir) {
-                $candidates += [PSCustomObject]@{ Dir = $binDir; Explicit = $false; Source = 'registry' }
-            }
-            if ($installRoot -and $installRoot -notmatch '^[A-Za-z]:\\$') {
-                $candidates += [PSCustomObject]@{ Dir = $installRoot; Explicit = $false; Source = 'registry' }
+            foreach ($dir in @($binDir, $installRoot)) {
+                if (-not $dir) { continue }
+                if ($dir -match '^[A-Za-z]:\\$') { continue }
+                $cand = [PSCustomObject]@{ Dir = $dir; Explicit = $false; Source = 'registry'; Product = $product }
+                if ($isCc) { $ccCands += $cand } else { $winCands += $cand }
             }
         }
     }
@@ -99,65 +169,103 @@ function Find-PowerBasicIncludes {
     }
 
     # Known name patterns. The file check below is the real gate, so a version
-    # that is not listed here is still found by the directory scan.
+    # that is not listed here is still found by the directory scan.  PB/Win
+    # names are tried before PB/CC ones, and the two lists are probed in
+    # separate passes.
     $versionNames = @(
         'PBWin10', 'PBWin9', 'PBWin8', 'PBWin7', 'PBWin6',
-        'PBDLL61', 'PBDLL60', 'PBWin90', 'PBWin80', 'PBWin70',
-        'PBCC60', 'PBCC50'
+        'PBDLL61', 'PBDLL60', 'PBWin90', 'PBWin80', 'PBWin70'
     )
+    $ccNames = @('PBCC60', 'PBCC50')
 
     foreach ($pf in $programRoots) {
         foreach ($name in $versionNames) {
-            $candidates += [PSCustomObject]@{ Dir = "$pf\$name"; Explicit = $false; Source = 'Program Files' }
-            $candidates += [PSCustomObject]@{ Dir = "$pf\PowerBASIC\$name"; Explicit = $false; Source = 'Program Files' }
+            $winCands += [PSCustomObject]@{ Dir = "$pf\$name"; Explicit = $false; Source = 'Program Files'; Product = 'PBWin' }
+            $winCands += [PSCustomObject]@{ Dir = "$pf\PowerBASIC\$name"; Explicit = $false; Source = 'Program Files'; Product = 'PBWin' }
+        }
+        foreach ($name in $ccNames) {
+            $ccCands += [PSCustomObject]@{ Dir = "$pf\$name"; Explicit = $false; Source = 'Program Files'; Product = 'PBCC' }
+            $ccCands += [PSCustomObject]@{ Dir = "$pf\PowerBASIC\$name"; Explicit = $false; Source = 'Program Files'; Product = 'PBCC' }
         }
         $level1 = Get-ChildItem -LiteralPath $pf -Directory -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -match '^(PBWin|PBDLL|PBCC|PowerBASIC|Programming Languages)' }
         foreach ($d1 in $level1) {
-            $candidates += [PSCustomObject]@{ Dir = $d1.FullName; Explicit = $false; Source = 'Program Files' }
+            $cand = [PSCustomObject]@{
+                Dir = $d1.FullName; Explicit = $false; Source = 'Program Files'
+                Product = $(if ($d1.Name -match '^PBCC') { 'PBCC' } else { 'PBWin' })
+            }
+            if ($cand.Product -eq 'PBCC') { $ccCands += $cand } else { $winCands += $cand }
             $level2 = Get-ChildItem -LiteralPath $d1.FullName -Directory -ErrorAction SilentlyContinue |
                 Where-Object { $_.Name -match '^(PBWin|PBDLL|PBCC|PowerBASIC)' }
             foreach ($d2 in $level2) {
-                $candidates += [PSCustomObject]@{ Dir = $d2.FullName; Explicit = $false; Source = 'Program Files' }
+                $cand2 = [PSCustomObject]@{
+                    Dir = $d2.FullName; Explicit = $false; Source = 'Program Files'
+                    Product = $(if ($d2.Name -match '^PBCC') { 'PBCC' } else { 'PBWin' })
+                }
+                if ($cand2.Product -eq 'PBCC') { $ccCands += $cand2 } else { $winCands += $cand2 }
             }
         }
     }
 
     foreach ($root in $driveRoots) {
         foreach ($name in $versionNames) {
-            $candidates += [PSCustomObject]@{ Dir = "$root\$name"; Explicit = $false; Source = 'drive scan' }
+            $winCands += [PSCustomObject]@{ Dir = "$root\$name"; Explicit = $false; Source = 'drive scan'; Product = 'PBWin' }
+        }
+        foreach ($name in $ccNames) {
+            $ccCands += [PSCustomObject]@{ Dir = "$root\$name"; Explicit = $false; Source = 'drive scan'; Product = 'PBCC' }
         }
         $level1 = Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -match '^(PBWin|PBDLL|PBCC|PowerBASIC)' }
         foreach ($d1 in $level1) {
-            $candidates += [PSCustomObject]@{ Dir = $d1.FullName; Explicit = $false; Source = 'drive scan' }
+            $cand = [PSCustomObject]@{
+                Dir = $d1.FullName; Explicit = $false; Source = 'drive scan'
+                Product = $(if ($d1.Name -match '^PBCC') { 'PBCC' } else { 'PBWin' })
+            }
+            if ($cand.Product -eq 'PBCC') { $ccCands += $cand } else { $winCands += $cand }
         }
     }
 
-    # De-duplicate before probing. IncludeDir may point at either the install
-    # root (C:\PBWin10) or the header directory (C:\PBWin10\WINAPI).
-    $unique = @()
-    $seen = @{}
-    foreach ($c in $candidates) {
-        if (-not $c.Dir) { continue }
-        try { $full = [System.IO.Path]::GetFullPath($c.Dir) } catch { continue }
-        if ($seen.ContainsKey($full)) { continue }
-        $seen[$full] = $true
-        $unique += [PSCustomObject]@{ Dir = $full; Explicit = $c.Explicit; Source = $c.Source }
+    # Pass 1: PB/Win and PB/DLL.  For each install root PBWin.ini is the
+    # authoritative include list; the conventional \WINAPI folder is the
+    # fallback for older installations that never wrote the ini.
+    foreach ($candidate in (Get-UniquePBIncludeCandidate $winCands)) {
+        if (-not (Test-Path -LiteralPath $candidate.Dir -PathType Container)) { continue }
+        foreach ($iniDir in (Get-PBWinIniIncludeDirs $candidate.Dir)) {
+            $hit = Test-PBIncludeRoot $iniDir
+            if ($hit) {
+                return [PSCustomObject]@{
+                    Dir      = $hit
+                    File     = [System.IO.Path]::Combine($hit, 'Win32Api.inc')
+                    Explicit = $false
+                    Source   = "$($candidate.Source) (PBWin.ini)"
+                    Product  = 'PBWin'
+                }
+            }
+        }
+        $hit = Test-PBIncludeRoot $candidate.Dir
+        if ($hit) {
+            return [PSCustomObject]@{
+                Dir      = $hit
+                File     = [System.IO.Path]::Combine($hit, 'Win32Api.inc')
+                Explicit = $false
+                Source   = $candidate.Source
+                Product  = 'PBWin'
+            }
+        }
     }
 
-    foreach ($candidate in $unique) {
+    # Pass 2: PB/CC only when no PB/Win installation exists.  The caller warns
+    # that these are the console product's headers.
+    foreach ($candidate in (Get-UniquePBIncludeCandidate $ccCands)) {
         if (-not (Test-Path -LiteralPath $candidate.Dir -PathType Container)) { continue }
-        foreach ($sub in @('', 'WINAPI', 'WinAPI', 'WINAPI\INC', 'WinAPI\INC', 'INC')) {
-            $dir = if ($sub) { $candidate.Dir.TrimEnd('\') + '\' + $sub } else { $candidate.Dir }
-            $file = [System.IO.Path]::Combine($dir, 'Win32Api.inc')
-            if (Test-Path -LiteralPath $file -PathType Leaf) {
-                return [PSCustomObject]@{
-                    Dir      = $dir
-                    File     = $file
-                    Explicit = $candidate.Explicit
-                    Source   = $candidate.Source
-                }
+        $hit = Test-PBIncludeRoot $candidate.Dir
+        if ($hit) {
+            return [PSCustomObject]@{
+                Dir      = $hit
+                File     = [System.IO.Path]::Combine($hit, 'Win32Api.inc')
+                Explicit = $false
+                Source   = $candidate.Source
+                Product  = 'PBCC'
             }
         }
     }
@@ -707,7 +815,15 @@ if ($IncludeDir -and (-not $pbInc -or $pbInc.Source -ne '-IncludeDir')) {
     Write-Warn "-IncludeDir does not contain Win32Api.inc: $IncludeDir (install root or WinAPI folder both accepted)"
 }
 if ($pbInc) {
-    Write-Ok "PowerBASIC WinAPI include directory found: $($pbInc.Dir)"
+    if ($pbInc.Product -eq 'PBCC') {
+        Write-Warn "Only PB/CC headers found: $($pbInc.Dir)"
+        Write-Hint 'These are the console product''s headers; the set differs from PB/Win''s, so some Windows API declarations can be missing.'
+        Write-Hint 'If PB/Win is installed elsewhere, re-run with -IncludeDir <...\WINAPI>.'
+        Write-Hint 'A new PowerBASIC user normally has PB/Win only, so PB/CC is not required.'
+    } else {
+        Write-Ok "PowerBASIC WinAPI include directory found: $($pbInc.Dir)"
+        Write-Hint "Source: $($pbInc.Source)"
+    }
     Write-Hint 'PB64Basic does not redistribute these headers; use them only from your licensed PowerBASIC installation.'
     if ($pbInc.Explicit) {
         Write-Hint "For manual builds, pass: --include-dir `"$($pbInc.Dir)`""
@@ -868,7 +984,8 @@ if ($runtimeOk) {
 }
 
 if ($pbInc) {
-    Write-Hint "WinAPI includes: $($pbInc.Dir) (not redistributed)"
+    $pbIncTag = if ($pbInc.Product) { " [$($pbInc.Product)]" } else { '' }
+    Write-Hint "WinAPI includes: $($pbInc.Dir)$pbIncTag (not redistributed)"
 } else {
     Write-Warn 'WinAPI includes: not found (Windows API examples will not compile)'
 }
