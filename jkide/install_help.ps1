@@ -30,13 +30,132 @@ function Get-Sha256([string]$Path) {
 $JkIdeDir = (Resolve-Path -LiteralPath $JkIdeDir).Path.TrimEnd('\')
 $SourceDir = (Resolve-Path -LiteralPath $SourceDir).Path.TrimEnd('\')
 
+# --------------------------------------------------------------- file locks
+# A CHM opened from the IDE is displayed by hh.exe, a separate process that
+# does not exit with JK-IDE and keeps the file open.  Making the user hunt for
+# that window is busywork: the setup closes help viewers itself and stops only
+# for holders it must not kill (the IDE, Explorer's preview pane, a scanner).
+# The holder list comes from the Restart Manager API, which reports the process
+# that really has the file open.
+$script:rmSource = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class Pb64Rm {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RM_UNIQUE_PROCESS {
+        public int dwProcessId;
+        public System.Runtime.InteropServices.ComTypes.FILETIME ProcessStartTime;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct RM_PROCESS_INFO {
+        public RM_UNIQUE_PROCESS Process;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strAppName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string strServiceShortName;
+        public int ApplicationType;
+        public uint AppStatus;
+        public uint TSSessionId;
+        [MarshalAs(UnmanagedType.Bool)] public bool bRestartable;
+    }
+
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+    public static extern int RmStartSession(out uint pSessionHandle, int dwSessionFlags, StringBuilder strSessionKey);
+    [DllImport("rstrtmgr.dll")]
+    public static extern int RmEndSession(uint pSessionHandle);
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+    public static extern int RmRegisterResources(uint pSessionHandle, uint nFiles, string[] rgsFilenames,
+        uint nApplications, [In] RM_UNIQUE_PROCESS[] rgApplications, uint nServices, string[] rgsServiceNames);
+    [DllImport("rstrtmgr.dll")]
+    public static extern int RmGetList(uint dwSessionHandle, out uint pnProcInfoNeeded, ref uint pnProcInfo,
+        [In, Out] RM_PROCESS_INFO[] rgAffectedApps, out uint lpdwRebootReasons);
+
+    public static int[] GetPids(string path) {
+        uint handle;
+        StringBuilder key = new StringBuilder(256);
+        if (RmStartSession(out handle, 0, key) != 0) return new int[0];
+        try {
+            if (RmRegisterResources(handle, 1, new string[] { path }, 0, null, 0, null) != 0) return new int[0];
+            uint needed = 0, count = 0, reasons;
+            int rc = RmGetList(handle, out needed, ref count, null, out reasons);
+            if (rc == 234 && needed > 0) {
+                RM_PROCESS_INFO[] items = new RM_PROCESS_INFO[needed];
+                count = needed;
+                rc = RmGetList(handle, out needed, ref count, items, out reasons);
+                if (rc == 0) {
+                    int[] pids = new int[count];
+                    for (int i = 0; i < count; i++) pids[i] = items[i].Process.dwProcessId;
+                    return pids;
+                }
+            }
+            return new int[0];
+        } finally {
+            RmEndSession(handle);
+        }
+    }
+}
+'@
+
+$script:rmLoaded = $false
+$script:LockHolders = @()
+
+function Initialize-RestartManager {
+    if ($script:rmLoaded) { return $true }
+    try {
+        if (-not ('Pb64Rm' -as [type])) { Add-Type -TypeDefinition $script:rmSource -ErrorAction Stop }
+        $script:rmLoaded = $true
+    } catch {
+        $script:rmLoaded = $false
+    }
+    return $script:rmLoaded
+}
+
+function Get-FileHolderPids([string]$Path) {
+    if (-not (Initialize-RestartManager)) { return @() }
+    try { return @([Pb64Rm]::GetPids($Path)) } catch { return @() }
+}
+
+function Close-HelpHolders([string]$Path) {
+    # Close only help viewers.  Anything else holding the file (the IDE itself,
+    # a scanner, Explorer's preview pane) is reported, never killed: the IDE
+    # would lose unsaved code.
+    $script:LockHolders = @()
+    $viewers = @('hh', 'hh_exe', 'hhwin', 'winhlp32')
+    $pids = @(Get-FileHolderPids $Path)
+    if ($pids.Count -eq 0) {
+        $pids = @(Get-Process -Name $viewers -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    }
+    $closed = $false
+    foreach ($procId in $pids) {
+        $h = Get-Process -Id $procId -ErrorAction SilentlyContinue
+        if (-not $h) { continue }
+        if ($viewers -notcontains $h.ProcessName.ToLowerInvariant()) {
+            $script:LockHolders += ('{0} (PID {1})' -f $h.ProcessName, $procId)
+            continue
+        }
+        Write-Host "  [close] $($h.ProcessName) (PID $procId) is holding $(Split-Path -Leaf $Path)"
+        try { [void]$h.CloseMainWindow() } catch { }
+        if (-not $h.WaitForExit(2000)) {
+            try { Stop-Process -Id $procId -Force -ErrorAction Stop; [void]$h.WaitForExit(2000) } catch { }
+        }
+        $closed = $true
+    }
+    return ($closed -and $script:LockHolders.Count -eq 0)
+}
+
 function Assert-NotLocked([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return }
-    try {
-        $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-        $stream.Close()
-    } catch {
-        throw "JK-IDE is using $Path. Close JK-IDE completely, then run setup again."
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        try {
+            $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            $stream.Close()
+            return
+        } catch {
+            if ($attempt -eq 1 -and (Close-HelpHolders $Path)) { continue }
+            $who = if ($script:LockHolders.Count -gt 0) { $script:LockHolders -join ', ' } else { 'another program' }
+            throw "$Path is open in $who. Close it, then run setup again."
+        }
     }
 }
 
