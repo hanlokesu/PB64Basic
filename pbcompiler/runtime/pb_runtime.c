@@ -13262,6 +13262,56 @@ static long __stdcall pb_dyn_missing(void) {
 }
 static pb_dyn_cache_entry pb_dyn_cache[PB_DYN_CACHE_SLOTS];
 static volatile long pb_dyn_cache_next = 0;
+/* GetProcAddress matches the export name case-sensitively, but PowerBASIC
+   source is case-insensitive and this compiler upper-cases identifiers.  A
+   DECLARE ... LIB "x.dll" without ALIAS therefore asks for "GETTICKCOUNT"
+   while the DLL exports "GetTickCount", and the call would land on the
+   E_FAIL stub.  Fall back to a case-insensitive walk of the export name
+   table (the same rule PB/Win applies to an un-aliased DECLARE).  The PE
+   headers are read as raw offsets because this file deliberately avoids
+   <windows.h>.  Forwarder exports are skipped: their RVA points inside the
+   export directory, not at code. */
+static DWORD pb_pe_u32(const unsigned char* p) {
+    DWORD v;
+    memcpy(&v, p, 4);
+    return v;
+}
+static unsigned short pb_pe_u16(const unsigned char* p) {
+    unsigned short v;
+    memcpy(&v, p, 2);
+    return v;
+}
+static void* pb_dyn_lookup_ci(void* mod, const char* proc) {
+    void* fp = (void*)GetProcAddress(mod, proc);
+    if (fp) return fp;
+    const unsigned char* base = (const unsigned char*)mod;
+    if (!base) return NULL;
+    if (pb_pe_u16(base) != 0x5A4D) return NULL;             /* MZ */
+    DWORD pe = pb_pe_u32(base + 0x3C);
+    if (pb_pe_u32(base + pe) != 0x00004550) return NULL;    /* PE\0\0 */
+    const unsigned char* opt = base + pe + 24;              /* skip file header */
+    unsigned short magic = pb_pe_u16(opt);
+    DWORD dd = (DWORD)((magic == 0x20B) ? 112 : 96);        /* PE32+ vs PE32 */
+    DWORD exp_rva = pb_pe_u32(opt + dd);                    /* [0] export */
+    DWORD exp_size = pb_pe_u32(opt + dd + 4);
+    if (!exp_rva || !exp_size) return NULL;
+    const unsigned char* exp = base + exp_rva;
+    DWORD nfunc = pb_pe_u32(exp + 0x14);
+    DWORD nnames = pb_pe_u32(exp + 0x18);
+    DWORD funcs = pb_pe_u32(exp + 0x1C);
+    DWORD names = pb_pe_u32(exp + 0x20);
+    DWORD ords = pb_pe_u32(exp + 0x24);
+    for (DWORD i = 0; i < nnames; i++) {
+        const char* name = (const char*)(base + pb_pe_u32(base + names + 4 * i));
+        if (_stricmp(name, proc) != 0) continue;
+        unsigned short ord = pb_pe_u16(base + ords + 2 * i);
+        if (ord >= nfunc) continue;
+        DWORD rva = pb_pe_u32(base + funcs + 4 * ord);
+        if (rva >= exp_rva && rva < exp_rva + exp_size) continue;  /* forwarder */
+        return (void*)(base + rva);
+    }
+    return NULL;
+}
 void* pb_dyn_proc(const char* lib, const char* proc) {
     if (!lib || !proc || !*lib || !*proc) return (void*)pb_dyn_missing;
     long n = pb_dyn_cache_next;
@@ -13274,7 +13324,7 @@ void* pb_dyn_proc(const char* lib, const char* proc) {
     }
     void* mod = LoadLibraryA(lib);
     if (!mod) return (void*)pb_dyn_missing;
-    void* fp = (void*)GetProcAddress(mod, proc);
+    void* fp = pb_dyn_lookup_ci(mod, proc);
     if (!fp) { FreeLibrary(mod); return (void*)pb_dyn_missing; }
     long slot = pb_dyn_cache_next++;
     if (slot >= 0 && slot < PB_DYN_CACHE_SLOTS) {

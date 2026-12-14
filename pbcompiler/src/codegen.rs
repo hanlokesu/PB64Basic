@@ -11388,7 +11388,15 @@ impl Compiler {
         // in PBWin).  Route both ANSI/Unicode spellings to the runtime
         // helper, which applies the same 3px/26px WM_NCCALCSIZE rule and
         // forwards every other message to the real DefWindowProc.
-        let raw_ir_name = ds.alias.clone().unwrap_or_else(|| name.clone());
+        // The imported symbol keeps the SOURCE spelling unless ALIAS says
+        // otherwise: COFF symbol matching and GetProcAddress are both
+        // case-sensitive, while PB source is not.  `name` stays upper-cased
+        // for the case-insensitive PB name tables.
+        let raw_ir_name = ds
+            .alias
+            .clone()
+            .or_else(|| ds.raw_name.clone())
+            .unwrap_or_else(|| name.clone());
         let is_defwin = raw_ir_name.eq_ignore_ascii_case("DefWindowProcA")
             || raw_ir_name.eq_ignore_ascii_case("DefWindowProcW")
             || name == "DEFWINDOWPROCA"
@@ -11489,10 +11497,14 @@ impl Compiler {
             // would produce `declare` + `define` for forward-declared unit
             // functions, which clang rejects as an invalid redefinition.
             //
-            // Symbol name keeps the SOURCE spelling (case-sensitive in the
-            // linker): Erol's Poasm `sum PROC` links to `DECLARE FUNCTION sum`,
-            // and COFF symbol matching is case-sensitive — `@SUM` would be
-            // an unresolved `SUM` against an obj that exports `sum`.
+            // Symbol name stays UPPER-CASED for object linkage: this compiler's
+            // own .sll/.obj units export upper-case symbols (the lexer folds
+            // procedure names), and a host declaring them in mixed case must
+            // keep linking - `examples/batch277_conversion_host.bas` declares
+            // `MillimetersToInches` against an SLL that exports
+            // `MILLIMETERSTOINCHES`.  Only `DECLARE ... LIB "x.dll"` keeps the
+            // source spelling, because there the export table of a foreign DLL
+            // is case-sensitive and has no upper-case twin.
             let ir_name = ds.alias.clone().unwrap_or_else(|| ds.name.clone());
             // Honor the explicit CHW calling convention instead of always
             // assuming stdcall on 32-bit. SDECL/STDCALL (the default) emits
@@ -11596,7 +11608,11 @@ impl Compiler {
             && !Self::is_win32_stdcall_dll(&lib_name)
         {
             let raw = ds.lib.as_deref().unwrap_or("").trim().to_string();
-            let proc_name = ds.alias.clone().unwrap_or_else(|| ds.name.clone());
+            let proc_name = ds
+                .alias
+                .clone()
+                .or_else(|| ds.raw_name.clone())
+                .unwrap_or_else(|| ds.name.clone());
             Some((raw, proc_name))
         } else {
             None

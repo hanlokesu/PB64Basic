@@ -323,6 +323,7 @@ impl Parser {
             line: 0,
             col: 0,
             file: None,
+            raw: None,
         };
         self.tokens.get(self.pos).unwrap_or(&EOF)
     }
@@ -3219,6 +3220,9 @@ impl Parser {
             }
         };
 
+        // Keep the source spelling: an un-aliased DECLARE imports the symbol
+        // under exactly the name the programmer wrote (PBWin behaviour).
+        let raw_name = self.peek_located().raw.clone();
         let name = self.consume_identifier()?;
 
         // Optional calling convention descriptor (CHW DECLARE): CDECL/STDCALL/
@@ -3375,6 +3379,7 @@ impl Parser {
 
         Ok(Some(DeclareStmt {
             name,
+            raw_name,
             is_function,
             params,
             return_type,
@@ -22112,4 +22117,52 @@ fn fold_metric_name(e: Expr) -> Expr {
         }
     }
     e
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::Lexer;
+
+    /// An un-aliased DECLARE must keep the spelling the programmer wrote for
+    /// the external symbol, while the PB name table stays upper-cased.
+    #[test]
+    fn declare_keeps_source_spelling_without_alias() {
+        let src = "DECLARE FUNCTION GetTickCount LIB \"KERNEL32.DLL\" () AS DWORD\n";
+        let mut lexer = Lexer::new(src, None);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse().unwrap();
+        let ds = program
+            .items
+            .iter()
+            .find_map(|i| match i {
+                TopLevel::DeclareStmt(d) => Some(d),
+                _ => None,
+            })
+            .expect("DECLARE not parsed");
+        assert_eq!(ds.name, "GETTICKCOUNT");
+        assert_eq!(ds.raw_name.as_deref(), Some("GetTickCount"));
+        assert!(ds.alias.is_none());
+    }
+
+    /// ALIAS still wins over the source spelling.
+    #[test]
+    fn declare_alias_still_overrides_source_spelling() {
+        let src = "DECLARE FUNCTION Foo LIB \"x.dll\" ALIAS \"RealName\" () AS LONG\n";
+        let mut lexer = Lexer::new(src, None);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse().unwrap();
+        let ds = program
+            .items
+            .iter()
+            .find_map(|i| match i {
+                TopLevel::DeclareStmt(d) => Some(d),
+                _ => None,
+            })
+            .expect("DECLARE not parsed");
+        assert_eq!(ds.alias.as_deref(), Some("RealName"));
+        assert_eq!(ds.raw_name.as_deref(), Some("Foo"));
+    }
 }

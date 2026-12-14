@@ -361,6 +361,10 @@ pub enum CallConv {
 #[derive(Debug, Clone)]
 pub struct DeclareStmt {
     pub name: String,
+    /// Source spelling of the declared name (no type suffix). Used as the
+    /// external symbol when no ALIAS is given, because the COFF linker and
+    /// GetProcAddress match case-sensitively.
+    pub raw_name: Option<String>,
     pub is_function: bool, // true=FUNCTION, false=SUB
     pub params: Vec<Param>,
     pub return_type: PbType,   // Void for SUB

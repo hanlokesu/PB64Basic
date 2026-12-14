@@ -59,6 +59,11 @@
     %BATCH490_OR = 1
 #ENDIF
 
+' v0.2.283: an un-aliased DECLARE keeps the spelling written here.  Before
+' that fix the identifier was upper-cased, so the import asked the linker /
+' GetProcAddress for "GETTICKCOUNT", which kernel32 does not export.
+DECLARE FUNCTION GetTickCount LIB "KERNEL32.DLL" () AS DWORD
+
 FUNCTION pbPatchOf(BYVAL v AS STRING) AS LONG
     IF LEFT$(v, 5) <> "v0.2." THEN
         FUNCTION = -1
@@ -75,6 +80,7 @@ END SUB
 
 FUNCTION PBMAIN() AS LONG
     LOCAL fails AS LONG
+    LOCAL tick  AS DWORD
     fails = 0
     IF %BATCH490_GUARD <> 490 THEN fails = fails + 1
     IF %BATCH490_ARITH <> 1 THEN fails = fails + 1
@@ -83,7 +89,9 @@ FUNCTION PBMAIN() AS LONG
     IF %BATCH490_PAREN <> 1 THEN fails = fails + 1
     IF %BATCH490_AND <> 1 THEN fails = fails + 1
     IF %BATCH490_OR <> 1 THEN fails = fails + 1
-    IF pbPatchOf(VERSION$()) < 280 THEN fails = fails + 1
+    IF pbPatchOf(VERSION$()) < 283 THEN fails = fails + 1
+    tick = GetTickCount
+    IF tick = 0 THEN fails = fails + 1
     CALL Batch490Probe(490)
     PRINT "VERSION="; VERSION$
     PRINT "batch490 fails="; fails

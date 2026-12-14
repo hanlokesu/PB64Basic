@@ -125,6 +125,7 @@ impl Lexer {
             line: start_line,
             col: start_col,
             file: self.file.clone(),
+            raw: None,
         }
     }
 
@@ -174,6 +175,7 @@ impl Lexer {
                                 line,
                                 col,
                                 file,
+                                raw,
                             } = tok;
                             tokens.push(Located {
                                 token: match token {
@@ -183,6 +185,7 @@ impl Lexer {
                                 line,
                                 col,
                                 file,
+                                raw,
                             });
                         } else {
                             tokens.push(tok);
@@ -942,11 +945,17 @@ impl Lexer {
             return Ok(self.make_located(Token::Eol, start_line, start_col));
         }
 
-        Ok(self.make_located(
+        let mut located = self.make_located(
             Token::Identifier(full_name.to_uppercase()),
             start_line,
             start_col,
-        ))
+        );
+        // Keep the SOURCE spelling (base name, without the type suffix):
+        // external symbols are matched case-sensitively by the linker and by
+        // GetProcAddress, so a DECLARE without ALIAS must import exactly what
+        // the programmer wrote.
+        located.raw = Some(word.clone());
+        Ok(located)
     }
 }
 
@@ -998,5 +1007,35 @@ mod tests {
             .filter(|t| !matches!(t.token, Token::Eol | Token::Eof))
             .collect();
         assert_eq!(non_eol.len(), 5); // A = 1 + 2
+    }
+
+    /// Identifiers match case-insensitively (upper-cased token) but keep the
+    /// source spelling in `raw` for case-sensitive external symbols.
+    #[test]
+    fn test_identifier_keeps_source_spelling() {
+        let mut lexer = Lexer::new("DECLARE FUNCTION GetTickCount LIB \"KERNEL32.DLL\"\n", None);
+        let tokens = lexer.tokenize().unwrap();
+        let ident = tokens
+            .iter()
+            .find(|t| matches!(t.token, Token::Identifier(_)))
+            .unwrap();
+        assert!(matches!(ident.token, Token::Identifier(ref s) if s == "GETTICKCOUNT"));
+        assert_eq!(ident.raw.as_deref(), Some("GetTickCount"));
+    }
+
+    /// The type suffix belongs to the PB name, not to the external symbol.
+    #[test]
+    fn test_identifier_raw_excludes_type_suffix() {
+        let mut lexer = Lexer::new(
+            "DECLARE FUNCTION GetTickCount?? LIB \"KERNEL32.DLL\"\n",
+            None,
+        );
+        let tokens = lexer.tokenize().unwrap();
+        let ident = tokens
+            .iter()
+            .find(|t| matches!(t.token, Token::Identifier(_)))
+            .unwrap();
+        assert!(matches!(ident.token, Token::Identifier(ref s) if s == "GETTICKCOUNT??"));
+        assert_eq!(ident.raw.as_deref(), Some("GetTickCount"));
     }
 }

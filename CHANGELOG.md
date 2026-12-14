@@ -5,6 +5,29 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.283 (2026-12-15)
+
+Compatibility fix: an un-aliased `DECLARE ... LIB "x.dll"` now imports the name exactly as written, and a run-time lookup that misses falls back to a case-insensitive export scan.
+
+* **The report.** `DECLARE FUNCTION GetTickCount LIB "KERNEL32.DLL" () AS DWORD` (no ALIAS) failed to link on x64 and i686 with `undefined symbol: __declspec(dllimport) _GETTICKCOUNT@0`; writing the library as `KERNEL32.LIB` linked but the call returned `0x80004005`. Adding `ALIAS "GetTickCount"` made it work.
+* **Why it happened.** The lexer folds every identifier to upper case so PB's case-insensitive matching works, and codegen used that folded name as the external symbol. COFF symbols and `GetProcAddress` are case-sensitive, and kernel32 exports `GetTickCount`, not `GETTICKCOUNT`. José Roca's WINAPI headers give every entry an ALIAS, so the 566-example suite never exercised the path.
+* **Compiler fix.** `Located` now keeps the source spelling of an identifier (without the type suffix) and `DeclareStmt` carries it as `raw_name`; `register_declare` chooses ALIAS, else the source spelling, else the folded name, for the imported symbol and for the `pb_dyn_proc` name string. `DECLARE` without `LIB` keeps the folded name so hosts keep linking to this compiler's own `.sll`/`.obj` units, which export upper-case symbols (`batch277_conversion_host` and `batch490_test` cover both sides).
+* **Runtime fix.** When `GetProcAddress` misses, `pb_dyn_proc` walks the PE export name table case-insensitively and skips forwarder entries. The runtime still avoids `<windows.h>`: the PE headers are read as raw offsets. Both objects were rebuilt with the canonical `-O2 -ffunction-sections -fdata-sections` flags.
+* **Tests.** Two parser tests and two lexer tests; `examples/batch490_test.bas` now calls an un-aliased `GetTickCount` and requires v0.2.283. A probe DLL exporting `HelloFromDll` returns 4242 when declared as `HelloFromDll` and as `HELLOFROMDLL`, on x64 and i686.
+* **Full regression.** x64 `--compile-all` 566/0, i686 `--compile-all` 566/0, x64 `--all-headless` 404 compiled / 400 ran OK / 0 failed / 4 no-exe, `cargo test` 15/15 (`-p pb`) + 7/7 (`--release -p pbcompiler`), fmt/clippy 0. No statement coverage change (952 rows, 918 implemented); batch 490 is reused.
+
+### v0.2.282 (2026-12-14)
+
+Installer-only follow-up: the JK-IDE help step closes stuck `hh.exe` help viewers itself, and it no longer asks the user to close JK-IDE or to re-run the whole setup.
+
+* **The report.** Installing v0.2.281 stopped at `JK-IDE is using D:\JK-IDE\PBWin.chm. Close JK-IDE completely, then run setup again.` although JK-IDE had been closed; the window still on screen was the help viewer.
+* **Why it happened.** F1 and *Open PB Help* start `hh.exe` through `ShellExecute`; `hh.exe` is a separate process that outlives the IDE and keeps the CHM open. The old check probed the file with `FileShare.None` and, when that failed, named JK-IDE without looking at who really held it.
+* **Who holds the file.** The Restart Manager (`rstrtmgr.dll`, `RmStartSession` / `RmRegisterResources` / `RmGetList`, bound with `Add-Type`) returns the holding PIDs. Viewers (`hh`, `hh_exe`, `hhwin`, `winhlp32`) are closed - `CloseMainWindow()` first, `Stop-Process -Force` only if the window is still there after 2 s - and the check is retried. Any other holder is reported with its name and PID and is never killed, because `JK-IDE.exe`/`pbedit.exe` can hold unsaved code.
+* **JK-IDE can stay open.** With the IDE running, `PBWin.chm`, `PB64Basic.chm` and `JKIDE.ini` all open with `FileShare.None`, and the addon re-reads `JKIDE.ini` on every F1 press, so the new help paths work without a restart. The success output states this.
+* **Wording.** A real lock now names the process and asks for that one window to be closed and `jkide\install_help.ps1` to be re-run; `setup.bat` does not have to be re-run. The `setup.bat` warning says the same.
+* **Scope.** No compiler source change and no statement coverage change (952 rows, 918 implemented); batch 490 is reused, as in v0.2.281.
+* **Verified on this machine** (PowerShell 5.1, the engine `setup.bat` uses): with JK-IDE running and `hh.exe` holding `PBWin.chm` (PIDs 26344 and 29028 in two runs), the script printed `[close] hh (PID 29028) is holding PBWin.chm`, exited 0, left `hh` at 0 and JK-IDE at 1, and wrote `PbHelpFile`/`Pb64HelpFile` correctly (`PBWin.chm` `91B8E319...`, `PB64Basic.chm` `2E7DD85B...`). A non-viewer holder (a PowerShell process holding `PB64Basic.chm`) is reported and left alive.
+
 ### v0.2.281 (2026-12-14)
 
 Packaging-only follow-up: the installer now asks PB/Win where its headers are, and lets the user choose when several PowerBASIC installations are present.

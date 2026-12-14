@@ -289,4 +289,10 @@ pub struct Located {
     pub line: usize,
     pub col: usize,
     pub file: Option<String>,
+    /// Original source spelling of an identifier (without any type suffix).
+    /// `Token::Identifier` is upper-cased for case-insensitive matching, but
+    /// external symbol names (DECLARE ... LIB / #LINK objects) are matched
+    /// case-sensitively by the COFF linker and GetProcAddress, so the parser
+    /// keeps the spelling the programmer wrote.
+    pub raw: Option<String>,
 }
