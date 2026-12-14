@@ -1649,6 +1649,10 @@ struct ParamInfo {
     pb_type: PbType,
     ir_type: IrType,
     is_byval: bool,
+    /// Explicit BYREF on an AS ANY parameter.  The default ANY convention is
+    /// scalar-by-value, so this flag is what tells the call site to pass the
+    /// address instead (DwmSetWindowAttribute's pvAttribute).
+    is_byref: bool,
     is_optional: bool,
     /// `BYREF a() AS T` parameter.  The LLVM argument carries a runtime
     /// `pb_dyn_array` descriptor pointer, so the body can use LBOUND/UBOUND,
@@ -10587,6 +10591,7 @@ impl Compiler {
                     pb_type: PbType::UserDefined(t.class.clone()),
                     ir_type: IrType::Ptr,
                     is_byval: false,
+                    is_byref: false,
                     is_optional: false,
                     is_array: false,
                     is_any: false,
@@ -10597,6 +10602,7 @@ impl Compiler {
                         pb_type: PbType::Long,
                         ir_type: ty.clone(),
                         is_byval: true,
+                        is_byref: false,
                         is_optional: false,
                         is_array: false,
                         is_any: false,
@@ -10859,6 +10865,7 @@ impl Compiler {
                 name: "hWnd".to_string(),
                 pb_type: PbType::Dword,
                 is_byval: true,
+                is_byref: false,
                 is_optional: false,
                 is_array: false,
                 is_any: false,
@@ -10867,6 +10874,7 @@ impl Compiler {
                 name: "uMsg".to_string(),
                 pb_type: PbType::Dword,
                 is_byval: true,
+                is_byref: false,
                 is_optional: false,
                 is_array: false,
                 is_any: false,
@@ -10875,6 +10883,7 @@ impl Compiler {
                 name: "wParam".to_string(),
                 pb_type: PbType::Dword,
                 is_byval: true,
+                is_byref: false,
                 is_optional: false,
                 is_array: false,
                 is_any: false,
@@ -10883,6 +10892,7 @@ impl Compiler {
                 name: "lParam".to_string(),
                 pb_type: PbType::Long,
                 is_byval: true,
+                is_byref: false,
                 is_optional: false,
                 is_array: false,
                 is_any: false,
@@ -10956,6 +10966,7 @@ impl Compiler {
                     pb_type: p.pb_type.clone(),
                     ir_type,
                     is_byval: p.is_byval,
+                    is_byref: p.is_byref,
                     is_optional: p.is_optional,
                     is_array: p.is_array,
                     is_any: p.is_any,
@@ -11009,6 +11020,7 @@ impl Compiler {
                     pb_type: p.pb_type.clone(),
                     ir_type,
                     is_byval: p.is_byval,
+                    is_byref: p.is_byref,
                     is_optional: p.is_optional,
                     is_array: p.is_array,
                     is_any: p.is_any,
@@ -11434,6 +11446,7 @@ impl Compiler {
                     pb_type: p.pb_type.clone(),
                     ir_type,
                     is_byval: p.is_byval,
+                    is_byref: p.is_byref,
                     is_optional: p.is_optional,
                     is_array: p.is_array,
                     is_any: p.is_any,
@@ -11578,6 +11591,7 @@ impl Compiler {
                     pb_type: p.pb_type.clone(),
                     ir_type,
                     is_byval: p.is_byval,
+                    is_byref: p.is_byref,
                     is_optional: p.is_optional,
                     is_array: p.is_array,
                     is_any: p.is_any,
@@ -30994,12 +31008,14 @@ impl Compiler {
                     }
                     continue;
                 }
-                if param.is_any && !is_byval_override {
-                    // `AS ANY` (CoTaskMemFree(pv AS ANY)) passes a pointer or
-                    // numeric scalar BY VALUE; only strings/UDTs travel by
-                    // address.  Treating ANY as an ordinary BYREF Variant
-                    // handed the callee the address of the local slot, so
-                    // `CoTaskMemFree p` freed a stack address.
+                if param.is_any && !param.is_byref && !is_byval_override {
+                    // `AS ANY` normally passes a pointer or numeric scalar BY VALUE;
+                    // strings/UDTs travel by address.  An explicit `BYREF ... AS ANY`
+                    // (DwmSetWindowAttribute's pvAttribute) is the exception: the
+                    // callee needs the variable's address, not its value cast to a
+                    // pointer.  Treating ANY as an ordinary BYREF Variant handed the
+                    // callee the address of the local slot, so `CoTaskMemFree p`
+                    // freed a stack address.
                     let arg_pb = self.expr_pb_type(inner_arg);
                     let scalar = matches!(
                         arg_pb,

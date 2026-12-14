@@ -2601,6 +2601,7 @@ impl Parser {
                     name: "this".to_string(),
                     pb_type: PbType::UserDefined(cls.to_string()),
                     is_byval: false,
+                    is_byref: false,
                     is_optional: false,
                     is_array: false,
                     is_any: false,
@@ -2706,6 +2707,7 @@ impl Parser {
                     name: "this".to_string(),
                     pb_type: PbType::UserDefined(cls.to_string()),
                     is_byval: false,
+                    is_byref: false,
                     is_optional: false,
                     is_array: false,
                     is_any: false,
@@ -3073,6 +3075,7 @@ impl Parser {
             }
 
             let mut is_byval = false;
+            let mut is_byref = false;
             let mut is_optional = false;
 
             // OPTIONAL, BYVAL, BYREF modifiers
@@ -3087,6 +3090,7 @@ impl Parser {
                         self.advance();
                     }
                     Token::Byref => {
+                        is_byref = true;
                         self.advance(); // BYREF is default
                     }
                     _ => break,
@@ -3182,6 +3186,7 @@ impl Parser {
                 name,
                 pb_type,
                 is_byval,
+                is_byref,
                 is_optional,
                 is_array,
                 is_any,
@@ -22164,5 +22169,30 @@ mod tests {
             .expect("DECLARE not parsed");
         assert_eq!(ds.alias.as_deref(), Some("RealName"));
         assert_eq!(ds.raw_name.as_deref(), Some("Foo"));
+    }
+
+    /// `BYREF pv AS ANY` must record the explicit BYREF.  AS ANY normally
+    /// passes scalar arguments by value, so without this flag the call site
+    /// handed DwmSetWindowAttribute the integer value as a pointer and DWM
+    /// returned 0x800703E6.
+    #[test]
+    fn declare_byref_any_keeps_explicit_byref() {
+        let src = "DECLARE FUNCTION DwmSetWindowAttribute LIB \"dwmapi.dll\" (BYVAL hWnd AS DWORD, BYVAL dwAttribute AS DWORD, BYREF pvAttribute AS ANY, BYVAL cbAttribute AS DWORD) AS LONG\n";
+        let mut lexer = Lexer::new(src, None);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse().unwrap();
+        let ds = program
+            .items
+            .iter()
+            .find_map(|i| match i {
+                TopLevel::DeclareStmt(d) => Some(d),
+                _ => None,
+            })
+            .expect("DECLARE not parsed");
+        let pv = &ds.params[2];
+        assert!(!pv.is_byval, "BYREF must not be marked BYVAL");
+        assert!(pv.is_byref, "explicit BYREF must be recorded");
+        assert!(pv.is_any, "AS ANY must still be marked");
     }
 }

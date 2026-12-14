@@ -335,11 +335,16 @@ pub struct Param {
     pub name: String,
     pub pb_type: PbType,
     pub is_byval: bool,
+    /// Explicit `BYREF` on an `AS ANY` parameter.  The default for ANY is
+    /// "scalar by value, string/UDT by address", so an explicit BYREF must be
+    /// recorded separately; otherwise DwmSetWindowAttribute(..., BYREF pv AS
+    /// ANY) received the integer value as a pointer and DWM returned
+    /// 0x800703E6.
+    pub is_byref: bool,
     pub is_optional: bool,
     pub is_array: bool,
     /// Declared `AS ANY`: PowerBASIC passes numeric/pointer scalars by value
-    /// and strings/UDTs by address.  The distinction cannot be recovered from
-    /// PbType alone because ANY is parsed as Variant.
+    /// and strings/UDTs by address unless BYREF is explicit.
     pub is_any: bool,
 }
 
