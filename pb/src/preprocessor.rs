@@ -115,6 +115,19 @@ struct MacroDef {
     return_expr: Option<String>,
 }
 
+/// Is `text` (already upper-cased) the keyword `kw` followed by a word
+/// boundary?  `starts_with("MACRO")` used to treat `MacroInstructionCount`
+/// as a macro definition header (batch 491).
+fn starts_with_keyword(text: &str, kw: &str) -> bool {
+    match text.strip_prefix(kw) {
+        Some(rest) => match rest.chars().next() {
+            None => true,
+            Some(c) => c == ' ' || c == '\t',
+        },
+        None => false,
+    }
+}
+
 /// Strip trailing comment from a line, respecting string literals.
 /// Returns the code portion (everything before the comment marker).
 /// e.g. `IF X=1 _ ' old code` → `IF X=1 _`
@@ -177,7 +190,25 @@ fn substitute_equates_fast(text: &str, map: &HashMap<String, String>) -> String 
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut i = 0usize;
+    // Batch 491: inside a string literal `$NAME` inserts the equate's *text*,
+    // not the quoted literal.  `LoadLibrary("$CRT_DLLNAME")` must become
+    // `LoadLibrary("msvcrt.dll")`, not `LoadLibrary(""msvcrt.dll"")`
+    // (stdlib.inc:257).  Outside a literal the quotes are part of the value.
+    let mut in_string = false;
     while i < bytes.len() {
+        if bytes[i] == b'"' {
+            // A doubled quote is the PB escape for one literal quote.
+            if in_string && i + 1 < bytes.len() && bytes[i + 1] == b'"' {
+                out.push('"');
+                out.push('"');
+                i += 2;
+                continue;
+            }
+            in_string = !in_string;
+            out.push('"');
+            i += 1;
+            continue;
+        }
         if bytes[i] == b'$' {
             let start = i;
             let mut j = i + 1;
@@ -193,7 +224,15 @@ fn substitute_equates_fast(text: &str, map: &HashMap<String, String>) -> String 
             if before_ok {
                 let key = text[start..j].to_uppercase();
                 if let Some(value) = map.get(&key) {
-                    out.push_str(value);
+                    if in_string
+                        && value.len() >= 2
+                        && value.starts_with('"')
+                        && value.ends_with('"')
+                    {
+                        out.push_str(&value[1..value.len() - 1]);
+                    } else {
+                        out.push_str(value);
+                    }
                     i = j;
                     continue;
                 }
@@ -822,8 +861,12 @@ impl Preprocessor {
             };
             let trimmed_full: &str = replaced.as_deref().unwrap_or(trimmed_full);
 
-            // MACRO / END MACRO (batch 27): collect definitions, skip their lines
-            if upper_full.starts_with("MACRO") {
+            // MACRO / END MACRO (batch 27): collect definitions, skip their lines.
+            // Batch 491: the keyword needs a word boundary.  `starts_with("MACRO")`
+            // also matched ordinary declarations such as
+            //   MacroInstructionCount AS DWORD      (D3D10shader.inc:368)
+            // which then swallowed the rest of the header as a macro body.
+            if starts_with_keyword(&upper_full, "MACRO") {
                 i = self.collect_macro(&raw_lines, i, trimmed_full);
                 continue;
             }
@@ -1613,8 +1656,16 @@ impl Preprocessor {
         let (name, params) = parse_macro_proto(rest);
         let eq_pos = find_eq_outside_parens(rest);
         if let Some(eqpos) = eq_pos {
-            // Single-line macro: body is everything after '='
-            let body_text = rest[eqpos + 1..].trim().to_string();
+            // Single-line macro: body is everything after '='.  A trailing
+            // apostrophe comment is *not* part of the body — CComplex.inc
+            // writes
+            //   MACRO DBL_EPSILON = 2.2204460492503131e-016 ' /* ... */
+            // and keeping the comment made the expansion end in a comment,
+            // eating the `THEN` of the statement it was spliced into
+            // (batch 491).
+            let body_text = strip_trailing_comment(rest[eqpos + 1..].trim())
+                .trim()
+                .to_string();
             if !name.is_empty() {
                 self.macros.insert(
                     name.clone(),
@@ -1939,17 +1990,31 @@ impl Preprocessor {
     /// suffixed with the current expansion number; EXIT MACRO becomes a GOTO a
     /// generated end label, matching CHW's "GOTO END-MACRO" semantics.
     fn expand_multiline_macro(&mut self, def: &MacroDef, args: &[String]) -> String {
-        let expansion = self
-            .macro_expansions
-            .entry(def.name.clone())
-            .and_modify(|v| *v += 1)
-            .or_insert(1);
-        let suffix = format!("{:04}", *expansion);
+        let suffix = {
+            let expansion = self
+                .macro_expansions
+                .entry(def.name.clone())
+                .and_modify(|v| *v += 1)
+                .or_insert(1);
+            format!("{:04}", *expansion)
+        };
         let mut lines: Vec<String> = def
             .body
             .iter()
             .map(|body| substitute_params(body, &def.params, args))
             .collect();
+
+        // Batch 491: a macro body may itself contain #IF/#ELSE/#ENDIF — the
+        // WINAPI headers use that for debug tracing:
+        //   MACRO OC_DP(st)
+        //   #IF %OC_DEBUG
+        //      OutputDebugString BYCOPY st
+        //   #ENDIF
+        // Expansion happens after the conditional pass has already run, so an
+        // un-evaluated block left `#IF %OC_DEBUG` in the token stream and the
+        // parser reported "unrecognised statement" (OLECON.INC:613).  Resolve
+        // the conditionals here, with the macro arguments substituted.
+        lines = self.eval_macro_conditionals(lines);
 
         for temp in &def.temps {
             let renamed = format!("{}{}", temp, suffix);
@@ -1967,6 +2032,73 @@ impl Preprocessor {
         }
 
         lines.join("\n")
+    }
+
+    /// Resolve `#IF` / `#ELSEIF` / `#ELSE` / `#ENDIF` lines that live inside a
+    /// macro body.  The condition is evaluated with the current equate table,
+    /// exactly like the top-level pass; inactive lines are dropped instead of
+    /// being emitted into the token stream (batch 491).
+    fn eval_macro_conditionals(&self, lines: Vec<String>) -> Vec<String> {
+        if !lines.iter().any(|l| {
+            let t = strip_trailing_comment(l.trim()).trim().to_uppercase();
+            t.starts_with("#IF ")
+                || t.starts_with("#IF\t")
+                || t.starts_with("#ENDIF")
+                || t == "#ELSE"
+                || t.starts_with("#ELSEIF")
+        }) {
+            return lines;
+        }
+        let mut out: Vec<String> = Vec::with_capacity(lines.len());
+        // (active_now, a_branch_already_taken)
+        let mut stack: Vec<(bool, bool)> = Vec::new();
+        for line in lines {
+            let t = strip_trailing_comment(line.trim()).trim().to_string();
+            let u = t.to_uppercase();
+            if u.starts_with("#IF ") || u.starts_with("#IF\t") {
+                let parent = stack.iter().all(|&(a, _)| a);
+                let cond = parent && self.evaluate_if_condition(t[3..].trim());
+                stack.push((cond, cond));
+                continue;
+            }
+            if u.starts_with("#ELSEIF ") || u.starts_with("#ELSEIF\t") {
+                let parent = stack[..stack.len().saturating_sub(1)]
+                    .iter()
+                    .all(|&(a, _)| a);
+                if let Some((active, taken)) = stack.last_mut() {
+                    if parent && !*taken {
+                        let cond = self.evaluate_if_condition(t[8..].trim());
+                        *active = cond;
+                        *taken = cond;
+                    } else {
+                        *active = false;
+                    }
+                }
+                continue;
+            }
+            if u == "#ELSE" || u.starts_with("#ELSE ") || u.starts_with("#ELSE\t") {
+                let parent = stack[..stack.len().saturating_sub(1)]
+                    .iter()
+                    .all(|&(a, _)| a);
+                if let Some((active, taken)) = stack.last_mut() {
+                    *active = parent && !*taken;
+                    *taken = true;
+                }
+                continue;
+            }
+            if u == "#ENDIF"
+                || u.starts_with("#ENDIF ")
+                || u.starts_with("#ENDIF\t")
+                || u.starts_with("#ENDIF'")
+            {
+                stack.pop();
+                continue;
+            }
+            if stack.iter().all(|&(a, _)| a) {
+                out.push(line);
+            }
+        }
+        out
     }
 
     /// One fixpoint round of single-line macro expansion: scan the line once,

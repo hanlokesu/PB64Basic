@@ -65,6 +65,8 @@ pub struct Parser {
     tokens: Vec<Located>,
     pending: std::collections::VecDeque<TopLevel>,
     pos: usize,
+    /// Guard against parser loops that never advance (batch 491).
+    peek_count: std::cell::Cell<usize>,
     def_funcs: HashMap<String, (Vec<String>, Expr)>,
     pub error_count: usize,
     /// First parse-error message (for exit-code mapping).  The summary error
@@ -161,6 +163,7 @@ impl Parser {
             tokens,
             pending: std::collections::VecDeque::new(),
             pos: 0,
+            peek_count: std::cell::Cell::new(0),
             def_funcs: HashMap::new(),
             error_count: 0,
             first_error_message: None,
@@ -191,6 +194,23 @@ impl Parser {
     }
 
     fn peek(&self) -> &Token {
+        // Watchdog: a loop that keeps looking at the same token without ever
+        // advancing used to hang the compiler forever (CWindow.inc / batch
+        // 491).  Peeking the same position three million times in a row is
+        // never legitimate, so fail loudly with the exact position instead of
+        // spinning.
+        let n = self.peek_count.get();
+        if n > 3_000_000 {
+            let at = self.tokens.get(self.pos);
+            panic!(
+                "parser made no progress at token {} (line {}, file {:?}, token {:?})",
+                self.pos,
+                at.map(|t| t.line).unwrap_or(0),
+                at.and_then(|t| t.file.clone()),
+                at.map(|t| &t.token)
+            );
+        }
+        self.peek_count.set(n + 1);
         self.tokens
             .get(self.pos)
             .map(|t| &t.token)
@@ -236,6 +256,7 @@ impl Parser {
                 // make the member parser give up.
                 Token::Next => "NEXT",
                 Token::Function => "FUNCTION",
+                Token::Empty => "EMPTY",
                 // PowerArray's IPowerArray interface exposes a `Dim` method;
                 // the reserved statement keyword must be usable after a dot.
                 Token::Dim => "DIM",
@@ -311,6 +332,12 @@ impl Parser {
             self.advance();
             return Ok(spelling);
         }
+        // Batch 491: any other keyword is still a legal field name in PB
+        // (`empty AS BYTE` in WinSnmp.inc's smiVALUE_UNION).
+        if let Some(spelling) = self.peek().keyword_spelling() {
+            self.advance();
+            return Ok(spelling.to_string());
+        }
         Err(PbError::generic(format!(
             "Expected identifier (member name) at line {}",
             self.current_line()
@@ -337,6 +364,7 @@ impl Parser {
     }
 
     fn advance(&mut self) -> &Token {
+        self.peek_count.set(0);
         let tok = self
             .tokens
             .get(self.pos)
@@ -447,6 +475,32 @@ impl Parser {
                 self.current_file(),
                 self.current_line(),
             )),
+        }
+    }
+
+    /// Batch 491: a *declared-name* position may legitimately hold a reserved
+    /// word.  José Roca's WINAPI headers name methods `Sub`, `Remove`, `Step`,
+    /// `And`, a property `Union` and import the C runtime's `remove`, and PBWin
+    /// accepts every one of them because the slot is a name, not a statement.
+    /// `consume_identifier` rejects the keyword token, so use this at name
+    /// positions only — never as a general statement-level fallback.
+    fn consume_name(&mut self) -> PbResult<String> {
+        match self.peek().clone() {
+            Token::Identifier(s) => {
+                self.advance();
+                Ok(s)
+            }
+            t => match t.keyword_spelling() {
+                Some(sp) => {
+                    self.advance();
+                    Ok(sp.to_string())
+                }
+                None => Err(PbError::parser(
+                    format!("Expected identifier, got {:?}", self.peek()),
+                    self.current_file(),
+                    self.current_line(),
+                )),
+            },
         }
     }
 
@@ -941,6 +995,36 @@ impl Parser {
                         self.skip_eol();
                         continue;
                     }
+                    // CLASS METHOD name ... END METHOD — the PB/CC "class method"
+                    // form used throughout José Roca's CAfx* headers.  It is
+                    // declared exactly like METHOD (codegen lowers both to
+                    // <Class>_<Method>).  Without this branch the CLASS body
+                    // parser swallowed the header line and then spun forever on
+                    // the first `ELSE` of a single-line IF inside the body
+                    // (CWindow.inc:421, CAfxSmtpMail.inc).
+                    let is_class_method = matches!(self.peek(), Token::Identifier(k)
+                                                   if k.eq_ignore_ascii_case("CLASS"))
+                        && matches!(self.peek_at(1), Some(Token::Identifier(k2))
+                                    if k2.eq_ignore_ascii_case("METHOD"));
+                    if is_class_method {
+                        self.advance(); // CLASS
+                        let item = self.parse_method_decl(Some(&name))?;
+                        self.pending.push_back(item);
+                        self.skip_eol();
+                        continue;
+                    }
+                    // CLASS PROPERTY GET|SET name ... END PROPERTY
+                    let is_class_property = matches!(self.peek(), Token::Identifier(k)
+                                                     if k.eq_ignore_ascii_case("CLASS"))
+                        && matches!(self.peek_at(1), Some(Token::Identifier(k2))
+                                    if k2.eq_ignore_ascii_case("PROPERTY"));
+                    if is_class_property {
+                        self.advance(); // CLASS
+                        let item = self.parse_property_decl(Some(&name))?;
+                        self.pending.push_back(item);
+                        self.skip_eol();
+                        continue;
+                    }
                     // THREAD METHOD name ... END METHOD (CHW THREAD OBJECT):
                     // a normal METHOD that codegen also uses as the thread entry
                     // point.  It is still compiled as <Class>_<Method>.
@@ -1055,8 +1139,17 @@ impl Parser {
                         self.skip_eol();
                         continue;
                     }
+                    // Fall-through: a line this parser does not model at class
+                    // level.  consume_to_eol() deliberately stops at ELSE /
+                    // ELSEIF / ':' because they are statement boundaries, so a
+                    // stray one of those would spin here forever (batch 491:
+                    // CWindow.inc hung at an ELSE for 600 s).  Always advance.
+                    let before = self.pos;
                     self.consume_to_eol();
                     self.skip_eol();
+                    if self.pos == before {
+                        self.advance();
+                    }
                 }
 
                 if name.is_empty() {
@@ -1128,21 +1221,40 @@ impl Parser {
                 }
                 self.consume_to_eol();
                 let mut depth = 1;
+                // Batch 491: only an INTERFACE that *starts a line* opens a
+                // nested block.  `BYVAL Interface AS WSTRING` inside
+                // CDO_IMessage.GetInterface used to bump the depth, so the
+                // block never closed and every later declaration — including
+                // PBMAIN — was swallowed silently (CDOSys.inc).
+                let mut line_start = true;
                 while depth > 0 && self.peek() != &Token::Eof {
-                    let is_iface_start = matches!(self.peek(), Token::Identifier(w2) if w2.eq_ignore_ascii_case("INTERFACE"));
-                    let is_end = matches!(self.peek(), Token::End);
+                    let is_iface_start = line_start
+                        && matches!(self.peek(), Token::Identifier(w2) if w2.eq_ignore_ascii_case("INTERFACE"));
+                    let is_end = line_start && matches!(self.peek(), Token::End);
                     let next_is_iface = matches!(self.peek_at(1), Some(Token::Identifier(w3)) if w3.eq_ignore_ascii_case("INTERFACE"));
                     if is_end && next_is_iface {
                         depth -= 1;
                         self.advance();
                         self.advance();
                         self.consume_to_eol();
+                        line_start = true;
                         continue;
                     }
                     if is_iface_start {
                         depth += 1;
                     }
+                    let tok_was_eol = self.peek() == &Token::Eol;
                     self.advance();
+                    line_start = tok_was_eol;
+                }
+                if depth > 0 {
+                    // Batch 491: running to EOF with the block still open used
+                    // to be silent, which swallowed every following declaration
+                    // and the entry point (CDOSys.inc).  Say it out loud.
+                    eprintln!(
+                        "Error: unterminated INTERFACE block (started on line {}) at end of file",
+                        line
+                    );
                 }
                 Ok(None)
             }
@@ -2559,6 +2671,14 @@ impl Parser {
         } else if let Some(spelling) = Self::keyword_field_spelling(self.peek()) {
             self.advance();
             spelling
+        } else if let Some(spelling) = self.peek().keyword_spelling() {
+            // PB10 accepts *any* reserved word as a member name after METHOD:
+            // José Roca's CAfxComplex declares `METHOD Sub`, CAfxImageList
+            // declares `METHOD Remove`.  The lexer already folded those words
+            // into keyword tokens, so reconstruct the spelling instead of
+            // failing the whole header (batch 490).
+            self.advance();
+            spelling.to_string()
         } else {
             self.consume_identifier()?
         };
@@ -2680,7 +2800,7 @@ impl Parser {
         self.advance(); // PROPERTY
         let is_get = matches!(self.peek(), Token::Identifier(k) if k.eq_ignore_ascii_case("GET"));
         self.advance(); // GET / SET
-        let pname = self.consume_identifier()?;
+        let pname = self.consume_name()?;
         let call_conv = self.parse_optional_call_conv();
 
         let params = if self.peek() == &Token::LParen {
@@ -3079,6 +3199,11 @@ impl Parser {
             let mut is_optional = false;
 
             // OPTIONAL, BYVAL, BYREF modifiers
+            // batch 384: PB allows a parameter to be *named* with a reserved
+            // word, e.g. time.inc's `BYVAL BYREF AS LONG` (name = BYREF), and
+            // it also tolerates a repeated modifier (`BYVAL BYVAL startAngle`).
+            // A pass-mode keyword directly followed by AS is therefore a name,
+            // not another modifier.
             loop {
                 match self.peek() {
                     Token::Optional => {
@@ -3086,10 +3211,16 @@ impl Parser {
                         self.advance();
                     }
                     Token::Byval => {
+                        if self.peek_at(1) == Some(&Token::As) {
+                            break;
+                        }
                         is_byval = true;
                         self.advance();
                     }
                     Token::Byref => {
+                        if self.peek_at(1) == Some(&Token::As) {
+                            break;
+                        }
                         is_byref = true;
                         self.advance(); // BYREF is default
                     }
@@ -3137,6 +3268,11 @@ impl Parser {
                 self.advance();
                 unnamed = true;
                 spelling
+            } else if let Some(spelling) = self.peek().keyword_spelling() {
+                // Batch 491: any other reserved word is still a legal
+                // parameter name (`BYVAL remove AS LONG` in srv.inc:628).
+                self.advance();
+                spelling.to_string()
             } else {
                 return Err(PbError::generic(format!(
                     "Expected identifier, got {:?} at line {}",
@@ -3228,7 +3364,7 @@ impl Parser {
         // Keep the source spelling: an un-aliased DECLARE imports the symbol
         // under exactly the name the programmer wrote (PBWin behaviour).
         let raw_name = self.peek_located().raw.clone();
-        let name = self.consume_identifier()?;
+        let name = self.consume_name()?;
 
         // Optional calling convention descriptor (CHW DECLARE): CDECL/STDCALL/
         // SDECL/BDECL, possibly comma-separated. Preserve it instead of
@@ -20505,6 +20641,12 @@ impl Parser {
     /// not recurse through parse_power, otherwise `2 ^ 3 ^ 2` becomes
     /// right-associative (512) while PBWin yields 64.
     fn parse_power_operand(&mut self) -> PbResult<Expr> {
+        // Batch 491: the exponent of `^` is an atom, and `@ptr.field` is an
+        // atom too — CVariant.inc:1798 writes `10 ^ @pv.scale`.
+        if self.peek() == &Token::At {
+            self.advance();
+            return self.parse_deref_path();
+        }
         if self.peek() == &Token::Minus {
             self.advance();
             let expr = self.parse_primary()?;
@@ -20554,6 +20696,11 @@ impl Parser {
                 } else if let Some(spelling) = Self::keyword_field_spelling(self.peek()) {
                     self.advance();
                     spelling
+                } else if let Some(spelling) = self.peek().keyword_spelling() {
+                    // Batch 491: `m_pDescriptors.Remove(...)` — the member name
+                    // slot is a name, so a reserved word is legal here too.
+                    self.advance();
+                    spelling.to_string()
                 } else {
                     return Err(PbError::parser(
                         "Expected member name after '@' dereference dot",
@@ -20571,6 +20718,10 @@ impl Parser {
             } else if let Some(spelling) = Self::keyword_field_spelling(self.peek()) {
                 self.advance();
                 spelling
+            } else if let Some(spelling) = self.peek().keyword_spelling() {
+                // Batch 491: `.Remove(...)` / `.Step(...)` — keyword as member.
+                self.advance();
+                spelling.to_string()
             } else {
                 return Err(PbError::parser(
                     "Expected member name after '@' dereference dot",
@@ -20645,6 +20796,18 @@ impl Parser {
     }
 
     fn parse_primary(&mut self) -> PbResult<Expr> {
+        // PBWin: `ERROR n` in *expression* position builds a VT_ERROR Variant,
+        // the marker José Roca's CVariant.OptPrm returns for an omitted
+        // optional parameter (CVariant.inc:1508).  The statement form
+        // (`ERROR n` raising an error) is handled before expressions are
+        // parsed, so reaching this token here means the expression form.
+        // It desugars to an internal call the assignment path renders as
+        // vt = %VT_ERROR (10) / scode in the union slot.
+        if self.peek() == &Token::Error {
+            self.advance();
+            let code = self.parse_expression()?;
+            return Ok(Expr::FunctionCall("__PBVARERROR".to_string(), vec![code]));
+        }
         // CB.MSG / CB.HNDL / CB.CTL / CB.CTLMSG / CB.WPARAM / CB.LPARAM
         if let Token::Identifier(w) = self.peek() {
             if w.to_uppercase() == "CB" && self.peek_at(1) == Some(&Token::Dot) {
@@ -21838,8 +22001,13 @@ impl Parser {
                     // PBWin's `obj.@field` dereferences the pointer-valued
                     // member (`si.@lpTitle` in AfxWin.inc).  The `@` belongs to
                     // the member access, not to the receiver.
-                    let deref_member = self.peek() == &Token::At;
-                    if deref_member {
+                    let mut deref_member = self.peek() == &Token::At;
+                    let mut deref_depth = 0usize;
+                    while self.peek() == &Token::At {
+                        // UIRibbonPropertyHelpers.inc writes `x.@@punkVal[0]`
+                        // (double indirection); count the at-signs.
+                        deref_member = true;
+                        deref_depth += 1;
                         self.advance();
                     }
                     // Member name may be a reserved word used as a TYPE member
@@ -21851,6 +22019,11 @@ impl Parser {
                     } else if let Some(spelling) = Self::keyword_field_spelling(self.peek()) {
                         self.advance();
                         spelling
+                    } else if let Some(spelling) = self.peek().keyword_spelling() {
+                        // Batch 491: keyword used as a member name (`.Remove`,
+                        // `.Step`, `.Union`) — legal, the slot is a name.
+                        self.advance();
+                        spelling.to_string()
                     } else {
                         return Err(PbError::parser(
                             "Expected member name after '.'",
@@ -21875,10 +22048,23 @@ impl Parser {
                         Expr::TypeMember(Box::new(expr), member)
                     };
                     expr = if deref_member {
-                        Expr::Deref(Box::new(access))
+                        let mut e = access;
+                        for _ in 0..deref_depth {
+                            e = Expr::Deref(Box::new(e));
+                        }
+                        e
                     } else {
                         access
                     };
+                }
+                // `obj.@@ptr[0]` / `obj.@ptr[i]` — the bracket indexes the
+                // dereferenced pointer (PBWin byte read).  Same lowering as
+                // `@ptr[i]`: PEEKPTR keeps the pointer and the offset apart.
+                if matches!(expr, Expr::Deref(_)) && self.peek() == &Token::LBracket {
+                    self.advance();
+                    let idx = self.parse_expression()?;
+                    self.expect(&Token::RBracket)?;
+                    expr = Expr::FunctionCall("PEEKPTR".to_string(), vec![expr, idx]);
                 }
                 Ok(expr)
             }
@@ -22194,5 +22380,63 @@ mod tests {
         assert!(!pv.is_byval, "BYREF must not be marked BYVAL");
         assert!(pv.is_byref, "explicit BYREF must be recorded");
         assert!(pv.is_any, "AS ANY must still be marked");
+    }
+
+    /// A parameter may be *named* with a reserved word.  José Roca's
+    /// `time.inc` declares `BYVAL BYREF AS LONG`, where the second BYREF is
+    /// the parameter name, not a second pass mode.
+    #[test]
+    fn declare_param_named_with_reserved_word() {
+        let src = "DECLARE FUNCTION ctime32_s CDECL LIB \"msvcrt.dll\" ALIAS \"_ctime32_s\" (BYREF buffer AS ASCIIZ, BYVAL numberOfElements AS DWORD, BYVAL BYREF AS LONG) AS DWORD\n";
+        let mut lexer = Lexer::new(src, None);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse().unwrap();
+        let ds = program
+            .items
+            .iter()
+            .find_map(|i| match i {
+                TopLevel::DeclareStmt(d) => Some(d),
+                _ => None,
+            })
+            .expect("DECLARE not parsed");
+        assert_eq!(ds.params.len(), 3, "all three parameters must parse");
+        let p = &ds.params[2];
+        assert!(p.is_byval, "BYVAL before the reserved-word name wins");
+        assert_eq!(p.name, "BYREF");
+        assert_eq!(p.pb_type, PbType::Long);
+    }
+
+    /// A repeated pass-mode keyword is tolerated; the real name follows it.
+    /// CGdipPath.inc:225 writes `BYVAL BYVAL startAngle AS SINGLE`.
+    #[test]
+    fn declare_param_with_repeated_byval() {
+        let src = "DECLARE FUNCTION AddArcRect LIB \"gdiplus.dll\" (BYREF rc AS RectF, BYVAL BYVAL startAngle AS SINGLE, BYVAL sweepAngle AS SINGLE) AS LONG\n";
+        let mut lexer = Lexer::new(src, None);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse().unwrap();
+        let ds = program
+            .items
+            .iter()
+            .find_map(|i| match i {
+                TopLevel::DeclareStmt(d) => Some(d),
+                _ => None,
+            })
+            .expect("DECLARE not parsed");
+        assert_eq!(ds.params.len(), 3);
+        assert_eq!(ds.params[1].name, "STARTANGLE");
+        assert_eq!(ds.params[1].pb_type, PbType::Single);
+    }
+
+    /// `empty` is a reserved word but a legal UNION field name; `x.@@p[0]` is a
+    /// double-indirection member read (WinSnmp.inc / UIRibbonPropertyHelpers.inc).
+    #[test]
+    fn union_field_named_empty_and_double_deref_member() {
+        let src = "TYPE T\n  empty AS BYTE\n  p AS DWORD PTR\nEND TYPE\nFUNCTION PBMAIN() AS LONG\n  LOCAL a AS T\n  LOCAL v AS DWORD\n  v = a.@@p[0]\nEND FUNCTION\n";
+        let mut lexer = Lexer::new(src, None);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        parser.parse().expect("must parse");
     }
 }

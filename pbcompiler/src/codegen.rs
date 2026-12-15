@@ -14527,6 +14527,31 @@ impl Compiler {
                 }
             }
         }
+        // PBWin `v = ERROR n` (batch 491): build the VT_ERROR Variant the
+        // headers use as the "optional parameter omitted" marker
+        // (CVariant.inc:1508, mirroring pb_variant_missing_init's layout:
+        // vt word 10 at +0, scode in the +8 union slot, rest zeroed).
+        if let Expr::Variable(orig_name) = &assign.target {
+            if let Expr::FunctionCall(fname, args) = &assign.value {
+                if fname.eq_ignore_ascii_case("__PBVARERROR") && args.len() == 1 {
+                    let tname = normalize_name(orig_name);
+                    if let Some(info) = self.symbols.lookup(&tname) {
+                        if matches!(info.pb_type, PbType::Variant) {
+                            let ptr = Val::new(info.ptr_name.clone(), IrType::Ptr);
+                            let scode = self.compile_expr(fb, &args[0])?;
+                            let scode = self.convert_value(fb, &scode, &IrType::I32, &PbType::Long);
+                            let vt_ptr = fb.gep_byte(&ptr, &fb.const_i32(0));
+                            fb.store(&fb.const_i16(10), &vt_ptr);
+                            let u_ptr = fb.gep_byte(&ptr, &fb.const_i32(8));
+                            fb.store(&scode, &u_ptr);
+                            let u_hi = fb.gep_byte(&ptr, &fb.const_i32(12));
+                            fb.store(&fb.const_i32(0), &u_hi);
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
         // batch 402: a dispatch property assigned to a Variant must request a
         // VT_VARIANT result.  `vData = pXmlElement.nodeTypedValue` used to ask
         // for a LONG, so the SAFEARRAY payload was never seen.

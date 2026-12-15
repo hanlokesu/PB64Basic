@@ -5,6 +5,26 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.285 (2026-12-15)
+
+Header-compatibility release: José Roca's WINAPI III 3.1.07 header set now compiles end to end on both targets - **1186 of 1186 `.inc` files** build a probe EXE on x64 and i686.
+
+* **How it was measured.** `third-party/WinAPI-III-test/compile_all_headers.py` generates one probe per header (`#COMPILE EXE`, `#CONSOLE ON`, `#INCLUDE "Windows.inc"`, `#INCLUDE "<header>"`, an empty `PBMAIN`) and builds a real EXE, not a parse-only pass. The header root is the archive.org copy of José Roca's 3.1.07 tree (1,201 files, 78,555,444 B, Tree SHA256 `F9D9221BB06EDA6EEC34DF38FD6C2834D42EE70FE13DDB1AC996B7E1310B8C81`). Results: x64 1186 ok / 0 failed in 43.6 min, i686 1186 ok / 0 failed in 48.3 min; CSVs `results_x64.csv` / `results_x86.csv`, per-file logs in `logs_x64` / `logs_x86`.
+* **Reserved words in name positions.** `token.rs` gained `keyword_spelling()` (the canonical spelling of every keyword) and `parser.rs` uses it wherever PB10 accepts a reserved word as a name: `METHOD Sub/Remove/Step`, `PROPERTY GET Union`, `DECLARE FUNCTION remove`, dotted members (`m_pDescriptors.Remove`), UNION/ TYPE fields (`empty AS BYTE` in WinSnmp.inc, `Next`, `Function`, `Dim`), and parameter names (`BYVAL remove AS LONG` in srv.inc, `BYVAL BYREF AS LONG` in time.inc).
+* **Repeated pass modes.** `CGdipPath.inc:225` writes `BYVAL BYVAL startAngle AS SINGLE`. A pass-mode keyword directly followed by `AS` is now the parameter name; otherwise repeated `BYVAL`/`BYREF` are consumed as modifiers. Two parser tests pin both forms.
+* **`MACRO` prefix false positive.** `MacroInstructionCount AS DWORD` (D3D10shader.inc:368) was treated as a macro definition header. `starts_with_keyword()` now requires a space, tab or end of line after `MACRO`, which also fixed the D3D10*/D3DX10*/D2DUtils set.
+* **Single-line `MACRO` bodies** keep a trailing `' comment` out of the body (`MACRO DBL_EPSILON = 2.22e-016 ' ...` in CComplex.inc).
+* **`#IF` inside a macro body** is evaluated when the macro is expanded (`MACRO OC_DP(st)` in OLECON.INC), instead of shipping the directive text into the parse stream.
+* **Unterminated `INTERFACE` no longer swallows the file.** The block scanner only treats line-leading `INTERFACE` / `END INTERFACE` as delimiters (CDOSys.inc's `BYVAL Interface AS WSTRING` parameter used to raise the depth and hide `PBMAIN`), and reaching EOF with depth > 0 now reports `unterminated INTERFACE block (started on line N)`.
+* **`v = ERROR %code`** builds a VT_ERROR variant (`vt=10` at +0, `scode` at +8), matching the layout documented in `pb_runtime.c`'s `pb_variant_missing` helpers (CVariant.inc:1508).
+* **`^` accepts `@`.** `10 ^ @pv.scale` (CVariant.inc:1798) parses; `@` was previously only valid on the left of a power expression.
+* **`CLASS METHOD` / `CLASS PROPERTY`** are parsed inside a `CLASS` body (CWindow.inc, CAfxSmtpMail.inc), and the fallback statement skipper can no longer spin on a single-line `IF ... ELSE` (the 600 s hang was a no-progress loop). A `peek()` watchdog turns any future no-progress loop into an immediate panic that names the token, line and file instead of hanging a build.
+* **`"$CRT_DLLNAME"` inside a string literal** substitutes the DLL name without its own quotes (stdlib.inc:257 produced `LoadLibrary(""msvcrt.dll"")`).
+* **`obj.@@ptr[0]`** — a double `@` member dereference — is accepted (UIRibbonPropertyHelpers.inc:290). A bracket index on a dereferenced member lowers to the same `PEEKPTR` form as `@ptr[i]`.
+* **Tests.** `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 7/7, `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean. `examples/batch491_test.bas` pins the reserved-word field names, the repeated `BYVAL` parameter and the version floor; it exits 0 on x64.
+* **Full regression.** x64 `--compile-all` 567/0; x64 `--all-headless` 404 compiled / 400 ran OK / 0 failed / 4 no-exe. No statement coverage change (952 rows, 918 implemented); batch 491 adds no keyword.
+* **Boundaries.** The 1186 probes prove *compilation* only - none of the header functions was executed. The `ERROR n` variant layout follows the runtime's own comments and CPropVariant usage, and has not been checked line by line against the PB/Win documentation. Bracket indexing on a dereferenced member is lowered as a byte read (`PEEKPTR`), the same rule already used for `@ptr[i]`; PB/Win's exact width for `obj.@@ptr[i]` was not verified.
+
 ### v0.2.284 (2026-12-15)
 
 Calling-convention fix: an explicit `BYREF ... AS ANY` parameter now receives the address of the argument, not its value.
