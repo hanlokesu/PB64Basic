@@ -822,6 +822,15 @@ impl FunctionBuilder {
     /// addresses below 2 GB are unchanged; x64 user addresses that need bit
     /// 31 are never represented by an `i32` in this compiler.
     pub fn inttoptr(&mut self, val: &Val) -> Val {
+        // Already a pointer: `inttoptr ptr to ptr` is not a legal cast and
+        // clang rejects the module outright ("invalid cast opcode for cast
+        // from 'ptr' to 'ptr'").  Returning the value unchanged is also the
+        // correct semantics -- the callers only want a `ptr`.  Batch19 0861
+        // hit this through `DIM w(..) AS WORD AT pBuffer`, where the AT
+        // operand is already a BYTE PTR.
+        if matches!(val.ty, IrType::Ptr) {
+            return val.clone();
+        }
         let src = match &val.ty {
             IrType::I32 | IrType::I16 | IrType::I8 => {
                 let ext = self.next_reg();
