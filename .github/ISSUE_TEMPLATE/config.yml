@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question, idea, or "does it support X?"
+    url: https://github.com/hanlokesu/PB64Basic/discussions
+    about: Usage questions, feature ideas and show-and-tell belong in Discussions. Issues are for reproducible defects.
+  - name: Download the latest release
+    url: https://github.com/hanlokesu/PB64Basic/releases/latest
+    about: Please report against the newest release when possible, and say which version you tested.
