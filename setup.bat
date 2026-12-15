@@ -14,7 +14,7 @@ echo   1. Visual C++ Build Tools (MSVC)  REQUIRED for linking, ~2-4 GB download
 echo   2. Rust toolchain                 (source builds only)
 echo   3. LLVM / Clang                   REQUIRED for compiling, ~500 MB download
 echo   4. Windows SDK                    REQUIRED for Windows headers
-echo   5. Checks for PowerBASIC WinAPI includes (optional, licensed)
+echo   5. Lets you choose the Windows API include folder (licensed PB, bundled or skip)
 echo   6. Builds PB64Basic, or uses the prebuilt files already in this ZIP
 echo   7. Android build toolchain        (optional, ~1.3 GB download)
 echo.
@@ -29,7 +29,12 @@ echo   - On a brand-new machine this can take 10-30 minutes.
 echo.
 echo Optional: pass a PowerBASIC install root or WinAPI folder as the first argument,
 echo for example: setup.bat "C:\PBWin10" or setup.bat "C:\PBWin10\WINAPI"
-echo PB64Basic does not copy or redistribute those headers.
+echo Licensed PowerBASIC headers are never copied or redistributed by PB64Basic.
+echo This package also includes Windows API Headers III v. 1.07 (Jose Roca,
+echo unmodified, with the author's permission). Setup shows a numbered list of
+echo every detected PowerBASIC copy plus the bundled headers; you choose freely
+echo ([1]..[n], [0] = skip, or type a folder path), and the choice is saved to
+echo PB64Basic.ini so PB64Basic.exe uses that folder on every build.
 echo.
 echo NOTE: If a Windows UAC prompt appears, click YES to
 echo allow the installers to run.
@@ -367,6 +372,12 @@ set "PB64_PORT_TOOL="
 if exist "%~dp0tools\pbabi64.exe" set "PB64_PORT_TOOL=%~dp0tools\pbabi64.exe"
 if not defined PB64_PORT_TOOL if exist "%~dp0tools\pbabi64.py" set "PB64_PORT_TOOL=%~dp0tools\pbabi64.py"
 if not defined PB64 echo [WARN] Pb64Exe was not found - JKIDE.ini Pb64Exe will be empty.
+rem Carry the include folder chosen in STEP 5 (PB64Basic.ini IncludeDir) into
+rem JKIDE.ini as Pb64Inc, so JK-IDE PB64Basic builds use the same headers.
+set "PB64_INC_DIR="
+if exist "%PB64_REPO%\PB64Basic.ini" for /f "usebackq tokens=1,* delims==" %%A in ("%PB64_REPO%\PB64Basic.ini") do (
+    if /i "%%A"=="IncludeDir" if not "%%B"=="" set "PB64_INC_DIR=%%B"
+)
 > "%JKIDE_DIR%\JKIDE.ini" (
     echo [Compilers]
     echo ; JK-IDE Compilers menu configuration.
@@ -382,6 +393,8 @@ if not defined PB64 echo [WARN] Pb64Exe was not found - JKIDE.ini Pb64Exe will b
     echo Pb64RuntimeX86=pb_runtime_x86.obj
     echo Pb64PortEnabled=1
     if defined PB64_PORT_TOOL echo Pb64PortTool=%PB64_PORT_TOOL%
+    echo ; Pb64Inc: include folder for PB64Basic builds (from PB64Basic.ini).
+    if defined PB64_INC_DIR echo Pb64Inc=%PB64_INC_DIR%
     if exist "%JKIDE_DIR%\PB64Basic.chm" echo Pb64HelpFile=%JKIDE_DIR%\PB64Basic.chm
     if not exist "%JKIDE_DIR%\PB64Basic.chm" if defined OLD_PB64HELP echo Pb64HelpFile=%OLD_PB64HELP%
     echo Pbxb64Exe=%PBXB64%

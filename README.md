@@ -174,6 +174,13 @@ compiled `PB64Basic.exe`, the `CHK_CONSOLE.EXE` console-aware wrapper, the 64-bi
 `tools\pbabi64.exe` x64 ABI port helper (no Python needed), and a one-click
 `compile.bat`. The source helper `tools\pbabi64.py` is included too for JK-IDE.
 
+It also bundles **Windows API Headers III v. 1.07** by Jose Roca
+(`include\WINAPI-III-3.1.07\`, 1,201 files, unmodified, included with the
+author's written permission; see `THIRD-PARTY-NOTICES.md`). This is a
+separate include root - never mixed with a PowerBASIC WINAPI folder - and
+`setup.bat` offers it as one of the numbered choices, so a user without a
+licensed PowerBASIC installation can compile Windows API programs too.
+
 1. **Unzip the package to a normal folder**, for example
    `C:\PB64Basic`. Do not run it from inside the ZIP file.
 2. **Double-click `setup.bat` once.** It installs the compiler toolchain that
@@ -187,7 +194,12 @@ compiled `PB64Basic.exe`, the `CHK_CONSOLE.EXE` console-aware wrapper, the 64-bi
    Rust and a source rebuild are **not** needed for Option A. `setup.bat`
    still installs MSVC because every program you compile later must be linked
    into an EXE. The first run can take 10-30 minutes; click **YES** on any
-   Windows UAC prompt and do not close the window.
+   Windows UAC prompt and do not close the window. Near the end setup shows a
+   numbered list of Windows API include folders (every detected licensed
+   PowerBASIC copy, the bundled headers, `0` = skip, or type a folder path).
+   Pick one; the choice is saved to `PB64Basic.ini` and `PB64Basic.exe` uses
+   that folder on every build (a command-line `--include-dir` / `/I` still
+   comes first).
 3. **Double-click `compile.bat`.** It runs the x64 ABI port step on
    `examples\hello.bas` and builds `examples\hello_x64.exe`. `compile.bat`
    calls `CHK_CONSOLE.EXE`, which adds `--console` automatically when the
@@ -219,11 +231,13 @@ compiled `PB64Basic.exe`, the `CHK_CONSOLE.EXE` console-aware wrapper, the 64-bi
    - Windows SDK (`Microsoft.WindowsSDK.10.0.26100`)
    Then it builds `pb_runtime_x64.obj` and `pb_runtime_x86.obj` plus the release
    `PB64Basic.exe` for you. It also searches local drives and the PowerBASIC
-   registry for a `WinAPI` directory and reports the resolved path; the licensed
-   Microsoft headers stay on your machine and are not redistributed in the
-   release package. For a custom copy, pass the PowerBASIC root or WinAPI folder
-   as the first argument, for example `setup.bat "C:\PBWin10"`, or use
-   `--include-dir` when compiling.
+   registry for licensed `WinAPI` directories and always prints a numbered
+   list: every detected PowerBASIC copy, the bundled Windows API Headers III
+   v. 1.07, `0` = skip, or type another folder path. The choice goes into
+   `PB64Basic.ini`, which `PB64Basic.exe` reads on every build; the licensed
+   PowerBASIC headers stay on your machine and are not redistributed in the
+   release package. For a custom copy, pass the PowerBASIC root or WinAPI
+   folder as the first argument, for example `setup.bat "C:\PBWin10"`.
    **Android build toolchain (optional).** Answer `Y` to the Android prompt in
    `setup.bat`, or run
    `powershell -NoProfile -ExecutionPolicy Bypass -File setup-android.ps1`.
@@ -531,7 +545,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 492 (v0.2.286). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 493 (v0.2.287). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 493 (v0.2.287): the ZIP now bundles José Roca's Windows API Headers III v. 1.07 unmodified (1,201 files, 78,555,444 bytes, written permission from the author, see THIRD-PARTY-NOTICES.md at the package root). setup.ps1 always prints a numbered include-folder menu (detected PowerBASIC folders, the bundled set, 0 skip or type a path) and writes the choice to PB64Basic.ini; PB64Basic.exe now reads IncludeDir from that ini; setup.bat copies it into JKIDE.ini as Pb64Inc. No statement coverage change (952 rows, 918 implemented).
 > batch 492 (v0.2.286): Gary Beene corpus batch 19 - 50 new samples in 24 categories, compiled by both compilers and compared against PB/Win 10 pixel by pixel (41 identical, 1 near at 0.05 %, 3 diff, 1 size mismatch, 4 without a pair).
 > Fixes: `DIM w(1) AS WORD AT STRPTR(s$)` no longer emits `inttoptr ptr to ptr` (clang rejected the module); a dialog that answers `WM_CTLCOLORDLG` with a brush now has that brush used for its client background instead of staying flat grey.
 > The remaining deltas are sample-side: 1617 tests `gShowGrid AND ghBrush` bitwise, so the grid shows only when the GDI brush handle has bit 0 set; 0664/1534 index past their own array bounds (PB64 always bounds-checks, PB/Win does not); 0638 is a PB/Win code-page problem; 1372 draws on a layered overlay the two harnesses capture differently.
@@ -1349,6 +1364,17 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.287 (2026-12-16)
+
+Installer release: the ZIP now carries José Roca's Windows API Headers III v. 1.07 unmodified, setup always asks which include folder to use, and the compiler reads that choice from PB64Basic.ini.
+
+* **Bundled headers.** `include\WINAPI-III-3.1.07\` holds the complete set from the author's WINAPI_III_107 archive: 1,201 files, 78,555,444 bytes, byte-identical to the source. The author gave written permission to include and redistribute the complete, unmodified set with attribution (PUMP forum thread 142, post 1350). `THIRD-PARTY-NOTICES.md` in the package root quotes the license and the permission; `README-PB64Basic.txt` inside the header folder repeats the attribution. No WinFBX files are included, and the licensed PowerBASIC headers are still never redistributed.
+* **Setup include menu.** `setup.ps1` now always prints a numbered list: every detected PowerBASIC installation (PB/Win, PB/DLL, PB/CC, ranked newest first), the bundled headers, and `0` to skip or type another folder path. A single detected folder is no longer taken silently; the user always chooses. `-NonInteractive` or redirected input takes the first entry. The result is written to `PB64Basic.ini` next to the installed compiler as `[Include]` `IncludeDir=...`; choice `0` writes an empty value.
+* **Compiler reads `PB64Basic.ini`.** `PB64Basic.exe` now looks for `PB64Basic.ini` next to itself, then in the current directory, and appends its `IncludeDir=` folder to the include search path after any `--include-dir` or `/I` folders. An explicit command-line include folder still comes first; a relative `IncludeDir=` value resolves against the folder holding the ini. Unit tests cover BOM, comments, sections, quotes and relative paths.
+* **JK-IDE.** `setup.bat` reads `IncludeDir` from `PB64Basic.ini` and writes it to `JKIDE.ini` as `Pb64Inc=...`, so PB64Basic builds started from JK-IDE use the same headers.
+* **Docs.** README quick start and SETUP.md describe the numbered menu, the bundled headers and PB64Basic.ini.
+* **Tests and regression.** `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 10/10, `cargo fmt --check` clean, `cargo clippy --all-targets -- -D warnings` clean. Full `--compile-all`: x64 569/0, i686 569/0; `--all-headless` 407 compiled / 403 ran OK / 0 failed / 4 no-exe. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.286 (2026-12-16)
 
 Gary Beene corpus batch 19: 50 previously unused samples (24 categories) compiled with both compilers and compared against PB/Win 10 pixel by pixel. Two compiler/runtime defects were fixed; the rest of the deltas are traced to the samples or to the capture environment.

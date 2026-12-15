@@ -5,6 +5,17 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.287 (2026-12-16)
+
+Installer release: the ZIP now carries José Roca's Windows API Headers III v. 1.07 unmodified, setup always asks which include folder to use, and the compiler reads that choice from PB64Basic.ini.
+
+* **Bundled headers.** `include\WINAPI-III-3.1.07\` holds the complete set from the author's WINAPI_III_107 archive: 1,201 files, 78,555,444 bytes, byte-identical to the source. The author gave written permission to include and redistribute the complete, unmodified set with attribution (PUMP forum thread 142, post 1350). `THIRD-PARTY-NOTICES.md` in the package root quotes the license and the permission; `README-PB64Basic.txt` inside the header folder repeats the attribution. No WinFBX files are included, and the licensed PowerBASIC headers are still never redistributed.
+* **Setup include menu.** `setup.ps1` now always prints a numbered list: every detected PowerBASIC installation (PB/Win, PB/DLL, PB/CC, ranked newest first), the bundled headers, and `0` to skip or type another folder path. A single detected folder is no longer taken silently; the user always chooses. `-NonInteractive` or redirected input takes the first entry. The result is written to `PB64Basic.ini` next to the installed compiler as `[Include]` `IncludeDir=...`; choice `0` writes an empty value.
+* **Compiler reads `PB64Basic.ini`.** `PB64Basic.exe` now looks for `PB64Basic.ini` next to itself, then in the current directory, and appends its `IncludeDir=` folder to the include search path after any `--include-dir` or `/I` folders. An explicit command-line include folder still comes first; a relative `IncludeDir=` value resolves against the folder holding the ini. Unit tests cover BOM, comments, sections, quotes and relative paths.
+* **JK-IDE.** `setup.bat` reads `IncludeDir` from `PB64Basic.ini` and writes it to `JKIDE.ini` as `Pb64Inc=...`, so PB64Basic builds started from JK-IDE use the same headers.
+* **Docs.** README quick start and SETUP.md describe the numbered menu, the bundled headers and PB64Basic.ini.
+* **Tests and regression.** `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 10/10, `cargo fmt --check` clean, `cargo clippy --all-targets -- -D warnings` clean. Full `--compile-all`: x64 569/0, i686 569/0; `--all-headless` 407 compiled / 403 ran OK / 0 failed / 4 no-exe. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.286 (2026-12-16)
 
 Gary Beene corpus batch 19: 50 previously unused samples (24 categories) compiled with both compilers and compared against PB/Win 10 pixel by pixel. Two compiler/runtime defects were fixed; the rest of the deltas are traced to the samples or to the capture environment.

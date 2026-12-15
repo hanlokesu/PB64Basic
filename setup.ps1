@@ -8,7 +8,10 @@
 #   STEP 2. Installs the Rust toolchain if missing (source builds only).
 #   STEP 3. Installs LLVM / Clang if missing.
 #   STEP 4. Installs the Windows SDK if missing.
-#   STEP 5. Detects a licensed PowerBASIC WinAPI include folder (optional).
+#   STEP 5. Lets the user choose the Windows API include folder: any detected
+#           licensed PowerBASIC copies, the bundled Windows API Headers III
+#           v. 1.07 (Jose Roca, unmodified) or skip.  The choice is saved to
+#           PB64Basic.ini and read by PB64Basic.exe on every build.
 #   STEP 6. Builds the runtime objects and PB64Basic.exe, unless the release
 #           ZIP already contains PB64Basic.exe and both runtime objects.
 #   STEP 7. Optionally installs the Android build toolchain.
@@ -21,9 +24,11 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1 -Rebuild
 #   powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1 -NonInteractive
 #
-# -NonInteractive uses the first detected PowerBASIC include folder without
-# asking.  By default, when more than one PowerBASIC installation is found,
-# setup prints a numbered list and lets the user choose.
+# -NonInteractive skips the question and uses the first choice: the first
+# detected PowerBASIC include folder, otherwise the bundled headers, otherwise
+# none.  By default the numbered list is always shown, even when only one
+# PowerBASIC copy is found, so the user decides between [1]..[n], [0] skip or
+# typing another folder path.
 #
 # -Rebuild forces a source rebuild even when the release ZIP already contains
 # PB64Basic.exe and pb_runtime_x64.obj / pb_runtime_x86.obj.
@@ -48,8 +53,11 @@ function Write-Warn($msg)  { Write-Host "   [!] $msg" -ForegroundColor Yellow }
 function Write-Fail($msg)  { Write-Host "   [X] $msg" -ForegroundColor Red }
 function Write-Hint($msg)  { Write-Host "   $msg" -ForegroundColor Gray }
 
-# Locate a PowerBASIC WinAPI directory. PB64Basic never copies or
-# redistributes these headers; this only tells the user what is available.
+# Locate a PowerBASIC WinAPI directory.  The licensed PowerBASIC headers are
+# never copied or redistributed by PB64Basic; this only tells the user what is
+# available.  The release package separately bundles Jose Roca's Windows API
+# Headers III v. 1.07 (unmodified, included with the author's written
+# permission) under include\WINAPI-III-3.1.07 and offers it as one choice.
 #
 # PowerBASIC has several product lines and install layouts:
 #   PB/DLL 6.x, PB/Win 7.x-10.x, PB/CC, and portable copies on any local drive.
@@ -116,7 +124,13 @@ function Get-PBProductRank {
 function Get-PBProductLabel {
     param($Candidate)
     $ver = Get-PBVersionNumber $Candidate.Dir
-    $name = switch ($Candidate.Product) {
+    # The folder name carries the product line (PBWin10, PBDLL61, PBCC50);
+    # the registry scan files every non-PB/CC key as PBWin, so prefer the name.
+    $product = $Candidate.Product
+    if ($Candidate.Dir -match '(?i)\\PBDLL\d+') { $product = 'PBDLL' }
+    elseif ($Candidate.Dir -match '(?i)\\PBCC\d+') { $product = 'PBCC' }
+    elseif ($Candidate.Dir -match '(?i)\\PBWin\d+') { $product = 'PBWin' }
+    $name = switch ($product) {
         'PBWin' { 'PB/Win' }
         'PBDLL' { 'PB/DLL' }
         'PBCC'  { 'PB/CC' }
@@ -134,43 +148,106 @@ function Get-PBVersionNumber {
     return 0
 }
 
+# The release package bundles Jose Roca's Windows API Headers III v. 1.07,
+# unmodified (1,201 files, 78,555,444 bytes), under include\WINAPI-III-3.1.07.
+# It is a separate include root: never merged into a PowerBASIC WINAPI folder,
+# and a licensed PowerBASIC copy is never replaced by it.
+function Get-BundledWinApi3Dir {
+    $dir = Join-Path $ScriptDir 'include\WINAPI-III-3.1.07'
+    if (Test-Path -LiteralPath (Join-Path $dir 'Win32Api.inc') -PathType Leaf) { return $dir }
+    return $null
+}
+
+# Save the chosen default include folder to PB64Basic.ini next to this script
+# (in the release package that is also where PB64Basic.exe lives).  The
+# compiler reads IncludeDir from this file; an explicit --include-dir or /I on
+# the command line is still searched first.  An empty value records "skip".
+function Write-PB64BasicIni {
+    param([string]$IncludeDir)
+    $ini = Join-Path $ScriptDir 'PB64Basic.ini'
+    $lines = @(
+        '; PB64Basic.ini - written by setup.ps1',
+        '; IncludeDir: default #INCLUDE search folder for PB64Basic builds.',
+        '; Command-line --include-dir / /I folders are searched first.',
+        '; Empty IncludeDir = no default folder was configured (setup choice 0).',
+        '[Include]',
+        ('IncludeDir=' + $IncludeDir)
+    )
+    $text = ($lines -join "`r`n") + "`r`n"
+    [System.IO.File]::WriteAllText($ini, $text, (New-Object System.Text.UTF8Encoding($false)))
+    return $ini
+}
+
 # Several installations can be present (PB/Win 10, PB/DLL 6, PB/CC 5/6, portable
-# copies on other drives).  The user picks; the ranking below only decides the
-# menu order and the default.  PB/CC is last because its header set differs and
-# a new PowerBASIC user has no PB/CC at all.
+# copies on other drives) and the package also carries the bundled Windows API
+# Headers III v. 1.07.  The numbered list is ALWAYS printed (even for a single
+# PowerBASIC copy or none at all) so the user decides freely: [1]..[n], [0] skip,
+# or type another folder path.  The ranking below only decides the menu order
+# and the default; PB/CC is last because its header set differs.
 function Select-PowerBasicInclude {
-    param($Candidates, [switch]$NonInteractive)
+    param($Candidates, [switch]$NonInteractive, [string]$BundledDir = '')
 
     $list = @($Candidates | Where-Object { $_ -and $_.Dir })
-    if ($list.Count -eq 0) { return $null }
+    # An explicit -IncludeDir is the user's own answer and always wins.
+    $explicit = @($list | Where-Object { $_.Explicit })
+    if ($explicit.Count -gt 0) { return $explicit[0] }
 
     $ranked = @($list | Sort-Object `
         @{ Expression = { Get-PBProductRank $_.Product } }, `
         @{ Expression = { -(Get-PBVersionNumber $_.Dir) } }, `
         @{ Expression = { $_.Dir } })
-    if ($ranked.Count -eq 1) { return $ranked[0] }
+    $options = @()
+    foreach ($c in $ranked) { $options += $c }
+    if ($BundledDir) {
+        $options += [PSCustomObject]@{
+            Dir = (Resolve-Path -LiteralPath $BundledDir).Path
+            Explicit = $false
+            Source = 'bundled'
+            Product = 'Bundled'
+        }
+    }
+    if ($options.Count -eq 0) { return $null }
 
     $auto = $NonInteractive -or [Console]::IsInputRedirected
     Write-Host ''
-    Write-Host '   Several PowerBASIC include folders were found:' -ForegroundColor Cyan
-    for ($i = 0; $i -lt $ranked.Count; $i++) {
-        $note = if ($ranked[$i].Product -eq 'PBCC') { '  (console headers differ from PB/Win)' } else { '' }
-        Write-Host ("   [{0}] {1}  - {2}{3}" -f ($i + 1), $ranked[$i].Dir, (Get-PBProductLabel $ranked[$i]), $note)
+    Write-Host '   Windows API include folder for PB64Basic:' -ForegroundColor Cyan
+    for ($i = 0; $i -lt $options.Count; $i++) {
+        $o = $options[$i]
+        $note = switch ($o.Product) {
+            'PBCC'    { (Get-PBProductLabel $o) + '  (console headers differ from PB/Win)' }
+            'Bundled' { 'Windows API Headers III v. 1.07 - Jose Roca, bundled unmodified' }
+            default   { (Get-PBProductLabel $o) + '  (your licensed PowerBASIC copy)' }
+        }
+        Write-Host ("   [{0}] {1}  - {2}" -f ($i + 1), $o.Dir, $note)
     }
+    Write-Host '   [0] skip (no default include folder), or type another folder path'
     if ($auto) {
-        Write-Hint ("No interactive console: using [1] {0}" -f $ranked[0].Dir)
-        return $ranked[0]
+        Write-Hint ("No interactive console: using [1] {0}" -f $options[0].Dir)
+        return $options[0]
     }
     while ($true) {
         $answer = ''
-        try { $answer = Read-Host ("   Select the folder to use [1-{0}, Enter = 1]" -f $ranked.Count) }
-        catch { Write-Hint 'No console input available; using [1].'; return $ranked[0] }
-        if (-not $answer) { return $ranked[0] }
+        try { $answer = Read-Host ("   Select the include folder to use [1-{0}, 0 = skip, or a folder path; Enter = 1]" -f $options.Count) }
+        catch { Write-Hint 'No console input available; using [1].'; return $options[0] }
+        if (-not $answer) { return $options[0] }
         if ($answer -match '^\s*(\d+)\s*$') {
             $n = [int]$Matches[1]
-            if ($n -ge 1 -and $n -le $ranked.Count) { return $ranked[$n - 1] }
+            if ($n -eq 0) { return $null }
+            if ($n -ge 1 -and $n -le $options.Count) { return $options[$n - 1] }
+            Write-Warn ("Enter a number between 0 and {0}, or a folder path." -f $options.Count)
+            continue
         }
-        Write-Warn ("Enter a number between 1 and {0}." -f $ranked.Count)
+        $path = $answer.Trim().Trim('"')
+        $hit = Test-PBIncludeRoot $path
+        if ($hit) {
+            return [PSCustomObject]@{
+                Dir = (Resolve-Path -LiteralPath $hit).Path
+                Explicit = $true
+                Source = 'user-entered path'
+                Product = 'Custom'
+            }
+        }
+        Write-Warn ("No Win32Api.inc found in '{0}'. Enter a number or a folder that contains Win32Api.inc." -f $path)
     }
 }
 
@@ -881,32 +958,36 @@ if ($sdk) {
     Import-MsvcEnvironment -VsInstall $msvcPath -Arch x64 | Out-Null
 }
 
-# ---------- 5. PowerBASIC WinAPI includes ----------
-Write-Step 'STEP 5: Checking for PowerBASIC WinAPI includes (optional)...'
+# ---------- 5. Windows API includes ----------
+Write-Step 'STEP 5: Choosing the Windows API include folder (optional)...'
+$bundledInc = Get-BundledWinApi3Dir
 $pbCandidates = @(Find-PowerBasicIncludes -Explicit $IncludeDir)
-$pbInc = Select-PowerBasicInclude -Candidates $pbCandidates -NonInteractive:$NonInteractive
+$pbInc = Select-PowerBasicInclude -Candidates $pbCandidates -NonInteractive:$NonInteractive -BundledDir $bundledInc
 if ($IncludeDir -and (-not $pbInc -or $pbInc.Source -ne '-IncludeDir')) {
     Write-Warn "-IncludeDir does not contain Win32Api.inc: $IncludeDir (install root or WinAPI folder both accepted)"
 }
+$pbIncDir = if ($pbInc) { $pbInc.Dir } else { '' }
+$pbIniPath = Write-PB64BasicIni -IncludeDir $pbIncDir
 if ($pbInc) {
     if ($pbInc.Product -eq 'PBCC') {
-        Write-Warn "Only PB/CC headers found: $($pbInc.Dir)"
+        Write-Warn "PB/CC headers selected: $($pbInc.Dir)"
         Write-Hint 'These are the console product''s headers; the set differs from PB/Win''s, so some Windows API declarations can be missing.'
-        Write-Hint 'If PB/Win is installed elsewhere, re-run with -IncludeDir <...\WINAPI>.'
+        Write-Hint 'If PB/Win is installed elsewhere, re-run setup.bat and pick that folder (or the bundled headers).'
         Write-Hint 'A new PowerBASIC user normally has PB/Win only, so PB/CC is not required.'
+    } elseif ($pbInc.Product -eq 'Bundled') {
+        Write-Ok "Bundled Windows API Headers III v. 1.07 (Jose Roca): $($pbInc.Dir)"
+        Write-Hint 'Unmodified copy: 1,201 files, 78,555,444 bytes. Included with the author''s permission (see THIRD-PARTY-NOTICES.md).'
     } else {
-        Write-Ok "PowerBASIC WinAPI include directory found: $($pbInc.Dir)"
+        Write-Ok "PowerBASIC WinAPI include directory: $($pbInc.Dir)"
         Write-Hint "Source: $($pbInc.Source)"
+        if ($pbInc.Product -ne 'Custom') { Write-Hint 'Use these headers only from your licensed PowerBASIC installation.' }
     }
-    Write-Hint 'PB64Basic does not redistribute these headers; use them only from your licensed PowerBASIC installation.'
-    if ($pbInc.Explicit) {
-        Write-Hint "For manual builds, pass: --include-dir `"$($pbInc.Dir)`""
-    }
+    Write-Ok "Default include folder saved to $pbIniPath"
+    Write-Hint 'PB64Basic.exe reads IncludeDir from PB64Basic.ini on every build; --include-dir / /I on the command line is still searched first.'
 } else {
-    Write-Warn 'Win32API.inc was not found.'
-    Write-Hint 'It is part of a licensed PowerBASIC installation and is not shipped or downloaded by PB64Basic.'
-    Write-Hint 'Examples that call the Windows API will not compile without it.'
-    Write-Hint 'If your licensed PBWin is in a non-default folder, re-run with -IncludeDir <path>.'
+    Write-Warn 'No default include folder selected (IncludeDir is empty in PB64Basic.ini).'
+    Write-Hint 'Examples that call the Windows API will not compile until an include folder is chosen.'
+    Write-Hint 'Re-run setup.bat and pick a folder, or run with -IncludeDir <path>.'
 }
 
 # ---------- 6. Build or use prebuilt ----------
@@ -1059,9 +1140,9 @@ if ($runtimeOk) {
 
 if ($pbInc) {
     $pbIncTag = if ($pbInc.Product) { " [$($pbInc.Product)]" } else { '' }
-    Write-Hint "WinAPI includes: $($pbInc.Dir)$pbIncTag (not redistributed)"
+    Write-Hint "WinAPI includes: $($pbInc.Dir)$pbIncTag (from PB64Basic.ini)"
 } else {
-    Write-Warn 'WinAPI includes: not found (Windows API examples will not compile)'
+    Write-Warn 'WinAPI includes: no default folder (PB64Basic.ini IncludeDir is empty)'
 }
 
 if ($Android) {

@@ -349,7 +349,15 @@ fn real_main() {
         }
         None => None,
     };
-    let include_dirs = collect_include_dirs(&args);
+    let mut include_dirs = collect_include_dirs(&args);
+    // PB64Basic.ini (written by setup.ps1) supplies the default include root.
+    // Command-line --include-dir / /I entries stay first so an explicit
+    // command-line choice always wins over the configured default.
+    for dir in config_include_dirs() {
+        if !include_dirs.contains(&dir) {
+            include_dirs.push(dir);
+        }
+    }
 
     let mut opts = codegen::CompileOptions {
         dll_mode,
@@ -488,6 +496,93 @@ fn collect_include_dirs(args: &[String]) -> Vec<String> {
         }
     }
     dirs
+}
+
+/// Parse the `IncludeDir=<path>` entries of a `PB64Basic.ini` text.  Every
+/// non-comment line `key = value` whose key is `IncludeDir` (case-insensitive)
+/// contributes one directory; section headers are ignored, so a bare
+/// `IncludeDir=...` and an `[Include]` section both work, and the key may
+/// repeat.  A double-quoted value keeps its spaces and may contain `;`; an
+/// unquoted value ends at the first `;` (comment).  Relative paths resolve
+/// against `ini_dir`, so a portable package keeps working when moved.
+fn parse_config_include_dirs(text: &str, ini_dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty()
+            || line.starts_with(';')
+            || line.starts_with('#')
+            || line.starts_with('[')
+        {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if !key.trim().eq_ignore_ascii_case("IncludeDir") {
+            continue;
+        }
+        let value = value.trim();
+        let value = if let Some(rest) = value.strip_prefix('"') {
+            match rest.find('"') {
+                Some(end) => &rest[..end],
+                None => rest,
+            }
+        } else {
+            match value.find(';') {
+                Some(pos) => value[..pos].trim(),
+                None => value,
+            }
+        };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        let p = Path::new(value);
+        let full = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            ini_dir.join(p)
+        };
+        let s = full.to_string_lossy().into_owned();
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// Read the configured default include root(s) from `PB64Basic.ini`.
+///
+/// The compiler looks next to its own executable first (the packaged layout:
+/// PB64Basic.exe and PB64Basic.ini share the package root), then in the
+/// current working directory (source checkout, where the binary lives in
+/// target\release and setup.ps1 writes the ini at the repository root).  The
+/// first existing file wins; an existing file without an `IncludeDir=` value
+/// means "no configured default" (the user chose to skip) and does not fall
+/// through to the other location.
+fn config_include_dirs() -> Vec<String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("PB64Basic.ini"));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("PB64Basic.ini"));
+    }
+    for ini in candidates {
+        if let Ok(bytes) = std::fs::read(&ini) {
+            let text = String::from_utf8_lossy(&bytes);
+            let dir = ini
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."));
+            return parse_config_include_dirs(&text, &dir);
+        }
+    }
+    Vec::new()
 }
 
 // Every CLI flag the parser understands. Value flags consume the token that
@@ -1639,5 +1734,62 @@ mod sdk_root_tests {
         assert!(newest_um_lib(&root, "x86").is_some());
         assert!(newest_um_lib(&root, "x64").is_none());
         let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod pb64basic_ini_tests {
+    use super::*;
+
+    #[test]
+    fn parses_includedir_with_section_bom_and_comments() {
+        let text = "\u{feff}; PB64Basic.ini - written by setup.ps1\r\n\
+                    [Include]\r\n\
+                    IncludeDir = vendor/WINAPI\r\n\
+                    OtherKey = vendor/ignored\r\n\
+                    ;; keep my headers/WINAPI\r\n\
+                    includedir = \"my headers/WINAPI\" ; quoted wins ; trailing\r\n\
+                    IncludeDir = C:/PBWin10/WINAPI ; licensed copy\r\n\
+                    IncludeDir=\r\n\
+                    [Paths]\r\n\
+                    IncludeDir=vendor/WINAPI\r\n";
+        let dirs = parse_config_include_dirs(text, Path::new("pkg"));
+        let abs = Path::new("C:/PBWin10/WINAPI");
+        let third = if abs.is_absolute() {
+            "C:/PBWin10/WINAPI".to_string()
+        } else {
+            Path::new("pkg").join(abs).to_string_lossy().into_owned()
+        };
+        assert_eq!(
+            dirs,
+            vec![
+                Path::new("pkg")
+                    .join("vendor/WINAPI")
+                    .to_string_lossy()
+                    .into_owned(),
+                Path::new("pkg")
+                    .join("my headers/WINAPI")
+                    .to_string_lossy()
+                    .into_owned(),
+                third,
+            ]
+        );
+    }
+
+    #[test]
+    fn empty_or_missing_includedir_means_no_default() {
+        let text = "[Include]\nIncludeDir=\n; IncludeDir=vendor/WINAPI\n";
+        assert!(parse_config_include_dirs(text, Path::new("pkg")).is_empty());
+    }
+
+    #[test]
+    fn relative_includedir_resolves_against_the_ini_folder() {
+        let text = "IncludeDir=include/WINAPI-III-3.1.07\n";
+        let dirs = parse_config_include_dirs(text, Path::new("D:/PB64Basic"));
+        assert_eq!(dirs.len(), 1);
+        assert_eq!(
+            Path::new(&dirs[0]),
+            Path::new("D:/PB64Basic").join("include/WINAPI-III-3.1.07")
+        );
     }
 }

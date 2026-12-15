@@ -267,7 +267,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1 -Rebuild
 | LLVM / Clang | Yes | Compiles the generated code into object files. |
 | Windows SDK | Yes | Provides `stdio.h`, `windows.h`, `kernel32.lib` and other Windows files. |
 | Rust | Only for source builds | Builds `PB64Basic.exe` from the Rust source. The release ZIP already contains it. |
-| PowerBASIC WinAPI headers | Optional | Needed only for examples that call the Windows API directly. They are licensed and are never redistributed. |
+| Windows API headers | Optional | Needed only for examples that call the Windows API directly. Setup shows a numbered list: your licensed PowerBASIC WinAPI folders (if any), the bundled Windows API Headers III v. 1.07 by Jose Roca (included unmodified with the author's permission), `0` = skip, or a folder path you type. The licensed PowerBASIC headers are never redistributed; the choice is saved to `PB64Basic.ini`. |
 | Android toolchain | Optional | Needed only to build Android APK files. |
 
 ---
