@@ -19490,8 +19490,6 @@ int pb_dialog_menu(void* hDlg, void* hMenu) {
     SetWindowPos(hDlg, 0, 0, 0, 0, 0,
                  0x0001 | 0x0002 | 0x0004 | 0x0020); /* SWP_NOSIZE|SWP_NOMOVE|SWP_NOZORDER|SWP_FRAMECHANGED */
     DrawMenuBar(hDlg);
-    InvalidateRect(hDlg, 0, 1);
-    UpdateWindow(hDlg);
     return 1;
 }
 
@@ -21113,6 +21111,25 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
             return 0;
         }
     }
+    if (Msg == 0x0136) /* WM_CTLCOLORDLG */ {
+        /* A dialog procedure answers WM_CTLCOLORDLG with the brush the
+           dialog manager should use for its client background; Gary Beene
+           1617 returns a 10x10 bitmap brush here and PB/Win paints the
+           whole grid with it.  Our dialog class is not #32770 and does its
+           own erasing, so route the question to the callback and hand the
+           brush back to the caller. */
+        if (pb_dialog_cb_for(hWnd)) {
+            cb_msg = Msg;
+            cb_hwnd = hWnd;
+            cb_ctl = 0;
+            cb_ctlmsg = 0;
+            cb_wparam = wParam;
+            cb_lparam = lParam;
+            long long r = ((pb_dlg_cb_fn)pb_dialog_cb_for(hWnd))(hWnd, Msg, wParam, lParam);
+            if (r) return (long)r;
+        }
+        return 0;
+    }
     if (Msg == 0x0014) /* WM_ERASEBKGND */ {
         /* PBWin's dialog procedure receives WM_ERASEBKGND even when
            DIALOG SET COLOR installed a background brush; a sample can
@@ -21131,6 +21148,28 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
             pb_dlg_cb_fn df = (pb_dlg_cb_fn)pb_dialog_cb_for(hWnd);
             long long r = df(hWnd, Msg, wParam, lParam);
             if (r) return (long)r;
+        }
+        /* The program may not paint the background itself but still answer
+           WM_CTLCOLORDLG with a brush (a 10x10 bitmap brush in 1617).  Use
+           that brush for the client fill, exactly as the dialog manager
+           would; the brush belongs to the program, so do not delete it. */
+        if (pb_dialog_cb_for(hWnd)) {
+            cb_msg = 0x0136; /* WM_CTLCOLORDLG */
+            cb_hwnd = hWnd;
+            cb_ctl = 0;
+            cb_ctlmsg = 0;
+            cb_wparam = wParam;
+            cb_lparam = lParam;
+            long long r = ((pb_dlg_cb_fn)pb_dialog_cb_for(hWnd))(hWnd, 0x0136, wParam, lParam);
+            if (r) {
+                void* dc = (void*)wParam;
+                long rcs[4];
+                rcs[0] = 0; rcs[1] = 0; rcs[2] = 0; rcs[3] = 0;
+                GetClientRect(hWnd, rcs);
+                FillRect(dc, rcs, (void*)(long long)r);
+                pb_lv_paint_top_bands(hWnd, dc);
+                return 1;
+            }
         }
         unsigned long rgb;
         if (pb_dlg_bg_lookup(hWnd, &rgb)) {
@@ -22906,7 +22945,6 @@ int pb_show_modal_to(void* hDlg) {
         pb_dispatch_init(hDlg);
         ShowWindow(hDlg, 5);
         SetActiveWindow(hDlg);
-        UpdateWindow(hDlg);
         pb_listbox_auto_vscroll(hDlg);
         /* DDT gives the first tab-stop control the initial focus when a modal
            dialog is shown; a plain CreateWindow dialog does not do this by
