@@ -31456,12 +31456,19 @@ impl Compiler {
     fn compile_for(&mut self, fb: &mut FunctionBuilder, for_stmt: &ForStmt) -> PbResult<()> {
         let var_name = normalize_name(&for_stmt.var);
         let var_ptr_name = self.ensure_variable_ptr(fb, &var_name, &for_stmt.var)?;
+        let var_info = self.symbols.lookup(&var_name).cloned().unwrap();
+        let var_ir = var_info.ir_type.clone();
+        let var_pb = var_info.pb_type.clone();
 
-        // Compute and store start
+        // Compute and store start using the loop variable's declared type.
+        // The old code stored/loaded i32 directly through var_ptr; for
+        // BYTE/WORD/INTEGER counters that wrote past the slot and left the
+        // counter stuck at its first value (batch19 1534, Error 9).
         let start = self.compile_expr(fb, &for_stmt.start)?;
         let start_i32 = self.to_i32(fb, &start);
         let var_ptr = Val::new(var_ptr_name.clone(), IrType::Ptr);
-        fb.store(&start_i32, &var_ptr);
+        let start_var = self.convert_value(fb, &start_i32, &var_ir, &var_pb);
+        fb.store(&start_var, &var_ptr);
 
         let end_val = self.compile_expr(fb, &for_stmt.end)?;
         let end_i32 = self.to_i32(fb, &end_val);
@@ -31488,7 +31495,8 @@ impl Compiler {
 
         // Condition
         fb.label(&cond_label);
-        let cur = fb.load(&IrType::I32, &var_ptr);
+        let cur_val = self.compile_expr(fb, &Expr::Variable(for_stmt.var.clone()))?;
+        let cur = self.to_i32(fb, &cur_val);
         let end = fb.load(&IrType::I32, &end_ptr);
         let step = fb.load(&IrType::I32, &step_ptr);
         let zero = fb.const_i32(0);
@@ -31519,10 +31527,12 @@ impl Compiler {
 
         // Increment
         fb.label(&incr_label);
-        let cur2 = fb.load(&IrType::I32, &var_ptr);
+        let cur2_val = self.compile_expr(fb, &Expr::Variable(for_stmt.var.clone()))?;
+        let cur2 = self.to_i32(fb, &cur2_val);
         let step2 = fb.load(&IrType::I32, &step_ptr);
         let next = fb.add(&cur2, &step2);
-        fb.store(&next, &var_ptr);
+        let next_var = self.convert_value(fb, &next, &var_ir, &var_pb);
+        fb.store(&next_var, &var_ptr);
         fb.br(&cond_label);
 
         fb.label(&exit_label);
@@ -41416,9 +41426,17 @@ impl Compiler {
                 } else {
                     0
                 };
+                // pb_array_scan indexes elements 1..total; the PB source
+                // start subscript must first be rebased by the array's
+                // declared LBOUND (0-based arrays previously scanned the
+                // wrong element and returned the wrong relative result).
+                let lbound = arr_info.dims.first().map(|d| d.0).unwrap_or(1);
                 let idx = if let Some(ix) = indices.first() {
                     let iv = self.compile_expr(fb, ix)?;
-                    self.to_i64(fb, &iv)
+                    let iv64 = self.to_i64(fb, &iv);
+                    let lb = fb.const_i64(lbound);
+                    let rel = fb.sub(&iv64, &lb);
+                    fb.add(&rel, &fb.const_i64(1))
                 } else {
                     fb.const_i64(1)
                 };

@@ -5,6 +5,16 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.288 (2026-12-16)
+
+Compiler fixes from the batch 19 follow-up: narrower `FOR` loop variables and 0-based `ARRAY SCAN`.
+
+* **`FOR` loop control variables keep their declared width.** `compile_for` now converts the start value and reads the loop variable through its declared type (`Integer`, `Word`, `Byte`, `Long`) instead of always loading and storing a 32-bit value into a narrower slot. A `FOR i AS INTEGER = 1 TO 3` loop no longer stays at 1 or corrupts adjacent locals; Gary Beene 1534 now compiles, runs and captures a matching window pair (`near`, 0.991 %). The residual difference is RichEdit first-line colour/strikeout attributes, not loop control.
+* **`ARRAY SCAN` with a 0-based array.** The compiler rebases an explicit source start subscript by the declared `LBOUND` before calling the runtime scanner (which works in 1..total ordinals); the default start remains the first element. `ARRAY SCAN s(0)` on a 0-based array now reports the same relative result as PB/Win 10 instead of one element later.
+* **Regression example.** `examples/batch494_test.bas` checks `FOR` with `Integer`, `Byte` and `Word` counters and `ARRAY SCAN` with explicit/default starts on a 0-based `STRING` array (x64 and i686, exit 0).
+* **Batch 19 status.** The 1534 `no_pair` from v0.2.286 is now `near` (0.991 %). The remaining 8 differences are unchanged: sample-side bitwise brush test (1617), source encoding (0638), capture focus/window/timing (1324, 1372, 0211, 0231), sample ANSI/Unicode mix (0654), and sample out-of-bounds access (0664).
+* **Tests and regression.** `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 10/10, `cargo fmt --check` clean, `cargo clippy --all-targets -- -D warnings` clean. Full `--compile-all`: x64 570/0, i686 570/0; `--all-headless` 408 compiled / 404 ran OK / 0 failed / 4 no-exe. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.287 (2026-12-16)
 
 Installer release: the ZIP now carries José Roca's Windows API Headers III v. 1.07 unmodified, setup always asks which include folder to use, and the compiler reads that choice from PB64Basic.ini.

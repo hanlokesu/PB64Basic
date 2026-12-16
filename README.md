@@ -545,7 +545,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 493 (v0.2.287). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 494 (v0.2.288). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 494 (v0.2.288): `FOR` loop variables declared as `Integer`, `Word` or `Byte` now keep their declared slot width instead of being loaded/stored as 32-bit values (fixes a stuck loop and out-of-bounds array setup in Gary Beene 1534; that sample is now near 0.991 % instead of no_pair). `ARRAY SCAN` now rebases an explicit start subscript by the array's `LBOUND`, fixing 0-based arrays. `examples/batch494_test.bas` covers both. No statement coverage change (952 rows, 918 implemented).
 > batch 493 (v0.2.287): the ZIP now bundles José Roca's Windows API Headers III v. 1.07 unmodified (1,201 files, 78,555,444 bytes, written permission from the author, see THIRD-PARTY-NOTICES.md at the package root). setup.ps1 always prints a numbered include-folder menu (detected PowerBASIC folders, the bundled set, 0 skip or type a path) and writes the choice to PB64Basic.ini; PB64Basic.exe now reads IncludeDir from that ini; setup.bat copies it into JKIDE.ini as Pb64Inc. No statement coverage change (952 rows, 918 implemented).
 > batch 492 (v0.2.286): Gary Beene corpus batch 19 - 50 new samples in 24 categories, compiled by both compilers and compared against PB/Win 10 pixel by pixel (41 identical, 1 near at 0.05 %, 3 diff, 1 size mismatch, 4 without a pair).
 > Fixes: `DIM w(1) AS WORD AT STRPTR(s$)` no longer emits `inttoptr ptr to ptr` (clang rejected the module); a dialog that answers `WM_CTLCOLORDLG` with a brush now has that brush used for its client background instead of staying flat grey.
@@ -1364,6 +1365,16 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.288 (2026-12-16)
+
+Compiler fixes from the batch 19 follow-up: narrower `FOR` loop variables and 0-based `ARRAY SCAN`.
+
+* **`FOR` loop control variables keep their declared width.** `compile_for` now converts the start value and reads the loop variable through its declared type (`Integer`, `Word`, `Byte`, `Long`) instead of always loading and storing a 32-bit value into a narrower slot. A `FOR i AS INTEGER = 1 TO 3` loop no longer stays at 1 or corrupts adjacent locals; Gary Beene 1534 now compiles, runs and captures a matching window pair (`near`, 0.991 %). The residual difference is RichEdit first-line colour/strikeout attributes, not loop control.
+* **`ARRAY SCAN` with a 0-based array.** The compiler rebases an explicit source start subscript by the declared `LBOUND` before calling the runtime scanner (which works in 1..total ordinals); the default start remains the first element. `ARRAY SCAN s(0)` on a 0-based array now reports the same relative result as PB/Win 10 instead of one element later.
+* **Regression example.** `examples/batch494_test.bas` checks `FOR` with `Integer`, `Byte` and `Word` counters and `ARRAY SCAN` with explicit/default starts on a 0-based `STRING` array (x64 and i686, exit 0).
+* **Batch 19 status.** The 1534 `no_pair` from v0.2.286 is now `near` (0.991 %). The remaining 8 differences are unchanged: sample-side bitwise brush test (1617), source encoding (0638), capture focus/window/timing (1324, 1372, 0211, 0231), sample ANSI/Unicode mix (0654), and sample out-of-bounds access (0664).
+* **Tests and regression.** `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 10/10, `cargo fmt --check` clean, `cargo clippy --all-targets -- -D warnings` clean. Full `--compile-all`: x64 570/0, i686 570/0; `--all-headless` 408 compiled / 404 ran OK / 0 failed / 4 no-exe. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.287 (2026-12-16)
 
 Installer release: the ZIP now carries José Roca's Windows API Headers III v. 1.07 unmodified, setup always asks which include folder to use, and the compiler reads that choice from PB64Basic.ini.
