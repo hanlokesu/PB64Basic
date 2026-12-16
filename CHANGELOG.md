@@ -5,6 +5,20 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.290 (2026-12-16)
+
+Gary Beene corpus batch 20 finalization: every remaining run/semantic difference was either fixed at the compiler/runtime layer or classified with evidence. 44 of 49 screenshot pairs are pixel-identical, 2 are near (0.026 % and 0.028 %), 4 are reviewed non-bug differences, and 0 remain unexplained.
+
+* **GRAPHIC GET/SET BITS on GRAPHIC controls.** GET BITS now reads the control backing bitmap as an 8-byte header plus top-down 32-bpp pixels, and SET BITS replaces that backing bitmap and its stored dimensions. The header is decoded through unsigned bytes so a height such as 200 is no longer sign-extended to -56 and copied as 56 rows. Gary Beene 1013 Fire II is pixel-identical.
+* **Fresh-process default RND stream.** The default PRNG state is `0xFFFFFFFF`; the previous constant was the state after 27 draws in an earlier probe. The first bare `RND` is again 0.9686200609, matching PB/Win 10.
+* **GRAPHIC RENDER ICON resampling.** Icon resizing now uses inclusive-endpoint straight-alpha bilinear sampling with `GetIconInfo`, matching PB/Win 10's 1 px halo and blue core on a 16x16 to 24x24 help.ico. Gary Beene 1036 Read and Store Icon is pixel-identical.
+* **GRAPHIC PRINT numeric spacing.** Numeric `GRAPHIC PRINT` appends one trailing space after the `STR$` text, as measured with `GRAPHIC GET POS`, and widens the opaque background cell to match PB/Win 10. GRAPHIC angle-to-point conversion now truncates instead of rounding.
+* **REDIM AT global arrays and overlays.** `REDIM ... AT address` on a global array now uses a module-level pointer slot so later callbacks do not read a dangling stack pointer; runtime bounds route through `pb_dynamic_array_bind`. 2D overlay arrays use column-major order (first subscript fastest), mapping a pixel array onto `StrPtr(bmp$) + 8`. 1013 Fire II's bitmap overlay now works.
+* **Preprocessor equate fixes.** String equates are no longer expanded inside string literals (1421 WordWrap keeps its parenthesized `$crlf` text verbatim and becomes pixel-identical); literal suffix chains such as `&HFFFFFFFF???` are consumed whole, so WinAPI equates like `%HWND_TOPMOST` no longer fall back to 0.
+* **Batch 20 final measurements.** Compile layer: PB64 x64 50/50, PB/Win 10 x64 50/50, PB64 i686 50/50. Run/semantic layer: 44 identical, 2 near (0.026 %, 0.028 %), 1 semantic equivalent without a window (0869), 1 nondeterministic (1054 `Randomize Timer`), 1 PB64 extra (1078 world-transform bitmap), 1 environment difference (1654 desktop window order), 0 unexplained diffs.
+* **What remains differs, honestly classified.** 013 is a 0.028 % desktop capture residual; 038 is a 0.026 % same-state burst frame residual where GRAPHIC PIE radial edges differ by about 1 px; 014 calls SHFileOperation without a window on either side; 028 shows PB64 self-diff 17.492 %, PB/Win self-diff 19.456 %, cross-build 18.563 %; 033 draws the rotated bitmap in PB64 while PB/Win 10 Redraw restores the stored unrotated image; 049 lists live desktop windows whose HWND order and transient shell windows change between runs, and a controlled snapshot probe matches.
+* **Tests and regression.** `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 10/10, `cargo fmt --check` clean, `cargo clippy --all-targets -- -D warnings` clean. Full `--compile-all`: x64 572/0, i686 572/0; `--all-headless`: 410 compiled, 406 ran ok, 0 failed, 4 no-exe (known helper fixtures). `examples/batch496_test.bas` covers the equate and fresh-RND checks. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.289 (2026-12-16)
 
 Gary Beene corpus batch 20: 50 previously unused samples compiled with both compilers and compared against PB/Win 10 pixel by pixel. This release fixes the GRAPHIC and x64 pointer-width defects the batch exposed.

@@ -190,10 +190,11 @@ fn substitute_equates_fast(text: &str, map: &HashMap<String, String>) -> String 
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut i = 0usize;
-    // Batch 491: inside a string literal `$NAME` inserts the equate's *text*,
-    // not the quoted literal.  `LoadLibrary("$CRT_DLLNAME")` must become
-    // `LoadLibrary("msvcrt.dll")`, not `LoadLibrary(""msvcrt.dll"")`
-    // (stdlib.inc:257).  Outside a literal the quotes are part of the value.
+    // String equates are substituted in source text, never inside a quoted
+    // string literal.  PBWin 10 leaves `"A$CRLF $FOO"` verbatim (measured with
+    // a GUI probe); blindly expanding `$CRLF` turned 1421 WordWrap's
+    // "(no $crlf characters)" into "(no CHR$(13,10) characters)" and shifted
+    // the Edit control's horizontal scroll range.
     let mut in_string = false;
     while i < bytes.len() {
         if bytes[i] == b'"' {
@@ -209,7 +210,7 @@ fn substitute_equates_fast(text: &str, map: &HashMap<String, String>) -> String 
             i += 1;
             continue;
         }
-        if bytes[i] == b'$' {
+        if bytes[i] == b'$' && !in_string {
             let start = i;
             let mut j = i + 1;
             while j < bytes.len()
@@ -224,15 +225,7 @@ fn substitute_equates_fast(text: &str, map: &HashMap<String, String>) -> String 
             if before_ok {
                 let key = text[start..j].to_uppercase();
                 if let Some(value) = map.get(&key) {
-                    if in_string
-                        && value.len() >= 2
-                        && value.starts_with('"')
-                        && value.ends_with('"')
-                    {
-                        out.push_str(&value[1..value.len() - 1]);
-                    } else {
-                        out.push_str(value);
-                    }
+                    out.push_str(value);
                     i = j;
                     continue;
                 }
@@ -3386,8 +3379,11 @@ fn tokenize_const_expr(text: &str) -> Option<Vec<ConstExprToken>> {
                 }
                 let digits = &text[start..end];
                 let value = i64::from_str_radix(digits, radix).ok()?;
-                // Optional PB literal suffix (&, %, ?).
-                if end < bytes.len() && matches!(bytes[end], b'&' | b'%' | b'?') {
+                // Optional PB literal suffix chain (&, %, ?); WinAPI uses `???`
+                // (e.g. `&HFFFFFFFF???` in `%HWND_TOPMOST`).  Consume the whole
+                // run, otherwise the remaining `??` makes the tokenizer fail
+                // and the equate silently falls back to 0.
+                while end < bytes.len() && matches!(bytes[end], b'&' | b'%' | b'?') {
                     end += 1;
                 }
                 out.push(ConstExprToken::Number(value));
@@ -3414,8 +3410,11 @@ fn tokenize_const_expr(text: &str) -> Option<Vec<ConstExprToken>> {
                     end += 1;
                 }
                 let value = text[start..end].parse::<i64>().ok()?;
-                // Optional PB literal suffix (&, %, ?).
-                if end < bytes.len() && matches!(bytes[end], b'&' | b'%' | b'?') {
+                // Optional PB literal suffix chain (&, %, ?); WinAPI uses `???`
+                // (e.g. `&HFFFFFFFF???` in `%HWND_TOPMOST`).  Consume the whole
+                // run, otherwise the remaining `??` makes the tokenizer fail
+                // and the equate silently falls back to 0.
+                while end < bytes.len() && matches!(bytes[end], b'&' | b'%' | b'?') {
                     end += 1;
                 }
                 out.push(ConstExprToken::Number(value));

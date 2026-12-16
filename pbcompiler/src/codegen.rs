@@ -1421,6 +1421,12 @@ struct Compiler {
     // GLOBAL arr() AS TYPE awaiting DIM with bounds
     pending_global_arrays: HashMap<String, PbType>,
 
+    /// Module-level pointer slots created for `REDIM ... AT address` on a
+    /// GLOBAL array.  A function-local alloca there goes out of scope as soon
+    /// as the callback that executed REDIM returns, leaving every later
+    /// callback reading a dangling base pointer.
+    global_at_slots: HashSet<String>,
+
     /// Array names that are ever passed to a procedure call as an array
     /// argument (`foo(a())`).  PBWin's `REDIM` inside the callee changes the
     /// caller's live bounds (measured: static y(1 TO 3), callee REDIM to
@@ -1824,6 +1830,7 @@ impl Compiler {
             current_fn_retval_ptr: None,
             loop_stack: Vec::new(),
             pending_global_arrays: HashMap::new(),
+            global_at_slots: HashSet::new(),
             call_arg_array_names: HashSet::new(),
             com_classes: Vec::new(),
             com_progid: None,
@@ -7288,6 +7295,12 @@ impl Compiler {
             false,
         );
         self.module.declare_function(
+            "pb_dynamic_array_bind",
+            &IrType::Ptr,
+            &[IrType::Ptr, IrType::Ptr, IrType::I32],
+            false,
+        );
+        self.module.declare_function(
             "pb_dynamic_array_bound",
             &IrType::I64,
             &[IrType::Ptr, IrType::I32, IrType::I32],
@@ -7450,6 +7463,12 @@ impl Compiler {
         );
         self.module
             .declare_function("pb_graphic_print_str", &IrType::I32, &[IrType::Ptr], false);
+        self.module.declare_function(
+            "pb_graphic_print_num_str",
+            &IrType::I32,
+            &[IrType::Ptr],
+            false,
+        );
         self.module
             .declare_function("pb_graphic_print_wstr", &IrType::I32, &[IrType::Ptr], false);
         self.module
@@ -12022,6 +12041,7 @@ impl Compiler {
         self.symbols.insert_global_array(
             name,
             ArrayInfo {
+                column_major: false,
                 ptr_name: format!("@{}", tname),
                 array_ir_type: IrType::Array(0, Box::new(elem_ir.clone())),
                 elem_ir_type: elem_ir,
@@ -12136,6 +12156,7 @@ impl Compiler {
                 indirect_base: true,
                 absolute_base: false,
                 dynamic: false,
+                column_major: false,
             },
         );
         Ok(())
@@ -12629,6 +12650,7 @@ impl Compiler {
                         indirect_base: false,
                         absolute_base: false,
                         dynamic: true,
+                        column_major: false,
                     },
                 );
                 continue;
@@ -14657,6 +14679,7 @@ impl Compiler {
                             indirect_base: false,
                             absolute_base: false,
                             dynamic: true,
+                            column_major: false,
                         };
                         self.symbols.insert_local_array(name, next);
                         return Ok(());
@@ -15410,6 +15433,7 @@ impl Compiler {
                                 indirect_base: false,
                                 absolute_base: false,
                                 dynamic: false,
+                                column_major: false,
                             };
                             let flat = self.compute_flat_index(fb, &compiled, &arr_info);
                             let ptr = fb.gep_array(&arr_info.array_ir_type, &slot, &flat);
@@ -16194,6 +16218,7 @@ impl Compiler {
                     indirect_base: false,
                     absolute_base: false,
                     dynamic: false,
+                    column_major: false,
                 };
                 let flat = self.compute_flat_index(fb, &compiled, &arr_info);
                 let elem_ptr = fb.gep_array(&arr_info.array_ir_type, &slot, &flat);
@@ -16280,6 +16305,7 @@ impl Compiler {
         self.symbols.insert_global_array(
             name.to_string(),
             ArrayInfo {
+                column_major: false,
                 ptr_name: format!("@{}", name),
                 array_ir_type: IrType::Array(0, Box::new(elem_ir.clone())),
                 elem_ir_type: elem_ir,
@@ -16310,6 +16336,7 @@ impl Compiler {
         self.symbols.insert_global_array(
             name.clone(),
             ArrayInfo {
+                column_major: false,
                 ptr_name: format!("@{}", name),
                 array_ir_type: IrType::Array(0, Box::new(elem_ir.clone())),
                 elem_ir_type: elem_ir,
@@ -16345,6 +16372,7 @@ impl Compiler {
         self.symbols.insert_local_array(
             name,
             ArrayInfo {
+                column_major: false,
                 ptr_name: format!("@{}", global_name),
                 array_ir_type: IrType::Array(0, Box::new(elem_ir.clone())),
                 elem_ir_type: elem_ir,
@@ -16595,6 +16623,7 @@ impl Compiler {
                     indirect_base: true,
                     absolute_base: false,
                     dynamic: false,
+                    column_major: false,
                 },
             );
         }
@@ -16809,6 +16838,7 @@ impl Compiler {
                     indirect_base: false,
                     absolute_base: false,
                     dynamic: true,
+                    column_major: false,
                 },
             );
         }
@@ -16853,6 +16883,7 @@ impl Compiler {
                     indirect_base: false,
                     absolute_base: false,
                     dynamic: false,
+                    column_major: false,
                 },
             );
         }
@@ -17030,6 +17061,7 @@ impl Compiler {
             self.symbols.insert_local_array(
                 name.clone(),
                 ArrayInfo {
+                    column_major: false,
                     ptr_name: format!("@{}", global_name),
                     array_ir_type: array_ir,
                     elem_ir_type: elem_ir,
@@ -17124,7 +17156,11 @@ impl Compiler {
         // buffer.  A DIM/REDIM here changes the live count through the runtime
         // instead of replacing a stack alloca.
         if let Some(prev) = self.symbols.lookup_array(&name).cloned() {
-            if prev.dynamic && dim.is_array {
+            // `REDIM arr(...) AT address` overrides a dynamic global's backing
+            // store with the caller-supplied address; it must not be swallowed
+            // by the ordinary resize path below (which ignored at_address and
+            // left the overlay writing to a separate heap buffer).
+            if prev.dynamic && dim.is_array && dim.at_address.is_none() {
                 if dim.bounds.is_empty() {
                     return Ok(());
                 }
@@ -17221,6 +17257,7 @@ impl Compiler {
                     indirect_base: false,
                     absolute_base: false,
                     dynamic: false,
+                    column_major: false,
                 },
             );
             return Ok(());
@@ -17230,16 +17267,9 @@ impl Compiler {
         // the given address instead of an allocated buffer (not reset by REDIM
         // or procedure exit; only RESET clears it).
         if let Some(at) = &dim.at_address {
-            let mut dims = Vec::new();
-            let mut total = 1usize;
-            for bound in &dim.bounds {
-                let lower = self.eval_const_expr(&bound.lower).unwrap_or(0);
-                let upper = self.eval_const_expr(&bound.upper).unwrap_or(0);
-                let count = (upper - lower + 1) as usize;
-                dims.push((lower, count as i64));
-                total *= count;
-            }
-            let addr = self.compile_expr(fb, at)?;
+            let runtime_bound = dim.bounds.iter().any(|b| {
+                self.eval_const_expr(&b.lower).is_err() || self.eval_const_expr(&b.upper).is_err()
+            });
             // REDIM ... AT has no AS clause: inherit the element type from the
             // previously-declared array (`LOCAL arr() AS LONG`), exactly like
             // the normal REDIM path, so the overlay uses i32 not Variant.
@@ -17256,24 +17286,144 @@ impl Compiler {
                 (_, t) => t.clone(),
             };
             let elem_ir = Self::array_elem_ir(&arr_pb_type);
-            let slot = fb.alloca(&IrType::Ptr);
-            let base = fb.inttoptr(&addr);
-            fb.store(&base, &slot);
-            let array_ir = IrType::Array(total, Box::new(elem_ir.clone()));
-            self.symbols.insert_local_array(
-                name.clone(),
-                ArrayInfo {
-                    ptr_name: slot.name,
-                    array_ir_type: array_ir,
+            // For a GLOBAL array the overlay slot must live in module storage:
+            // an alloca in the current function disappears when that callback
+            // returns, so a later callback (WM_TIMER writing through the array
+            // after WM_SIZE did REDIM ... AT) read a dangling pointer and every
+            // write went elsewhere.
+            let is_global_at = dim.scope == DimScope::Global
+                || self.symbols.has_global_array(&name)
+                || self.pending_global_arrays.contains_key(&name);
+            let prev_array = self.symbols.lookup_array(&name).cloned();
+            let existing_dynamic = prev_array.as_ref().map(|a| a.dynamic).unwrap_or(false);
+            let addr = self.compile_expr(fb, at)?;
+
+            // Runtime bounds (e.g. `REDIM Colors(flameWidth-1,
+            // flameHeight-1) AT StrPtr(bmp$) + 8`) or an already heap-backed
+            // dynamic array: use the dynamic-array descriptor with a BORROWED
+            // data pointer (pb_dynamic_array_bind).  That keeps live bounds,
+            // LBOUND/UBOUND and row-major element indexing working, whereas the
+            // static overlay below requires compile-time constant bounds.
+            if runtime_bound || existing_dynamic {
+                let slot = if existing_dynamic {
+                    let p = prev_array.as_ref().unwrap().ptr_name.clone();
+                    (Val::new(p.clone(), IrType::Ptr), p)
+                } else if is_global_at {
+                    let gname = format!("__at_{}", name);
+                    if self.global_at_slots.insert(gname.clone()) {
+                        self.module.add_global(&gname, &IrType::Ptr, "null");
+                    }
+                    let n = format!("@{}", gname);
+                    (Val::new(n.clone(), IrType::Ptr), n)
+                } else {
+                    let s = fb.alloca(&IrType::Ptr);
+                    fb.store(&Val::new("null", IrType::Ptr), &s);
+                    (s.clone(), s.name.clone())
+                };
+                let loaded = fb.load(&IrType::Ptr, &slot.0);
+                let elem_size = self.array_elem_size_arch(&elem_ir);
+                let base = fb.inttoptr(&addr);
+                let desc = fb.call(
+                    &IrType::Ptr,
+                    "pb_dynamic_array_bind",
+                    &[loaded, base, fb.const_i32(elem_size)],
+                );
+                fb.store(&desc, &slot.0);
+                let mut dims = Vec::new();
+                let mut total = fb.const_i64(1);
+                let mut live_dims: Vec<(Val, Val)> = Vec::new();
+                for bound in &dim.bounds {
+                    let lo_expr = self.compile_expr(fb, &bound.lower)?;
+                    let lo = self.to_i64(fb, &lo_expr);
+                    let up_expr = self.compile_expr(fb, &bound.upper)?;
+                    let up = self.to_i64(fb, &up_expr);
+                    let diff = fb.sub(&up, &lo);
+                    let one = fb.const_i64(1);
+                    let base_count = fb.add(&diff, &one);
+                    total = fb.mul(&total, &base_count);
+                    live_dims.push((lo, base_count));
+                    match (
+                        self.eval_const_expr(&bound.lower),
+                        self.eval_const_expr(&bound.upper),
+                    ) {
+                        (Ok(l), Ok(u)) => dims.push((l, u - l + 1)),
+                        (Ok(l), _) => dims.push((l, 0)),
+                        _ => dims.push((0, 0)),
+                    }
+                }
+                fb.call_void(
+                    "pb_dynamic_array_set_shape",
+                    &[desc.clone(), fb.const_i32(live_dims.len() as i32), total],
+                );
+                for (i, (lo, count)) in live_dims.iter().enumerate() {
+                    fb.call_void(
+                        "pb_dynamic_array_set_dim",
+                        &[
+                            desc.clone(),
+                            fb.const_i32((i + 1) as i32),
+                            lo.clone(),
+                            count.clone(),
+                        ],
+                    );
+                }
+                let at_info = ArrayInfo {
+                    ptr_name: slot.1,
+                    array_ir_type: IrType::Array(0, Box::new(elem_ir.clone())),
                     elem_ir_type: elem_ir.clone(),
                     pb_type: arr_pb_type,
                     dims,
-                    total_elements: total,
+                    total_elements: 0,
                     indirect_base: false,
-                    absolute_base: true,
-                    dynamic: false,
-                },
-            );
+                    absolute_base: false,
+                    dynamic: true,
+                    column_major: true,
+                };
+                if is_global_at {
+                    self.symbols.insert_global_array(name.clone(), at_info);
+                } else {
+                    self.symbols.insert_local_array(name.clone(), at_info);
+                }
+                return Ok(());
+            }
+
+            let mut dims = Vec::new();
+            let mut total = 1usize;
+            for bound in &dim.bounds {
+                let lower = self.eval_const_expr(&bound.lower).unwrap_or(0);
+                let upper = self.eval_const_expr(&bound.upper).unwrap_or(0);
+                let count = (upper - lower + 1) as usize;
+                dims.push((lower, count as i64));
+                total *= count;
+            }
+            let slot = if is_global_at {
+                let gname = format!("__at_{}", name);
+                if self.global_at_slots.insert(gname.clone()) {
+                    self.module.add_global(&gname, &IrType::Ptr, "null");
+                }
+                Val::new(format!("@{}", gname), IrType::Ptr)
+            } else {
+                fb.alloca(&IrType::Ptr)
+            };
+            let base = fb.inttoptr(&addr);
+            fb.store(&base, &slot);
+            let array_ir = IrType::Array(total, Box::new(elem_ir.clone()));
+            let at_info = ArrayInfo {
+                ptr_name: slot.name,
+                array_ir_type: array_ir,
+                elem_ir_type: elem_ir.clone(),
+                pb_type: arr_pb_type,
+                dims,
+                total_elements: total,
+                indirect_base: false,
+                absolute_base: true,
+                dynamic: false,
+                column_major: true,
+            };
+            if is_global_at {
+                self.symbols.insert_global_array(name.clone(), at_info);
+            } else {
+                self.symbols.insert_local_array(name.clone(), at_info);
+            }
             return Ok(());
         }
 
@@ -17396,6 +17546,7 @@ impl Compiler {
                         indirect_base: false,
                         absolute_base: false,
                         dynamic: true,
+                        column_major: false,
                     },
                 );
                 return Ok(());
@@ -17464,6 +17615,7 @@ impl Compiler {
                                     indirect_base: false,
                                     absolute_base: false,
                                     dynamic: false,
+                                    column_major: false,
                                 },
                             );
                             return Ok(());
@@ -17486,6 +17638,7 @@ impl Compiler {
                             indirect_base: false,
                             absolute_base: false,
                             dynamic: false,
+                            column_major: false,
                         },
                     );
                     return Ok(());
@@ -17546,6 +17699,7 @@ impl Compiler {
                         indirect_base: false,
                         absolute_base: false,
                         dynamic: false,
+                        column_major: false,
                     },
                 );
                 return Ok(());
@@ -17630,6 +17784,7 @@ impl Compiler {
                         indirect_base: false,
                         absolute_base: false,
                         dynamic: true,
+                        column_major: false,
                     },
                 );
                 return Ok(());
@@ -17648,6 +17803,7 @@ impl Compiler {
                     indirect_base: false,
                     absolute_base: false,
                     dynamic: false,
+                    column_major: false,
                 },
             );
             return Ok(());
@@ -20980,7 +21136,8 @@ impl Compiler {
                     the integer to a pointer, so `Graphic Print D(i,j)` on a
                     LONG array element passed the value as a string address
                     and crashed (batch20 1638 Sudoku, 0xC0000005). */
-                    let (s, is_wstr) = if v.ty.is_int() || v.ty.is_float() {
+                    let is_numeric = v.ty.is_int() || v.ty.is_float();
+                    let (s, is_wstr) = if is_numeric {
                         (self.num_to_string(fb, &v), false)
                     } else {
                         let s = self.convert_value(fb, &v, &IrType::Ptr, &PbType::String);
@@ -20990,7 +21147,12 @@ impl Compiler {
                         );
                         (s, is_wstr)
                     };
-                    if is_wstr {
+                    if is_numeric {
+                        /* PBWin's GRAPHIC PRINT numeric form appends one
+                        trailing space after the STR$ text (measured with
+                        GRAPHIC GET POS on 0 / -39 / 39 / 3.5). */
+                        fb.call_void("pb_graphic_print_num_str", &[s]);
+                    } else if is_wstr {
                         fb.call_void("pb_graphic_print_wstr", &[s]);
                     } else {
                         fb.call_void("pb_graphic_print_str", &[s]);
@@ -34830,6 +34992,7 @@ impl Compiler {
                     self.ensure_pending_global_array_descriptor(&name, &pb_type);
                     let elem_ir = Self::array_elem_ir(&pb_type);
                     let arr_info = ArrayInfo {
+                        column_major: false,
                         ptr_name: format!("@{}", name),
                         array_ir_type: IrType::Array(0, Box::new(elem_ir.clone())),
                         elem_ir_type: elem_ir.clone(),
@@ -35152,6 +35315,7 @@ impl Compiler {
                                 indirect_base: false,
                                 absolute_base: false,
                                 dynamic: false,
+                                column_major: false,
                             };
                             let flat = self.compute_flat_index(fb, &compiled, &arr_info);
                             let ptr = fb.gep_array(&arr_info.array_ir_type, &slot, &flat);
@@ -42860,9 +43024,19 @@ impl Compiler {
         let ndims = arr_info.dims.len();
 
         // Compute strides: stride[last] = 1, stride[i] = stride[i+1] * count[i+1]
+        // (C-style last subscript fastest).  PBWin's PowerBASIC arrays are
+        // column-major: first subscript fastest, i.e. stride[0] = 1 and
+        // stride[i] = stride[i-1] * count[i-1].  REDIM ... AT overlays set
+        // column_major so an aliased DIB buffer maps Colors(x,y) to y*width+x.
         let mut strides = vec![1i64; ndims];
-        for i in (0..ndims.saturating_sub(1)).rev() {
-            strides[i] = strides[i + 1] * arr_info.dims[i + 1].1;
+        if arr_info.column_major {
+            for i in 1..ndims {
+                strides[i] = strides[i - 1] * arr_info.dims[i - 1].1;
+            }
+        } else {
+            for i in (0..ndims.saturating_sub(1)).rev() {
+                strides[i] = strides[i + 1] * arr_info.dims[i + 1].1;
+            }
         }
 
         let mut result = fb.const_i32(0);
@@ -42944,21 +43118,40 @@ impl Compiler {
             fb.raise_error(9);
             fb.label(&l_ok);
             /* Row-major stride: product of the live counts of all later
-            dimensions.  resolve_dim_count returns 1 for dimensions
-            beyond the descriptor's ndims, so `a(i)` on a 2-D array
-            still reads the first row instead of over-striding. */
+            dimensions.  For a REDIM ... AT overlay column_major is set:
+            PowerBASIC lays arrays out with the FIRST subscript fastest, so
+            the stride is the product of the live counts of the earlier
+            dimensions (making Colors(x,y) = y*width + x in a DIB buffer).
+            resolve_dim_count returns 1 for dimensions beyond the
+            descriptor's ndims, so `a(i)` on a 2-D array still reads the
+            first row instead of over-striding. */
             let mut stride = fb.const_i64(1);
-            for j in (i + 1)..indices.len() {
-                let later_dim = fb.const_i32((j + 1) as i32);
-                let later_count = fb.call(
-                    &IrType::I64,
-                    "pb_dynamic_array_dim_count",
-                    &[desc.clone(), later_dim],
-                );
-                let zero = fb.const_i64(0);
-                let empty = fb.icmp("eq", &later_count, &zero);
-                let safe = fb.select(&empty, &fb.const_i64(1), &later_count);
-                stride = fb.mul(&stride, &safe);
+            if arr_info.column_major {
+                for j in 0..i {
+                    let earlier_dim = fb.const_i32((j + 1) as i32);
+                    let earlier_count = fb.call(
+                        &IrType::I64,
+                        "pb_dynamic_array_dim_count",
+                        &[desc.clone(), earlier_dim],
+                    );
+                    let zero = fb.const_i64(0);
+                    let empty = fb.icmp("eq", &earlier_count, &zero);
+                    let safe = fb.select(&empty, &fb.const_i64(1), &earlier_count);
+                    stride = fb.mul(&stride, &safe);
+                }
+            } else {
+                for j in (i + 1)..indices.len() {
+                    let later_dim = fb.const_i32((j + 1) as i32);
+                    let later_count = fb.call(
+                        &IrType::I64,
+                        "pb_dynamic_array_dim_count",
+                        &[desc.clone(), later_dim],
+                    );
+                    let zero = fb.const_i64(0);
+                    let empty = fb.icmp("eq", &later_count, &zero);
+                    let safe = fb.select(&empty, &fb.const_i64(1), &later_count);
+                    stride = fb.mul(&stride, &safe);
+                }
             }
             let adjusted = fb.sub(&idx64, &lower);
             let contribution = fb.mul(&adjusted, &stride);
@@ -43053,6 +43246,7 @@ impl Compiler {
             self.symbols.insert_global_array(
                 norm_name.clone(),
                 ArrayInfo {
+                    column_major: false,
                     ptr_name: format!("@{}", norm_name),
                     array_ir_type: array_ir,
                     elem_ir_type: elem_ir,
@@ -43187,6 +43381,7 @@ impl Compiler {
                         indirect_base: false,
                         absolute_base: false,
                         dynamic: false,
+                        column_major: false,
                     },
                 );
             } else {

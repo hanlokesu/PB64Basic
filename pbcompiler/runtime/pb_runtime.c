@@ -7340,11 +7340,17 @@ double pb_timer(void) {
 
 /* Per-thread PB-style PRNG. CHW RANDOMIZE: "each thread has its own,
  * independent random number seed." PBWin 10 uses the Delphi-compatible
- * 32-bit LCG below; the observed default stream starts from 0xAF758A4A and
- * each RND returns (state >> 1) / 2^31. RANDOMIZE n stores the IEEE-754
- * Single bit pattern of n as the state (measured with PBWin 10: seed 1 ->
- * 0x3F800000, seed 2 -> 0x40000000, seed 3 -> 0x40400000). */
-static __declspec(thread) unsigned int pb_prng_state = 0xAF758A4Au;
+ * 32-bit LCG below and each RND returns (state >> 1) / 2^31. RANDOMIZE n
+ * stores the IEEE-754 Single bit pattern of n as the state (measured with
+ * PBWin 10: seed 1 -> 0x3F800000, seed 2 -> 0x40000000, seed 3 -> 0x40400000).
+ *
+ * Measured fresh-process default stream (PBWin 10, rnd_test.bas): the first
+ * bare RND is 0.9686200609, then 0.2017114116, 0.5195159693, ...
+ * That is the LCG starting from state 0xFFFFFFFF.  The old constant
+ * 0xAF758A4A was the state after 27 draws (a probe had already consumed the
+ * stream) and made PB64's default sequence start 27 values ahead of PBWin,
+ * breaking deterministic RND samples like Fire II. */
+static __declspec(thread) unsigned int pb_prng_state = 0xFFFFFFFFu;
 static __declspec(thread) int pb_prng_seeded = 0;
 
 void pb_randomize(double seed) {
@@ -13726,15 +13732,27 @@ static void pb_graphic_release_saved_bmp_dc(void) {
 static int pb_gw_index_by_dc(void* dc, void* bmp);
 static void pb_gw_track_replace(void* dc, void* old_bmp, void* nb);
 static void pb_gw_touch(void);
+static void* pb_graphic_ctl_current_bmp(void);
+static void pb_graphic_ctl_replace_done(void* nb, void* old);
 static void pb_graphic_replace_bitmap(void* nb) {
     if (!nb) return;
     if (g_gr_bmp_dc && g_gr_bmp_dc != g_gr_dc)
         pb_graphic_release_saved_bmp_dc();
-    void* old = g_gr_bmp;
+    /* A GRAPHIC control keeps its backing bitmap in c->bmp while g_gr_bmp is
+       deliberately 0 (see the attach comment above).  Replacing only g_gr_bmp
+       meant the control's WM_PAINT kept blitting a deleted bitmap and stayed
+       black (batch20 1013 Fire II after GET/SET BITS). */
+    void* ctl_old = pb_graphic_ctl_current_bmp();
+    int is_ctl = ctl_old != 0;
+    void* old = is_ctl ? ctl_old : g_gr_bmp;
     if (g_gr_dc) SelectObject(g_gr_dc, nb);
     else if (g_gr_bmp_dc) SelectObject(g_gr_bmp_dc, nb);
-    g_gr_bmp = nb;
-    if (g_gr_bmp_dc == g_gr_dc) g_gr_bmp_dc_bmp = nb;
+    if (is_ctl) {
+        pb_graphic_ctl_replace_done(nb, old);
+    } else {
+        g_gr_bmp = nb;
+        if (g_gr_bmp_dc == g_gr_dc) g_gr_bmp_dc_bmp = nb;
+    }
     pb_gw_track_replace(g_gr_dc, old, nb);
     if (old && old != nb) DeleteObject(old);
     pb_gw_touch();
@@ -13787,6 +13805,28 @@ static PbGrCtlBuf* pb_gr_ctl_find(void* h) {
     for (int i = 0; i < g_gr_ctl_count; i++)
         if (g_gr_ctls[i].hwnd == h) return &g_gr_ctls[i];
     return 0;
+}
+static void* pb_graphic_ctl_current_bmp(void) {
+    if (!g_gr_ctl_hwnd || !g_gr_dc) return 0;
+    PbGrCtlBuf* c = pb_gr_ctl_find(g_gr_ctl_hwnd);
+    return (c && c->dc == g_gr_dc) ? c->bmp : 0;
+}
+static void pb_graphic_ctl_replace_done(void* nb, void* old) {
+    (void)old;
+    PbGrCtlBuf* c = pb_gr_ctl_find(g_gr_ctl_hwnd);
+    if (!c || c->dc != g_gr_dc) return;
+    c->bmp = nb;
+    unsigned char bm[32];
+    for (int i = 0; i < 32; i++) bm[i] = 0;
+    if (GetObjectA(nb, 32, (void*)bm)) {
+        int bw = bm[4] | (bm[5] << 8) | (bm[6] << 16) | ((int)bm[7] << 24);
+        int bh = bm[8] | (bm[9] << 8) | (bm[10] << 16) | ((int)bm[11] << 24);
+        if (bw > 0) c->w = bw;
+        if (bh != 0) c->h = bh < 0 ? -bh : bh;
+        g_gr_ctl_bmp = nb;
+        g_gr_ctl_w = c->w;
+        g_gr_ctl_h = c->h;
+    }
 }
 static void pb_graphic_set_scroll_pos(PbGrCtlBuf* c, int horizontal, int pos);
 /* Drop one control's off-screen buffer when the control itself is destroyed.
@@ -14111,6 +14151,14 @@ __declspec(dllimport) void* __stdcall CreateCompatibleBitmap(void* hdc, int cx, 
 __declspec(dllimport) int __stdcall DrawIconEx(void* hdc, int x, int y, void* hicon,
                                                int cx, int cy, unsigned int istep,
                                                void* hbr, unsigned int fu);
+__declspec(dllimport) int __stdcall GetIconInfo(void* hicon, void* pii);
+typedef struct {
+    int fIcon;
+    unsigned int xHotspot;
+    unsigned int yHotspot;
+    void* hbmMask;
+    void* hbmColor;
+} PbIconInfo;
 __declspec(dllimport) int __stdcall DeleteDC(void* hdc);
 __declspec(dllimport) void* __stdcall SelectObject(void* hdc, void* h);
 __declspec(dllimport) int __stdcall DeleteObject(void* h);
@@ -14225,6 +14273,109 @@ static int pb_stretch_nearest_center(void* hdc, int dx, int dy, int dw, int dh,
     return ok ? 1 : 0;
 }
 
+/* PBWin's GRAPHIC RENDER ICON resamples the native icon with a straight-alpha
+   bilinear filter whose sample grid maps the inclusive endpoints:
+       sx = x * (src_w - 1) / (dst_w - 1)   (same for y)
+   Verified against PBWin10 sample 1036 (16x16 help.ico into 24x24): the
+   reference shows the 1px gray halo (218/172/170) and the 15x15 blue core;
+   the output matches a straight RGBA bilinear resample + alpha composite
+   within 2 levels.  DrawIconEx uses COLORONCOLOR nearest sampling and does
+   not show the halo, so reproduce the reference filter in software. */
+static int pb_graphic_icon_bilinear(void* hdc, int dx, int dy, int dw, int dh,
+                                    void* hicon) {
+    if (!hdc || !hicon || dw <= 0 || dh <= 0) return 0;
+    PbIconInfo ii;
+    ii.fIcon = 0; ii.xHotspot = 0; ii.yHotspot = 0; ii.hbmMask = 0; ii.hbmColor = 0;
+    if (!GetIconInfo(hicon, &ii) || !ii.hbmColor) {
+        if (ii.hbmMask) DeleteObject(ii.hbmMask);
+        if (ii.hbmColor) DeleteObject(ii.hbmColor);
+        return 0;
+    }
+    unsigned char bmc[40]; int i;
+    for (i = 0; i < 40; i++) bmc[i] = 0;
+    int sw = 0, sh = 0, ok = 0;
+    if (GetObjectA(ii.hbmColor, 40, (void*)bmc)) {
+        sw = bmc[4] | (bmc[5] << 8) | (bmc[6] << 16) | (bmc[7] << 24);
+        sh = bmc[8] | (bmc[9] << 8) | (bmc[10] << 16) | (bmc[11] << 24);
+    }
+    if (sw > 0 && sh > 0) {
+        unsigned char bi[40]; int j;
+        for (j = 0; j < 40; j++) bi[j] = 0;
+        bi[0] = 40;
+        bi[4] = (unsigned char)(sw & 255); bi[5] = (unsigned char)((sw >> 8) & 255);
+        bi[6] = (unsigned char)((sw >> 16) & 255); bi[7] = (unsigned char)((sw >> 24) & 255);
+        { int nh = -sh;
+          bi[8] = (unsigned char)(nh & 255); bi[9] = (unsigned char)((nh >> 8) & 255);
+          bi[10] = (unsigned char)((nh >> 16) & 255); bi[11] = (unsigned char)((nh >> 24) & 255); }
+        bi[12] = 1; bi[14] = 32;
+        unsigned char* cbuf = (unsigned char*)malloc((size_t)sw * (size_t)sh * 4);
+        unsigned char* mbuf = (unsigned char*)malloc((size_t)sw * (size_t)sh * 4);
+        void* mdc = CreateCompatibleDC(hdc);
+        if (cbuf && mbuf && mdc && GetDIBits(mdc, ii.hbmColor, 0, (unsigned int)sh,
+                                             cbuf, bi, 0)) {
+            int has_alpha = 0, use_mask = 0;
+            for (i = 0; i < sw * sh; i++)
+                if (cbuf[(size_t)i * 4 + 3]) { has_alpha = 1; break; }
+            if (!has_alpha && ii.hbmMask &&
+                GetDIBits(mdc, ii.hbmMask, 0, (unsigned int)sh, mbuf, bi, 0))
+                use_mask = 1;
+            int den_x = dw > 1 ? dw - 1 : 1;
+            int den_y = dh > 1 ? dh - 1 : 1;
+            for (int y = 0; y < dh; y++) {
+                long long yn = (long long)y * (sh - 1);
+                int y0 = (int)(yn / den_y);
+                int fy = (int)(((yn % den_y) * 256) / den_y);
+                int y1 = y0 + 1 < sh ? y0 + 1 : sh - 1;
+                for (int x = 0; x < dw; x++) {
+                    long long xn = (long long)x * (sw - 1);
+                    int x0 = (int)(xn / den_x);
+                    int fx = (int)(((xn % den_x) * 256) / den_x);
+                    int x1s = x0 + 1 < sw ? x0 + 1 : sw - 1;
+                    unsigned char* p00 = cbuf + ((size_t)y0 * sw + x0) * 4;
+                    unsigned char* p01 = cbuf + ((size_t)y0 * sw + x1s) * 4;
+                    unsigned char* p10 = cbuf + ((size_t)y1 * sw + x0) * 4;
+                    unsigned char* p11 = cbuf + ((size_t)y1 * sw + x1s) * 4;
+                    int ch[4];
+                    for (int c = 0; c < 4; c++) {
+                        int top = (p00[c] * (256 - fx) + p01[c] * fx + 128) >> 8;
+                        int bot = (p10[c] * (256 - fx) + p11[c] * fx + 128) >> 8;
+                        ch[c] = (top * (256 - fy) + bot * fy + 128) >> 8;
+                    }
+                    int a = ch[3];
+                    if (use_mask) {
+                        int m00 = mbuf[((size_t)y0 * sw + x0) * 4];
+                        int m01 = mbuf[((size_t)y0 * sw + x1s) * 4];
+                        int m10 = mbuf[((size_t)y1 * sw + x0) * 4];
+                        int m11 = mbuf[((size_t)y1 * sw + x1s) * 4];
+                        int mt = (m00 * (256 - fx) + m01 * fx + 128) >> 8;
+                        int mb = (m10 * (256 - fx) + m11 * fx + 128) >> 8;
+                        int mm = (mt * (256 - fy) + mb * fy + 128) >> 8;
+                        a = 255 - mm;
+                        ch[3] = a;
+                    }
+                    if (a <= 0) continue;
+                    unsigned long bg = GetPixel(hdc, dx + x, dy + y);
+                    if (bg == 0xFFFFFFFFul) continue;
+                    int br = (int)(bg & 255);
+                    int bgc = (int)((bg >> 8) & 255);
+                    int bb = (int)((bg >> 16) & 255);
+                    int rr = (ch[2] * a + br * (255 - a) + 127) / 255;
+                    int gg = (ch[1] * a + bgc * (255 - a) + 127) / 255;
+                    int bl = (ch[0] * a + bb * (255 - a) + 127) / 255;
+                    SetPixelV(hdc, dx + x, dy + y, (unsigned long)(rr | (gg << 8) | (bl << 16)));
+                }
+            }
+            ok = 1;
+        }
+        if (mdc) DeleteDC(mdc);
+        if (cbuf) free(cbuf);
+        if (mbuf) free(mbuf);
+    }
+    if (ii.hbmMask) DeleteObject(ii.hbmMask);
+    if (ii.hbmColor) DeleteObject(ii.hbmColor);
+    return ok;
+}
+
 int pb_graphic_render_common(char* name, int x1, int y1, int x2, int y2, int want_icon) {
     if (!g_gr_dc || !name) return 0;
     unsigned int type = want_icon ? PB_B182_IMAGE_ICON : PB_B182_IMAGE_BITMAP;
@@ -14251,6 +14402,12 @@ int pb_graphic_render_common(char* name, int x1, int y1, int x2, int y2, int wan
     int native_exact = 0;
     int src_w = w, src_h = h;
     int sw = 0, sh = 0;
+    /* GRAPHIC RENDER ICON uses inclusive endpoints just like the Bitmap/Box
+       paths: (0,0)-(23,23) is the native 24x24 icon (Gary Beene 1036). */
+    if (want_icon) {
+        w++;
+        h++;
+    }
     if (!want_icon) {
         unsigned char bm[40];
         for (int i = 0; i < 40; i++) bm[i] = 0;
@@ -14298,7 +14455,9 @@ int pb_graphic_render_common(char* name, int x1, int y1, int x2, int y2, int wan
     void* old = SelectObject(mdc, img);
     int ok;
     if (want_icon) {
-        ok = DrawIconEx(g_gr_dc, x1, y1, img, w, h, 0, 0, 3 /* DI_NORMAL */);
+        ok = pb_graphic_icon_bilinear(g_gr_dc, x1, y1, w, h, img);
+        if (!ok)
+            ok = DrawIconEx(g_gr_dc, x1, y1, img, w, h, 0, 0, 3 /* DI_NORMAL */);
     } else if (!native_exact && g_gr_ctl_hwnd && g_gr_dc == g_gr_ctl_dc &&
                sw == w && sh == h &&
                w == h && w >= 4 && w >= g_gr_ctl_w &&
@@ -14685,9 +14844,10 @@ static long g_gr_autosize_w = 0, g_gr_autosize_h = 0;
 #define PB_MM_ANISOTROPIC 10
 
 int pb_graphic_get_bits(char** dest) {
-    if (!g_gr_bmp) return 0;
+    void* bmp = g_gr_bmp ? g_gr_bmp : pb_graphic_ctl_current_bmp();
+    if (!bmp || !g_gr_dc) return 0;
     int w = 0, h = 0;
-    if (!gr_bmp_dim(g_gr_bmp, &w, &h)) return 0;
+    if (!gr_bmp_dim(bmp, &w, &h)) return 0;
     unsigned char bi[40];
     for (int i = 0; i < 40; i++) bi[i] = 0;
     int stride = ((w * 32 + 31) / 32) * 4;
@@ -14700,14 +14860,24 @@ int pb_graphic_get_bits(char** dest) {
     bi[12] = 1; bi[14] = 32;
     bi[20] = (unsigned char)(size & 255); bi[21] = (unsigned char)((size >> 8) & 255);
     bi[22] = (unsigned char)((size >> 16) & 255); bi[23] = (unsigned char)((size >> 24) & 255);
-    unsigned char* buf = gr_read_bits(g_gr_dc, g_gr_bmp, w, h, (void*)bi);
+    unsigned char* buf = gr_read_bits(g_gr_dc, bmp, w, h, (void*)bi);
     if (!buf) return 0;
     /* PBWin's GRAPHIC GET BITS returns an 8-byte header, not a full
-       BITMAPINFOHEADER: LONG width at +0, LONG height at +4, then the
-       bottom-up 32-bpp pixel array at +8.  The official GraphicTransforms
-       samples read exactly those two LONGs and start their pixel pointer at
-       STRPTR(bpx)+8; returning a 40-byte DIB header made every transform
-       treat width=40 and height=image-size, corrupting the whole canvas. */
+       BITMAPINFOHEADER: LONG width at +0, LONG height at +4, then a
+       TOP-DOWN 32-bpp pixel array at +8 (measured against PBWin 10:
+       a red pixel at (0,0) is the first DWORD in the payload, even
+       though the height field is positive).  The official
+       GraphicTransforms samples and Gary Beene's sprite samples index
+       the payload as row-major top-down without flipping.  GetDIBits
+       with a positive height returns bottom-up rows, so reverse them
+       before attaching the 8-byte header. */
+    for (int y = 0; y < h / 2; y++) {
+        unsigned char* ra = buf + (size_t)y * (size_t)stride;
+        unsigned char* rb = buf + (size_t)(h - 1 - y) * (size_t)stride;
+        for (int x = 0; x < stride; x++) {
+            unsigned char t = ra[x]; ra[x] = rb[x]; rb[x] = t;
+        }
+    }
     unsigned char* dib = (unsigned char*)malloc((size_t)8 + (size_t)size);
     if (!dib) { free(buf); return 0; }
     dib[0] = (unsigned char)(w & 255); dib[1] = (unsigned char)((w >> 8) & 255);
@@ -14723,8 +14893,19 @@ int pb_graphic_get_bits(char** dest) {
 
 int pb_graphic_set_bits(char* src) {
     if (!src || !g_gr_dc) return 0;
-    int w = src[0] | (src[1] << 8) | (src[2] << 16) | ((int)src[3] << 24);
-    int h = src[4] | (src[5] << 8) | (src[6] << 16) | ((int)src[7] << 24);
+    /* The 8-byte GET BITS header is a signed LONG width/height, but src is
+       a plain char* and MSVC/clang treat char as signed.  Reading the
+       little-endian bytes with sign extension turned height 200 (0xC8) into
+       -56, so SET BITS decoded ah=56 and copied only 56 rows (Fire II looked
+       almost black).  Decode through unsigned bytes and only then cast the
+       assembled 32-bit value to int. */
+    const unsigned char* hdr = (const unsigned char*)src;
+    unsigned int uw = (unsigned int)hdr[0] | ((unsigned int)hdr[1] << 8)
+                    | ((unsigned int)hdr[2] << 16) | ((unsigned int)hdr[3] << 24);
+    unsigned int uh = (unsigned int)hdr[4] | ((unsigned int)hdr[5] << 8)
+                    | ((unsigned int)hdr[6] << 16) | ((unsigned int)hdr[7] << 24);
+    int w = (int)uw;
+    int h = (int)uh;
     if (w <= 0 || w > 100000 || h == 0) return 0;
     int ah = (h < 0) ? -h : h;
     if (ah <= 0 || ah > 100000) return 0;
@@ -14743,7 +14924,20 @@ int pb_graphic_set_bits(char* src) {
     void* bits = NULL;
     void* nb = CreateDIBSection(g_gr_dc, (void*)bi, 0, &bits, NULL, 0);
     if (!nb) return 0;
-    SetDIBits(g_gr_dc, nb, 0, (unsigned int)ah, src + 8, (void*)bi, 0);
+    if (h > 0) {
+        /* PBWin's payload is top-down even with a positive height.  Toggle
+           row order into a temporary bottom-up buffer for SetDIBits. */
+        unsigned char* flip = (unsigned char*)malloc((size_t)size);
+        if (!flip) { DeleteObject(nb); return 0; }
+        for (int y = 0; y < ah; y++)
+            memcpy(flip + (size_t)y * (size_t)stride,
+                   src + 8 + (size_t)(ah - 1 - y) * (size_t)stride,
+                   (size_t)stride);
+        SetDIBits(g_gr_dc, nb, 0, (unsigned int)ah, flip, (void*)bi, 0);
+        free(flip);
+    } else {
+        SetDIBits(g_gr_dc, nb, 0, (unsigned int)ah, src + 8, (void*)bi, 0);
+    }
     pb_graphic_replace_bitmap(nb);
     return 1;
 }
@@ -15812,6 +16006,22 @@ int pb_graphic_print_str(const char* s) {
     return pb_graphic_print_len(s, pb_str_len(s));
 }
 
+/* PBWin's GRAPHIC PRINT numeric formatting adds one trailing space after the
+   STR$-formatted number (`GRAPHIC PRINT n` advances the cursor 3 px further
+   than GRAPHIC PRINT STR$(n) for the default GUI font).  Appending it to the
+   same TextOutA call also extends the opaque background cell, matching the
+   wider white box behind digits in PBWin. */
+int pb_graphic_print_num_str(const char* s) {
+    if (!s) s = "";
+    int n = pb_str_len(s);
+    if (n > 126) n = 126;
+    char tmp[128];
+    memcpy(tmp, s, (size_t)n);
+    tmp[n] = ' ';
+    tmp[n + 1] = 0;
+    return pb_graphic_print_len(tmp, n + 1);
+}
+
 /* WSTRING-aware GRAPHIC PRINT.  Passing a UTF-16 buffer to TextOutA draws
    one glyph per UTF-16 byte plus a box for the NUL half, which is exactly
    the "W e l c o m e" corruption HitGame showed.  Convert to ACP first. */
@@ -16030,8 +16240,13 @@ static void pb_angle_point(double cx, double cy, double rx, double ry, double ra
     double qx = rx > 0 ? ct / rx : 0.0, qy = ry > 0 ? st / ry : 0.0;
     double d = sqrt(qx * qx + qy * qy);
     double r = d > 0 ? 1.0 / d : 0.0;
-    *px = (int)lround(cx + r * ct);
-    *py = (int)lround(cy - r * st);
+    /* PBWin's GRAPHIC PIE / ARC endpoint conversion truncates the floating
+       point coordinate toward zero (`(int)`), not lround.  For Gary Beene
+       1120 frame 39 this turns the raw start/end points (118.96,417.09) /
+       (149.32,398.66) into (118,417) / (149,398); lround gave (119,417) /
+       (149,399) and shifted both radial outline edges by one pixel. */
+    *px = (int)(cx + r * ct);
+    *py = (int)(cy - r * st);
 }
 int pb_graphic_arc(int x1, int y1, int x2, int y2, double start, double end, int color) {
     if (!g_gr_dc) return 0;
@@ -18218,6 +18433,30 @@ void pb_dynamic_array_erase(void* v) {
 void* pb_dynamic_array_ensure(void* v, int elem_size) {
     if (v) return v;
     return pb_dynamic_array_new(elem_size, 0);
+}
+
+/* REDIM ... AT address: bind an existing (or fresh) descriptor to a caller
+   supplied element buffer.  The descriptor does not own the buffer, so a
+   later ERASE/free must not release it, and repeated REDIM ... AT rebinds
+   without touching the previous (borrowed) target. */
+void* pb_dynamic_array_bind(void* v, void* data, int elem_size) {
+    pb_dyn_array* d = (pb_dyn_array*)v;
+    if (elem_size <= 0) elem_size = 1;
+    if (!d) {
+        d = (pb_dyn_array*)calloc(1, sizeof(pb_dyn_array));
+        if (!d) return NULL;
+    } else if (d->owns_data && d->data) {
+        free(d->data);
+    }
+    d->data = data;
+    d->owns_data = 0;
+    d->elem_size = elem_size;
+    d->count = 0;
+    d->cap = 0;
+    d->ndims = 1;
+    d->lower[0] = 0;
+    d->dim_count[0] = 0;
+    return d;
 }
 
 /* Multi-dimensional shape.  dim is 1-based; out-of-range dimensions

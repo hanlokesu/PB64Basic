@@ -42,6 +42,9 @@ pub struct ArrayInfo {
     /// `ARRAY REDIM INCR/DECR` backing: ptr_name holds a runtime descriptor
     /// whose data buffer can be realloc'd without changing the LLVM array type.
     pub dynamic: bool,
+    /// PowerBASIC arrays are column-major (first subscript varies fastest);
+    /// set for REDIM/DIM ... AT overlays so aliased pixel buffers match PBWin.
+    pub column_major: bool,
 }
 
 /// Tracks variables during codegen.
@@ -115,6 +118,10 @@ impl SymbolTable {
 
     pub fn insert_global_array(&mut self, name: String, info: ArrayInfo) {
         self.global_arrays.insert(name, info);
+    }
+
+    pub fn has_global_array(&self, name: &str) -> bool {
+        self.global_arrays.contains_key(name)
     }
 
     /// Look up a variable — locals first, then globals.
