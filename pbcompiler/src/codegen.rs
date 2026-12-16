@@ -2162,6 +2162,15 @@ impl Compiler {
         if n.ends_with("ADDR") || n.ends_with("ADDRESS") || n.ends_with("HNDL") {
             return true;
         }
+        // Classic PBWin code does pointer arithmetic through LONG/DWORD locals
+        // named ...Start / ...Base / ...Offset (e.g. `BmpStart = StrPtr(s) + 8`
+        // followed by `@pOffset[x]`).  On x64 StrPtr() is 64-bit, so storing it
+        // in a 32-bit slot truncates the address.  Keep these conventional
+        // pointer-offset spellings pointer-wide; coordinate variables such as
+        // BmpStartX/BmpStartY do not match the exact suffixes.
+        if n.ends_with("START") || n.ends_with("BASE") || n.ends_with("OFFSET") {
+            return true;
+        }
         for seg in n.split('_') {
             if seg.len() < 2 {
                 continue;
@@ -20966,14 +20975,25 @@ impl Compiler {
                         }
                     }
                     let v = self.compile_expr(fb, arg)?;
-                    let s = self.convert_value(fb, &v, &IrType::Ptr, &PbType::String);
-                    match self.expr_pb_type(arg) {
-                        Some(PbType::WString) | Some(PbType::FixedWString(_, _)) => {
-                            fb.call_void("pb_graphic_print_wstr", &[s]);
-                        }
-                        _ => {
-                            fb.call_void("pb_graphic_print_str", &[s]);
-                        }
+                    /* GRAPHIC PRINT accepts numeric expressions (PBWin prints
+                    them like STR$).  convert_value to String only bitcast
+                    the integer to a pointer, so `Graphic Print D(i,j)` on a
+                    LONG array element passed the value as a string address
+                    and crashed (batch20 1638 Sudoku, 0xC0000005). */
+                    let (s, is_wstr) = if v.ty.is_int() || v.ty.is_float() {
+                        (self.num_to_string(fb, &v), false)
+                    } else {
+                        let s = self.convert_value(fb, &v, &IrType::Ptr, &PbType::String);
+                        let is_wstr = matches!(
+                            self.expr_pb_type(arg),
+                            Some(PbType::WString) | Some(PbType::FixedWString(_, _))
+                        );
+                        (s, is_wstr)
+                    };
+                    if is_wstr {
+                        fb.call_void("pb_graphic_print_wstr", &[s]);
+                    } else {
+                        fb.call_void("pb_graphic_print_str", &[s]);
                     }
                 }
                 if call.args.is_empty() || !trailing_sep {
@@ -31308,6 +31328,15 @@ impl Compiler {
                             let (ptr, _pb) = self.compile_lvalue_ptr(fb, inner_arg)?;
                             compiled.push(ptr);
                         }
+                        Expr::TypeMember(_, _) => {
+                            // Nested UDT field such as `wList(iCount).R`: pass
+                            // the field's ADDRESS so the API writes the caller's
+                            // element in place.  The generic temp-copy path
+                            // made GetWindowRect fill a temporary RECT and left
+                            // every WinSpy row at 0 (batch20 1654).
+                            let (ptr, _pb) = self.compile_lvalue_ptr(fb, inner_arg)?;
+                            compiled.push(ptr);
+                        }
                         _ => {
                             // Expression to BYREF: allocate temp.
                             let val = self.compile_expr(fb, inner_arg)?;
@@ -34518,6 +34547,19 @@ impl Compiler {
                         h_slot
                     };
                     return Ok(fb.load(&IrType::I32, &slot));
+                }
+                if raw_upper == "GRAPHIC_CLIP_X" || raw_upper == "GRAPHIC_CLIP_Y" {
+                    // GRAPHIC(CLIP.X/Y): clip-area extents in PAGE UNITS
+                    // (SINGLE), function form of GRAPHIC GET CLIP.
+                    let w_slot = fb.alloca(&IrType::Float);
+                    let h_slot = fb.alloca(&IrType::Float);
+                    fb.call_void("pb_graphic_get_clip", &[w_slot.clone(), h_slot.clone()]);
+                    let slot = if raw_upper == "GRAPHIC_CLIP_X" {
+                        w_slot
+                    } else {
+                        h_slot
+                    };
+                    return Ok(fb.load(&IrType::Float, &slot));
                 }
                 if raw_upper == "GRAPHIC_COL" || raw_upper == "GRAPHIC_ROW" {
                     // GRAPHIC(COL) / GRAPHIC(ROW): 1-based text cell at the

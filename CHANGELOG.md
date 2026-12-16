@@ -5,6 +5,21 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.289 (2026-12-16)
+
+Gary Beene corpus batch 20: 50 previously unused samples compiled with both compilers and compared against PB/Win 10 pixel by pixel. This release fixes the GRAPHIC and x64 pointer-width defects the batch exposed.
+
+* **GRAPHIC PRINT accepts numeric arguments.** `GRAPHIC PRINT` passed integer and float expressions through the string pointer conversion, which bitcast the value instead of formatting it; a LONG array element such as `Graphic Print D(i,j)` became an invalid pointer and crashed. Numeric values now go through the same number-to-string path as `STR$`. Gary Beene 1638 Sudoku is pixel-identical.
+* **BYREF calls pass UDT fields by address.** A nested field such as `wList(iCount).R` was copied to a temporary before a BYREF API call, so `GetWindowRect` filled the temporary and left every element at zero. `Expr::TypeMember` now takes the field address. Gary Beene 1654 WinSpy II restores its 183x439 window and real coordinates; the residual 5.913 % is desktop window enumeration order between runs.
+* **Graphic Set Size on a GRAPHIC control.** The control branch uses a client-size target and resizes the retained off-screen canvas; Gary Beene 1655 Word Cloud is pixel-identical.
+* **World-transform presentation.** A GRAPHIC control DC switched to `GM_ADVANCED` with a world transform made the presentation `BitBlt` fail and left the control blank. `pb_graphic_src_blit` now saves the transform, presents with identity, and restores it. Gary Beene 1078 World Transform draws the rotated sprite; the residual 36.557 % is the animation frame captured on each side.
+* **GRAPHIC WINDOW ownership and thread targets.** `Graphic Attach hWin, 0` now rebinds an existing GRAPHIC WINDOW backing DC and bitmap through `pb_graphic_attach_gw`; switching targets no longer caches or deletes a GRAPHIC WINDOW DC (`pb_graphic_release_current_dc`); `pb_gw_track_replace` updates the slot after `Graphic Set Bits`. Graphic target state is thread-local so a timer's attach/detach cannot clear another thread's target. The default Graphic text background is white and a GRAPHIC WINDOW starts with the COLOR_BTNFACE face; word wrap defaults to off and wraps whole words when enabled. Gary Beene 1120 Sprite 13 previously crashed at line 234; it now runs at about 24.98 fps on both sides, with a 16.879 % residual from sprite positions at grab time.
+* **64-bit handle variables in 32-bit source.** `is_win64_handle_var_name` now treats LONG variables whose names end in `START`, `BASE` or `OFFSET` as pointer-wide, so `BmpStart = StrPtr(s) + 8` is not truncated on x64. Same-length string assignment reuses an existing writable buffer (checked with `IsBadWritePtr`) so a `STRPTR` alias taken before the assignment stays live and `Bmp2 = Bmp` stops allocating every frame. `examples/batch495_test.bas` checks both.
+* **Other parser fixes.** `OPEN ... SHARED AS #n`, `?(args)` as the function form of the `?` MSGBOX shorthand, `SCREEN(...)` as a function, and `GRAPHIC(CLIP.X/Y)` clip extents.
+* **Batch 20 measurements.** Compile layer: PB64 x64 50/50, PB/Win 10 x64 50/50, PB64 i686 50/50. Run/semantic layer: 40 identical, 2 near (0.004 %, 0.155 %), 6 diff (1.78 % to 63.24 %), 2 without a window pair.
+* **What remains differs.** 002 and 013 are a tiny pixel residual and a desktop screen-capture timing difference; 020 Fire II depends on frame rate; 024 Icon Test uses a synthetic help.ico; 028 Maze uses `Randomize Timer`; 1078 and 1120 are grabbed at different animation frames; 1654 lists desktop windows in a different order; 014 Move to Recycle Bin has no window on either side; 036 is a zero-size screensaver dialog that neither harness can capture.
+* **Tests and regression.** `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 10/10, `cargo fmt --check` clean, `cargo clippy --all-targets -- -D warnings` clean. Full `--compile-all`: x64 571/0, i686 571/0; `--all-headless`: 409 compiled, 405 ran ok, 0 failed, 4 no-exe (known helper fixtures). No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.288 (2026-12-16)
 
 Compiler fixes from the batch 19 follow-up: narrower `FOR` loop variables and 0-based `ARRAY SCAN`.

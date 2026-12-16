@@ -9548,7 +9548,10 @@ impl Parser {
                 // `SCREEN = value` in a GUI sample assigns a user variable
                 // named SCREEN; only the two-argument console statement form
                 // belongs to this branch.
-                if name_upper == "SCREEN" && self.peek_at(1) != Some(&Token::Eq) {
+                if name_upper == "SCREEN"
+                    && self.peek_at(1) != Some(&Token::Eq)
+                    && self.peek_at(1) != Some(&Token::LParen)
+                {
                     self.advance();
                     if self.peek() == &Token::Eq {
                         self.advance();
@@ -19821,6 +19824,11 @@ impl Parser {
         let mut chr_wide = false;
         loop {
             match self.peek() {
+                Token::Shared => {
+                    // Legacy PB spelling: OPEN ... ACCESS READ WRITE SHARED AS #n
+                    self.advance();
+                    lock = 1;
+                }
                 Token::Identifier(w) if w.eq_ignore_ascii_case("ACCESS") => {
                     self.advance();
                     access = self.parse_open_access(line);
@@ -20808,6 +20816,15 @@ impl Parser {
             let code = self.parse_expression()?;
             return Ok(Expr::FunctionCall("__PBVARERROR".to_string(), vec![code]));
         }
+        // `?(args)` — function form of the `?` MSGBOX shorthand
+        // (msgbox.htm: lResult& = MSGBOX(...) / ?(...)).
+        if self.peek() == &Token::Question && self.peek_at(1) == Some(&Token::LParen) {
+            self.advance(); // ?
+            self.advance(); // (
+            let args = self.parse_arg_list()?;
+            self.expect(&Token::RParen)?;
+            return Ok(Expr::FunctionCall("MSGBOX".to_string(), args));
+        }
         // CB.MSG / CB.HNDL / CB.CTL / CB.CTLMSG / CB.WPARAM / CB.LPARAM
         if let Token::Identifier(w) = self.peek() {
             if w.to_uppercase() == "CB" && self.peek_at(1) == Some(&Token::Dot) {
@@ -21696,15 +21713,17 @@ impl Parser {
                     } else if name.eq_ignore_ascii_case("GRAPHIC")
                         && matches!(self.peek(), Token::Identifier(k)
                                     if k.eq_ignore_ascii_case("CLIENT")
-                                    || k.eq_ignore_ascii_case("CANVAS"))
+                                    || k.eq_ignore_ascii_case("CANVAS")
+                                    || k.eq_ignore_ascii_case("CLIP"))
                         && matches!(self.peek_at(1), Some(Token::Dot))
                         && matches!(self.peek_at(2), Some(Token::Identifier(k))
                                     if k.eq_ignore_ascii_case("X") || k.eq_ignore_ascii_case("Y"))
                         && matches!(self.peek_at(3), Some(Token::RParen))
                     {
-                        // GRAPHIC(CLIENT.X/Y) / GRAPHIC(CANVAS.X/Y) — client
-                        // and canvas extents (function form of GRAPHIC GET
-                        // CLIENT / CANVAS, gbSnippets 1540).
+                        // GRAPHIC(CLIENT.X/Y) / GRAPHIC(CANVAS.X/Y) /
+                        // GRAPHIC(CLIP.X/Y) — client, canvas and clip-area
+                        // extents (function forms of GRAPHIC GET CLIENT /
+                        // CANVAS / CLIP, gbSnippets 1540/1541).
                         let area = match self.peek() {
                             Token::Identifier(k) => k.to_uppercase(),
                             _ => "CLIENT".to_string(),

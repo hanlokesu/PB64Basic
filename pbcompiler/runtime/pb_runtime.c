@@ -8491,9 +8491,23 @@ int pb_mat_inv(char* dst, const char* src, int es, int is_float, int n) {
    data pointer.  Allocating without the header broke downstream BSTR readers
    (batch 259: MID$ statement crashed 0xC0000005 in the very next string
    concatenation after pb_mid_assign replaced the slot). */
+__declspec(dllimport) int __stdcall IsBadWritePtr(void* p, size_t n);
 void pb_str_assign_copy(char** slot, const char* src, unsigned len) {
     if (!slot) return;
+    if (src == *slot) return;                 /* self-assignment: no-op */
+    /* Same-length assignment into a writable buffer reuses it in place.
+       Besides avoiding a fresh multi-megabyte allocation on every loop
+       iteration (sprite demos do `Bmp2 = Bmp` at 25 fps), PBWin code may keep
+       a STRPTR into the old buffer across the assignment and expect it to stay
+       live.  String constants live in read-only memory, so test writability
+       before reusing. */
+    if (*slot && (unsigned)pb_str_len(*slot) == len && !IsBadWritePtr(*slot, len + 1)) {
+        if (src && len) memmove(*slot, src, len);
+        (*slot)[len] = 0;
+        return;
+    }
     char* buf = (char*)malloc(len + 5);   /* 4-byte length header + data + NUL */
+    if (!buf) return;
     *(unsigned*)buf = len;
     char* data = buf + 4;
     if (src && len) memcpy(data, src, len);
@@ -13682,9 +13696,9 @@ char* pb_pathscan(const char* director, const char* filespec, const char* pathsp
 
 
 static unsigned long g_gr_fore = 0;
-static unsigned long g_gr_back = 0;
-static void* g_gr_dc = 0;
-static void* g_gr_dc_win = 0;   /* set when g_gr_dc came from GetDC(control) */
+static unsigned long g_gr_back = 0x00FFFFFFu;
+static __declspec(thread) void* g_gr_dc = 0;
+static __declspec(thread) void* g_gr_dc_win = 0;   /* set when g_gr_dc came from GetDC(control) */
 /* GRAPHIC GET DC returns the bitmap target's memory DC.  PBWin keeps that DC
    usable after the program attaches another target: 0902 obtains hBMPDC from a
    50x50 eye bitmap, attaches a GRAPHIC control, and then passes hBMPDC to
@@ -13692,10 +13706,10 @@ static void* g_gr_dc_win = 0;   /* set when g_gr_dc came from GetDC(control) */
    the attach switch, so PlgBlt received a stale handle and the control stayed
    blank.  Retain exactly one bitmap DC until its bitmap is replaced, the
    graphic target is detached, or the bitmap is deleted. */
-static void* g_gr_bmp_dc = 0;
-static void* g_gr_bmp_dc_bmp = 0;
-static void* g_gr_bmp_dc_old = 0;
-static void* g_gr_bmp; /* tentative definition; initialised with the rest of the graphic state below */
+static __declspec(thread) void* g_gr_bmp_dc = 0;
+static __declspec(thread) void* g_gr_bmp_dc_bmp = 0;
+static __declspec(thread) void* g_gr_bmp_dc_old = 0;
+static __declspec(thread) void* g_gr_bmp; /* tentative definition; initialised with the rest of the graphic state below */
 static void pb_graphic_release_saved_bmp_dc(void) {
     if (!g_gr_bmp_dc) return;
     if (g_gr_bmp_dc_old) SelectObject(g_gr_bmp_dc, g_gr_bmp_dc_old);
@@ -13709,6 +13723,9 @@ static void pb_graphic_release_saved_bmp_dc(void) {
    DeleteObject(old) before selecting the replacement, so the delete failed
    (the old bitmap was still current) and the retained bitmap DC could keep a
    dangling bitmap pointer. */
+static int pb_gw_index_by_dc(void* dc, void* bmp);
+static void pb_gw_track_replace(void* dc, void* old_bmp, void* nb);
+static void pb_gw_touch(void);
 static void pb_graphic_replace_bitmap(void* nb) {
     if (!nb) return;
     if (g_gr_bmp_dc && g_gr_bmp_dc != g_gr_dc)
@@ -13718,19 +13735,21 @@ static void pb_graphic_replace_bitmap(void* nb) {
     else if (g_gr_bmp_dc) SelectObject(g_gr_bmp_dc, nb);
     g_gr_bmp = nb;
     if (g_gr_bmp_dc == g_gr_dc) g_gr_bmp_dc_bmp = nb;
+    pb_gw_track_replace(g_gr_dc, old, nb);
     if (old && old != nb) DeleteObject(old);
+    pb_gw_touch();
 }
 /* GRAPHIC ATTACH hDlg, id draws into an off-screen bitmap and then blits it
    into the control.  A STATIC/SS_OWNERDRAW control repaints its background on
    every WM_PAINT, so drawing directly on its DC (the pre-batch-397 path) was
    erased as soon as the dialog was shown: RULER/SINE/TEXT3D/TextAlign came up
    completely blank.  g_gr_ctl_* holds that buffer and WM_DRAWITEM blits it. */
-static void* g_gr_ctl_dc = 0;
-static void* g_gr_ctl_bmp = 0;
-static void* g_gr_ctl_hwnd = 0;
-static int   g_gr_ctl_w = 0, g_gr_ctl_h = 0;
-static float g_gr_clip_l = 0, g_gr_clip_t = 0, g_gr_clip_r = 0, g_gr_clip_b = 0;
-static int g_gr_clip_set = 0;
+static __declspec(thread) void* g_gr_ctl_dc = 0;
+static __declspec(thread) void* g_gr_ctl_bmp = 0;
+static __declspec(thread) void* g_gr_ctl_hwnd = 0;
+static __declspec(thread) int   g_gr_ctl_w = 0, g_gr_ctl_h = 0;
+static __declspec(thread) float g_gr_clip_l = 0, g_gr_clip_t = 0, g_gr_clip_r = 0, g_gr_clip_b = 0;
+static __declspec(thread) int g_gr_clip_set = 0;
 /* One off-screen buffer per graphic control.  Hitgame attaches GRAPHIC1,
    paints its green board, attaches GRAPHIC2, then returns to GRAPHIC1;
    a single global buffer discarded GRAPHIC1's pixels on every switch and
@@ -13824,6 +13843,32 @@ __declspec(dllimport) void* __stdcall CreateCompatibleDC(void* hdc);
 __declspec(dllimport) void* __stdcall CreateCompatibleBitmap(void* hdc, int cx, int cy);
 __declspec(dllimport) void* __stdcall SelectObject(void* hdc, void* obj);
 __declspec(dllimport) int __stdcall BitBlt(void* hdcDest, int xDest, int yDest, int w, int h, void* hdcSrc, int xSrc, int ySrc, unsigned long rop);
+__declspec(dllimport) int __stdcall GetGraphicsMode(void* hdc);
+__declspec(dllimport) int __stdcall SetGraphicsMode(void* hdc, int iMode);
+__declspec(dllimport) int __stdcall GetWorldTransform(void* hdc, void* lpxf);
+__declspec(dllimport) int __stdcall SetWorldTransform(void* hdc, const void* lpxf);
+typedef struct { float eM11, eM12, eM21, eM22, eDx, eDy; } PbXform;
+/* A GRAPHIC control's off-screen DC is also the user's drawing target.  The
+   sample may switch it to GM_ADVANCED and install a world transform
+   (SetGraphicsMode+SetWorldTransform) before BitBlt-ing a rotated bitmap;
+   a later presentation BitBlt sourced from that DC then fails and the
+   control shows blank (batch20 1078).  Present with an identity transform
+   and restore the user's transform immediately afterwards. */
+static void pb_graphic_src_blit(void* dst, int dx, int dy, int w, int h,
+                                void* src, int sx, int sy) {
+    int gm = GetGraphicsMode(src);
+    PbXform saved;
+    int restore = 0;
+    if (gm == 2 /* GM_ADVANCED */ && GetWorldTransform(src, &saved)) {
+        PbXform ident;
+        ident.eM11 = 1.0f; ident.eM12 = 0.0f;
+        ident.eM21 = 0.0f; ident.eM22 = 1.0f;
+        ident.eDx = 0.0f;  ident.eDy = 0.0f;
+        if (SetWorldTransform(src, &ident)) restore = 1;
+    }
+    BitBlt(dst, dx, dy, w, h, src, sx, sy, 0x00CC0020);
+    if (restore) SetWorldTransform(src, &saved);
+}
 __declspec(dllimport) void* __stdcall CreateSolidBrush(unsigned long color);
 __declspec(dllimport) int __stdcall FillRect(void* hdc, const void* lprc, void* hbr);
 __declspec(dllimport) unsigned long __stdcall GetSysColor(int nIndex);
@@ -13866,7 +13911,7 @@ static void pb_graphic_resize_ctl(PbGrCtlBuf* c, int nw, int nh) {
     int cw = c->w < nw ? c->w : nw;
     int ch = c->h < nh ? c->h : nh;
     if (cw > 0 && ch > 0 && c->dc)
-        BitBlt(ndc, 0, 0, cw, ch, c->dc, 0, 0, 0x00CC0020);
+        pb_graphic_src_blit(ndc, 0, 0, cw, ch, c->dc, 0, 0);
     /* Keep nbmp selected in ndc: the DC becomes the control's retained canvas.
        Restoring the original 1x1 default bitmap here leaves every later draw
        and WM_PAINT blit reading an empty surface (0943 white control, 1515
@@ -13964,8 +14009,9 @@ static PB_CTL_RET __stdcall pb_graphic_ctl_proc(void* h, unsigned int Msg,
                    canvas as the destination with a negative source origin
                    made GDI drop the copy, leaving 0363 blank even though
                    the retained canvas held the bitmap at (600,600). */
-                int bl = BitBlt(dc, 0, 0, vw, vh, c->dc,
-                       c->scroll_x, c->scroll_y, 0x00CC0020);
+                int bl = 1;
+                pb_graphic_src_blit(dc, 0, 0, vw, vh, c->dc,
+                       c->scroll_x, c->scroll_y);
                 (void)bl;
                 ReleaseDC(h, dc);
             }
@@ -13987,8 +14033,8 @@ static PB_CTL_RET __stdcall pb_graphic_ctl_proc(void* h, unsigned int Msg,
                 if (tw > 0) vw = tw;
                 if (th > 0) vh = th;
             }
-            BitBlt(dc, 0, 0, vw, vh, c->dc,
-                   c->scroll_x, c->scroll_y, 0x00CC0020);
+            pb_graphic_src_blit(dc, 0, 0, vw, vh, c->dc,
+                   c->scroll_x, c->scroll_y);
         }
         return 0;
     }
@@ -14019,7 +14065,7 @@ static void pb_gw_touch(void);   /* batch 180 - invalidate a graph window */
 static void* pb_pb_hwnd(void* hDlg, long long id);   /* defined with the CONTROL helpers below */
 __declspec(dllimport) int __stdcall GetClientRect(void*, void*);
 __declspec(dllimport) int __stdcall IsWindow(void* hWnd);
-static void* g_gr_bmp = 0;
+static __declspec(thread) void* g_gr_bmp = 0;
 /* GRAPHIC WIDTH/STYLE/SAVE (batch 54) */
 static int g_gr_width = 1;
 static int g_gr_style = 0;
@@ -14765,8 +14811,36 @@ __declspec(dllimport) int __stdcall IntersectClipRect(void* hdc, int l, int t, i
    the GRAPHIC WINDOW family further down this file. */
 static void* pb_gw_cur;
 int pb_graphic_set_size(int w, int h) {
-    if (!g_gr_dc || !g_gr_bmp) return 0;
+    if (!g_gr_dc || !g_gr_bmp) {
+        /* A GRAPHIC control keeps its bitmap in the control buffer, while
+           g_gr_bmp is 0 there.  Route it through the control-aware branch
+           below instead of rejecting SET SIZE outright. */
+        if (!g_gr_dc || !g_gr_ctl_hwnd) return 0;
+    }
     if (w <= 0 || h <= 0 || w > 100000 || h > 100000) return 0;
+    void* tgt = g_gr_dc_win ? g_gr_dc_win : pb_gw_cur;
+    if (tgt && g_gr_ctl_hwnd && tgt == g_gr_ctl_hwnd && pb_gr_ctl_find(tgt)) {
+        /* For a GRAPHIC control, SET SIZE's w/h is the CLIENT size (PBWin:
+           sample 1655 asks 500x500 and the control's outer box is 502x502
+           with a 2-px border).  The old code applied the standalone-window
+           caption frame (6x29) and left the control 496x473. */
+        pb_rect_t wr, cr;
+        int fx = 0, fy = 0;
+        wr.left = wr.top = wr.right = wr.bottom = 0;
+        cr.left = cr.top = cr.right = cr.bottom = 0;
+        if (GetWindowRect(tgt, &wr) && GetClientRect(tgt, &cr)) {
+            fx = (int)(wr.right - wr.left) - (int)cr.right;
+            fy = (int)(wr.bottom - wr.top) - (int)cr.bottom;
+            if (fx < 0) fx = 0;
+            if (fy < 0) fy = 0;
+        }
+        SetWindowPos(tgt, 0, 0, 0, w + fx, h + fy,
+                     0x0002u /* SWP_NOMOVE */ | 0x0004u /* SWP_NOZORDER */
+                     | 0x0010u /* SWP_NOACTIVATE */);
+        PbGrCtlBuf* ctl = pb_gr_ctl_find(tgt);
+        if (ctl && (ctl->w != w || ctl->h != h)) pb_graphic_resize_ctl(ctl, w, h);
+        return 1;
+    }
     unsigned char bi[40];
     for (int i = 0; i < 40; i++) bi[i] = 0;
     bi[0] = 40;
@@ -14840,7 +14914,7 @@ int pb_graphic_set_clip(float l, float t, float r, float b) {
     return 1;
 }
 static long g_gr_virtual_w = 0, g_gr_virtual_h = 0;
-static long g_gr_wordwrap = 1; /* GRAPHIC SET/GET WORDWRAP state (batch 65) */
+static long g_gr_wordwrap = 0; /* GRAPHIC SET/GET WORDWRAP state (default off, CHW) */
 /* PBWin implements GRAPHIC SET VIRTUAL with three child windows inside the
    graphic control (probe 0364): horizontal SCROLLBAR style 0x50000004,
    vertical SCROLLBAR style 0x50000005 and a 0x50000000 corner STATIC.  They
@@ -15677,10 +15751,60 @@ static int pb_graphic_print_len(const char* s, int len) {
     if (g_gr_font) SelectObject(g_gr_dc, g_gr_font);
     pb_pt pt; pt.x = 0; pt.y = 0;
     GetCurrentPositionEx(g_gr_dc, (void*)&pt);
-    int ok = TextOutA(g_gr_dc, pt.x, pt.y, s, len);
-    int w = pb_graphic_text_width(s, len);
-    if (len > 0 && w > 0) MoveToEx(g_gr_dc, pt.x + w, pt.y, 0);
-    return ok ? 1 : 0;
+    if (len <= 0) return 1;
+
+    /* GRAPHIC SET WORDWRAP: PBWin wraps complete words that do not fit in
+       the clip area onto the first column of the next row.  Disabled mode
+       simply clips at the drawing surface, as before. */
+    float clip_w = 0.0f, clip_h = 0.0f;
+    int wrap_w = 0;
+    if (g_gr_wordwrap && pb_graphic_get_clip(&clip_w, &clip_h) && clip_w > 0.0f)
+        wrap_w = (int)clip_w;
+    if (wrap_w <= 0 || pt.x + pb_graphic_text_width(s, len) <= wrap_w) {
+        int ok = TextOutA(g_gr_dc, pt.x, pt.y, s, len);
+        int w = pb_graphic_text_width(s, len);
+        if (w > 0) MoveToEx(g_gr_dc, pt.x + w, pt.y, 0);
+        return ok ? 1 : 0;
+    }
+
+    int cw_cell = 8, ch_cell = 16;
+    pb_graphic_cell_metrics(&cw_cell, &ch_cell);
+    if (ch_cell <= 0) ch_cell = 16;
+    int x = pt.x, y = pt.y;
+    int space_w = pb_graphic_text_width(" ", 1);
+    int i = 0;
+    while (i < len) {
+        while (i < len && s[i] == ' ') i++;
+        if (i >= len) break;
+        int wstart = i;
+        while (i < len && s[i] != ' ') i++;
+        int wend = i;
+        int ww = pb_graphic_text_width(s + wstart, wend - wstart);
+        if (x > 0 && x + ww > wrap_w) {
+            y += ch_cell;
+            x = 0;
+        }
+        TextOutA(g_gr_dc, x, y, s + wstart, wend - wstart);
+        x += ww;
+        if (i < len) {
+            /* Keep the separating space only when the next word also fits;
+               a space that would itself wrap is dropped like PBWin. */
+            int j = i;
+            while (j < len && s[j] == ' ') j++;
+            if (j < len) {
+                int nstart = j, nend = j;
+                while (nend < len && s[nend] != ' ') nend++;
+                int nw = pb_graphic_text_width(s + nstart, nend - nstart);
+                if (x + space_w + nw <= wrap_w) {
+                    TextOutA(g_gr_dc, x, y, " ", 1);
+                    x += space_w;
+                }
+            }
+            i = j;
+        }
+    }
+    MoveToEx(g_gr_dc, x, y, 0);
+    return 1;
 }
 
 int pb_graphic_print_str(const char* s) {
@@ -15996,6 +16120,15 @@ int pb_graphic_paint(int x, int y, int fillcolor, int border, int fillstyle) {
    control itself goes away or a different control is attached. */
 static void pb_graphic_release_current_dc(void) {
     if (!g_gr_dc) return;
+    if (pb_gw_index_by_dc(g_gr_dc, g_gr_bmp) >= 0) {
+        /* A GRAPHIC WINDOW owns its DC and backing bitmap (pb_gw_dc /
+           pb_gw_bmp).  Switching to a memory bitmap must merely deselect the
+           window target, never cache or delete its DC: the window is still
+           alive and later `GRAPHIC ATTACH hWin, 0` needs it intact. */
+        g_gr_dc = 0;
+        g_gr_dc_win = 0;
+        return;
+    }
     if (g_gr_dc == g_gr_ctl_dc) {
         g_gr_dc = 0;
         g_gr_dc_win = 0;
@@ -16120,6 +16253,7 @@ static void pb_graphic_release_dc(void) {
     return;
 }
 
+static int pb_graphic_attach_gw(void* h);   /* defined with the GRAPHIC WINDOW family below */
 int pb_graphic_attach_ctl(void* hDlg, long long id, long long redraw) {
     void* h;
     /* `GRAPHIC ATTACH hDlg, 0` selects the dialog/window itself, not the
@@ -16131,6 +16265,12 @@ int pb_graphic_attach_ctl(void* hDlg, long long id, long long redraw) {
        one-operand control form) or a memory bitmap. */
     if (id == 0) {
         if (!hDlg) return 0;
+        /* GRAPHIC ATTACH hWin, 0 where hWin came from GRAPHIC WINDOW: bind to
+           that window's own backing DC/bitmap.  Treating it as a control made
+           a NEW control buffer with g_gr_bmp=0, so GRAPHIC GET BITS returned
+           an empty string and the sprite thread crashed reading it
+           (batch20 1120). */
+        if (pb_graphic_attach_gw(hDlg)) return 1;
         if (IsWindow(hDlg)) h = hDlg;
         else return pb_graphic_attach((long long)(intptr_t)hDlg);
     } else {
@@ -16270,7 +16410,7 @@ static void pb_graphic_present_ctl(void) {
     if (g_gr_ctl_redraw) return;   /* GRAPHIC ATTACH ..., REDRAW */
     void* dc = GetDC(g_gr_ctl_hwnd);
     if (dc) {
-        BitBlt(dc, 0, 0, g_gr_ctl_w, g_gr_ctl_h, g_gr_ctl_dc, 0, 0, 0x00CC0020);
+        pb_graphic_src_blit(dc, 0, 0, g_gr_ctl_w, g_gr_ctl_h, g_gr_ctl_dc, 0, 0);
         ReleaseDC(g_gr_ctl_hwnd, dc);
     }
 }
@@ -20881,8 +21021,8 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
             PbGrCtlBuf* gc = pb_gr_ctl_find(g_gr_ctl_hwnd);
             int sx = gc ? gc->scroll_x : 0;
             int sy = gc ? gc->scroll_y : 0;
-            BitBlt(di->hDC, 0, 0, g_gr_ctl_w, g_gr_ctl_h, g_gr_ctl_dc,
-                   -sx, -sy, 0x00CC0020 /* SRCCOPY */);
+            pb_graphic_src_blit(di->hDC, 0, 0, g_gr_ctl_w, g_gr_ctl_h, g_gr_ctl_dc,
+                   -sx, -sy);
             return 1;
         }
         /* Not a GRAPHIC control: an owner-drawn LISTBOX/COMBOBOX item must
@@ -21720,9 +21860,49 @@ static void pb_gw_rect(void* buf, int* x, int* y, int* w, int* h) {
     *x = l; *y = t; *w = r - l; *h = bo - t;
 }
 
+static int pb_gw_index_by_dc(void* dc, void* bmp) {
+    for (int i = 0; i < PB_GW_SLOTS; i++) {
+        if ((dc && pb_gw_dc[i] == dc) || (bmp && pb_gw_bmp[i] == bmp)) return i;
+    }
+    return -1;
+}
+
+/* GRAPHIC SET BITS / SET SIZE replace the bitmap selected into the target
+   DC.  When that target is a GRAPHIC WINDOW, keep its slot pointing at the
+   new bitmap so the next GRAPHIC ATTACH / WM_PAINT does not use the deleted
+   old handle. */
+static void pb_gw_track_replace(void* dc, void* old_bmp, void* nb) {
+    int i = pb_gw_index_by_dc(dc, old_bmp);
+    if (i >= 0) pb_gw_bmp[i] = nb;
+}
+
 static int pb_gw_find(void* h) {
     for (int i = 0; i < PB_GW_SLOTS; i++) if (pb_gw_win[i] == h) return i;
     return -1;
+}
+
+/* Re-select an existing GRAPHIC WINDOW created by GRAPHIC WINDOW NEW.  The
+   sample code re-attaches its window inside timers/threads; the window keeps
+   its own memory DC and DIB, so only the global graphic-target pointers need
+   to point back at them. */
+static int pb_graphic_attach_gw(void* h) {
+    int i = pb_gw_find(h);
+    if (i < 0 || !pb_gw_dc[i]) return 0;
+    if (g_gr_dc != pb_gw_dc[i]) pb_graphic_release_current_dc();
+    g_gr_ctl_hwnd = 0;
+    g_gr_ctl_dc = 0;
+    g_gr_ctl_bmp = 0;
+    g_gr_ctl_w = g_gr_ctl_h = 0;
+    g_gr_ctl_redraw = 0;
+    g_gr_virtual_w = g_gr_virtual_h = 0;
+    g_gr_bmp = pb_gw_bmp[i];
+    g_gr_dc = pb_gw_dc[i];
+    g_gr_dc_win = 0;
+    pb_gw_cur = h;
+    if (!g_gr_font) g_gr_font = GetStockObject(12); /* SYSTEM_FONT */
+    if (g_gr_font) SelectObject(g_gr_dc, g_gr_font);
+    g_gr_page_x = 1.0; g_gr_page_y = 1.0;
+    return 1;
 }
 
 static void pb_gw_free_slot(int i) {
@@ -21792,7 +21972,7 @@ static int pb_gw_alloc(int i) {
     fr[10] = (unsigned char)((w >> 16) & 255); fr[11] = (unsigned char)((w >> 24) & 255);
     fr[12] = (unsigned char)(h & 255);        fr[13] = (unsigned char)((h >> 8) & 255);
     fr[14] = (unsigned char)((h >> 16) & 255); fr[15] = (unsigned char)((h >> 24) & 255);
-    void* br = CreateSolidBrush(0x00FFFFFFu);
+    void* br = CreateSolidBrush((unsigned long)GetSysColor(15 /* COLOR_BTNFACE */));
     if (br) { FillRect(dc, (const void*)fr, br); DeleteObject(br); }
     pb_gw_dc[i] = dc;
     pb_gw_bmp[i] = bmp;
@@ -23213,8 +23393,8 @@ int pb_graphic_redraw(void) {
            it would make the STATIC paint its background over the drawing. */
         void* dc = GetDC(g_gr_ctl_hwnd);
         if (dc) {
-            BitBlt(dc, 0, 0, g_gr_ctl_w, g_gr_ctl_h, g_gr_ctl_dc,
-                   0, 0, 0x00CC0020 /* SRCCOPY */);
+            pb_graphic_src_blit(dc, 0, 0, g_gr_ctl_w, g_gr_ctl_h, g_gr_ctl_dc,
+                   0, 0);
             ReleaseDC(g_gr_ctl_hwnd, dc);
         }
         return 1;
