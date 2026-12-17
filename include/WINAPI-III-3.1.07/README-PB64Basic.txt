@@ -30,8 +30,9 @@ directly (#INCLUDE) or through the include path.  PB64Basic keeps this
 folder as its own include root and never copies it into a PowerBASIC folder.
 
 Do not edit files in this folder.  If PB64Basic needs a correction or an
-addition, it belongs in a separate PB64Basic overlay include folder (or is
-sent to the author), never in this unmodified copy.
+addition, it belongs in the separate PB64Basic overlay include folder
+(include\PB64Basic\, which carries WinExtra.inc) or is sent to the author,
+never in this unmodified copy.
 
 PB64Basic setup offers this folder as one of the numbered choices for the
 default include folder (PB64Basic.ini IncludeDir=).

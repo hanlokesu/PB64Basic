@@ -170,8 +170,11 @@ function Write-PB64BasicIni {
         '; IncludeDir: default #INCLUDE search folder for PB64Basic builds.',
         '; Command-line --include-dir / /I folders are searched first.',
         '; Empty IncludeDir = no default folder was configured (setup choice 0).',
+        '; include\PB64Basic (relative to this file) is the PB64Basic overlay',
+        '; folder and carries WinExtra.inc; it is searched after the main headers.',
         '[Include]',
-        ('IncludeDir=' + $IncludeDir)
+        ('IncludeDir=' + $IncludeDir),
+        'IncludeDir=include\PB64Basic'
     )
     $text = ($lines -join "`r`n") + "`r`n"
     [System.IO.File]::WriteAllText($ini, $text, (New-Object System.Text.UTF8Encoding($false)))
@@ -983,10 +986,11 @@ if ($pbInc) {
         if ($pbInc.Product -ne 'Custom') { Write-Hint 'Use these headers only from your licensed PowerBASIC installation.' }
     }
     Write-Ok "Default include folder saved to $pbIniPath"
-    Write-Hint 'PB64Basic.exe reads IncludeDir from PB64Basic.ini on every build; --include-dir / /I on the command line is still searched first.'
+    Write-Hint 'PB64Basic.exe reads IncludeDir entries from PB64Basic.ini on every build; include\PB64Basic (WinExtra.inc) is searched after the main headers; --include-dir / /I on the command line is still searched first.'
 } else {
-    Write-Warn 'No default include folder selected (IncludeDir is empty in PB64Basic.ini).'
+    Write-Warn 'No default Windows API include folder selected (WinAPI IncludeDir is empty in PB64Basic.ini).'
     Write-Hint 'Examples that call the Windows API will not compile until an include folder is chosen.'
+    Write-Hint 'PB64Basic''s own overlay include\PB64Basic (WinExtra.inc) is still available.'
     Write-Hint 'Re-run setup.bat and pick a folder, or run with -IncludeDir <path>.'
 }
 

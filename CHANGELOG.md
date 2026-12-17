@@ -5,6 +5,16 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.292 (2026-12-17)
+
+PB64Basic overlay include folder for missing Windows constants (GitHub Discussion #13, reported by Erol-2022).
+
+* **WinExtra.inc overlay.** New `include\PB64Basic\WinExtra.inc`, kept outside Jose Roca's unmodified header folder, provides `%MF_UNCHECKED = &H00000000` (absent from the 3.1.07 headers) and `%TPM_RIGHTBUTTON = &H0002` (defined only in DDT.inc; the WinUser.inc lines are malformed). `#INCLUDE ONCE "WinExtra.inc"` works when the overlay folder is on the include path.
+* **Portable setup integration.** `setup.ps1` appends `IncludeDir=include\PB64Basic` after the chosen Windows API include folder in `PB64Basic.ini`, so the compiler searches the overlay after the main headers, including when setup choice 0 leaves the main IncludeDir empty. `setup.bat` skips the overlay entry when copying IncludeDir into `JKIDE.ini` as `Pb64Inc`.
+* **Packaging and docs.** `README-PB64Basic.txt` points to the overlay folder; `verify_release_zip.py` requires `include/PB64Basic/WinExtra.inc` in the release ZIP (46 checks). Corrected control-character typos in the v0.2.291 CHANGELOG/README note (`examples/batch032_test`, `batch316_mat_test`).
+* **Tests.** `examples/batch498_test.bas` verifies both equate values and the include guard. x64 and i686 probes compile and run exit 0 with `#INCLUDE ONCE "WinExtra.inc"`; a relative `PB64Basic.ini` IncludeDir resolves the overlay with an empty main IncludeDir and with a main-plus-overlay pair. No statement coverage change (952 rows, 918 implemented).
+
+
 ### v0.2.291 (2026-12-17)
 
 Gary Beene corpus batch 21 finalization: 50 previously unused samples compiled and compared against PB/Win 10. 48 of 49 screenshot pairs are pixel-identical; 2 environment differences are documented with evidence (1 live HTTP Date header, 1 no print spooler), and 0 remain unexplained.
@@ -14,7 +24,7 @@ Gary Beene corpus batch 21 finalization: 50 previously unused samples compiled a
 * **Graphic Get DC survives resize.** Resizing now reuses the existing DC and swaps the backing bitmap (copying old pixels first), so an HDC saved before `DIALOG SHOW` stays valid. Sample 1626 screen magnifier works.
 * **%MIX_* ROP3 and STRETCH PAGE.** Added the 16 PB/Win `%MIX_*` built-in equates and `pb_mix_rop3` mapping for GRAPHIC/XPRINT stretch and XPRINT COPY; `GRAPHIC STRETCH PAGE` presents the updated control. Samples 1056 and 1063 are identical.
 * **Column-major 2D arrays.** All ordinary and `AT` multi-dimensional arrays now store the first subscript fastest; dynamic descriptors compute strides from earlier live dimensions, and ARRAY ASSIGN flat ordinals map directly to slots. Sample 1225 texture mapping is pixel-identical.
-* **MAT algebra uses column-major storage.** IDN, TRN, * and INV in pb_mat_identity, pb_mat_trn, pb_mat_mul and pb_mat_inv now index as row + col*rows, and MAT multiplication reads the source column count dynamically. xamples/batch032_test and atch316_mat_test pass again.
+* **MAT algebra uses column-major storage.** IDN, TRN, * and INV in pb_mat_identity, pb_mat_trn, pb_mat_mul and pb_mat_inv now index as row + col*rows, and MAT multiplication reads the source column count dynamically. examples/batch032_test and batch316_mat_test pass again.
 * **XPRINT COPY forms and bare XPRINT.** Parser accepts the three official COPY layouts (plus optional style), codegen routes them to `pb_xprint_copy_bmp`, and a bare XPRINT emits `pb_xprint_newline`.
 * **CODEPTR end labels.** A bare label immediately after a `!db` data table is registered as base+length, so `CODEPTR(end)-CODEPTR(start)` returns the table size.
 * **Default Win32 import libraries.** New links include wininet, wsock32, netapi32, setupapi, iphlpapi, secur32, crypt32 and mapi32, covering the system DLLs recognized by `is_win32_stdcall_dll`.

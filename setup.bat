@@ -374,9 +374,11 @@ if not defined PB64_PORT_TOOL if exist "%~dp0tools\pbabi64.py" set "PB64_PORT_TO
 if not defined PB64 echo [WARN] Pb64Exe was not found - JKIDE.ini Pb64Exe will be empty.
 rem Carry the include folder chosen in STEP 5 (PB64Basic.ini IncludeDir) into
 rem JKIDE.ini as Pb64Inc, so JK-IDE PB64Basic builds use the same headers.
+rem Skip the relative overlay line (include\PB64Basic, WinExtra.inc): the
+rem compiler reads PB64Basic.ini itself, and Pb64Inc must stay the main headers.
 set "PB64_INC_DIR="
 if exist "%PB64_REPO%\PB64Basic.ini" for /f "usebackq tokens=1,* delims==" %%A in ("%PB64_REPO%\PB64Basic.ini") do (
-    if /i "%%A"=="IncludeDir" if not "%%B"=="" set "PB64_INC_DIR=%%B"
+    if /i "%%A"=="IncludeDir" if not "%%B"=="" if /i not "%%B"=="include\PB64Basic" if not defined PB64_INC_DIR set "PB64_INC_DIR=%%B"
 )
 > "%JKIDE_DIR%\JKIDE.ini" (
     echo [Compilers]
