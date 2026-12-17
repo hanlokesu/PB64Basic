@@ -6266,6 +6266,15 @@ impl Parser {
                         let mut args = vec![self.parse_expression()?];
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -6420,6 +6429,15 @@ impl Parser {
                         let mut args = vec![self.parse_expression()?];
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -7151,6 +7169,15 @@ impl Parser {
                         }
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -7455,6 +7482,15 @@ impl Parser {
                         args.push(self.parse_expression()?);
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -7494,6 +7530,15 @@ impl Parser {
                         }
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -7526,6 +7571,15 @@ impl Parser {
                         self.expect(&Token::RParen)?;
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -7586,6 +7640,15 @@ impl Parser {
                         args.push(Expr::IntegerLit(flags as i64));
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -7672,6 +7735,15 @@ impl Parser {
                         }
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -7814,6 +7886,15 @@ impl Parser {
                         }
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -8043,6 +8124,18 @@ impl Parser {
                 // XPRINT (batch 68): host-based printer GDI operations
                 if name_upper == "XPRINT" {
                     self.advance(); // consume XPRINT
+                                    // batch 21: bare `XPRINT` (no arguments) moves POS to the
+                                    // left margin of the next line (see XPRINT PRINT help).
+                    if matches!(self.peek(), Token::Eol | Token::Eof | Token::Colon) {
+                        if self.peek() != &Token::Colon {
+                            self.consume_to_eol();
+                        }
+                        return Ok(Statement::Call(CallStmt {
+                            name: "XPRINT_NEWLINE".to_string(),
+                            args: vec![],
+                            line,
+                        }));
+                    }
                     let xop = self.peek_plain_upper();
                     if xop == "ATTACH" {
                         // XPRINT ATTACH {DEFAULT | PrinterName$} [, JobName$]
@@ -8099,6 +8192,15 @@ impl Parser {
                         let mut args = self.parse_xprint_pt()?;
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -8316,17 +8418,80 @@ impl Parser {
                     }
                     if xop == "COPY" {
                         self.advance();
-                        let mut args = vec![];
-                        for i in 0..6 {
-                            args.push(self.parse_expression()?);
-                            if i < 5 {
+                        // batch 21: three official forms (PB/Win help):
+                        //   XPRINT COPY hbmp&, id& [, style&]
+                        //   XPRINT COPY hbmp&, id& TO (x!, y!) [, style&]
+                        //   XPRINT COPY hbmp&, id&, (x1!,y1!)-(x2!,y2!) TO (x!,y!) [, style&]
+                        // Normalised to: hbmp, id, style, flags, dx, dy, sx1, sy1, sx2, sy2
+                        // flags: bit 0 = destination x/y present, bit 1 = source rect present.
+                        let hbmp = self.parse_expression()?;
+                        self.expect(&Token::Comma)?;
+                        let id = self.parse_expression()?;
+                        let mut style = Expr::IntegerLit(0);
+                        let mut flags: i64 = 0;
+                        let mut dx = Expr::IntegerLit(0);
+                        let mut dy = Expr::IntegerLit(0);
+                        let mut sx1 = Expr::IntegerLit(0);
+                        let mut sy1 = Expr::IntegerLit(0);
+                        let mut sx2 = Expr::IntegerLit(0);
+                        let mut sy2 = Expr::IntegerLit(0);
+                        if self.peek() == &Token::Comma {
+                            self.advance();
+                            if self.peek() == &Token::LParen {
+                                self.expect(&Token::LParen)?;
+                                sx1 = self.parse_expression()?;
                                 self.expect(&Token::Comma)?;
+                                sy1 = self.parse_expression()?;
+                                self.expect(&Token::RParen)?;
+                                self.expect(&Token::Minus)?;
+                                self.expect(&Token::LParen)?;
+                                sx2 = self.parse_expression()?;
+                                self.expect(&Token::Comma)?;
+                                sy2 = self.parse_expression()?;
+                                self.expect(&Token::RParen)?;
+                                flags |= 2;
+                                self.expect(&Token::To)?;
+                                self.expect(&Token::LParen)?;
+                                dx = self.parse_expression()?;
+                                self.expect(&Token::Comma)?;
+                                dy = self.parse_expression()?;
+                                self.expect(&Token::RParen)?;
+                                flags |= 1;
+                                if self.peek() == &Token::Comma {
+                                    self.advance();
+                                    style = self.parse_expression()?;
+                                }
+                            } else {
+                                style = self.parse_expression()?;
+                            }
+                        } else if self.peek_plain_upper() == "TO" {
+                            self.advance();
+                            self.expect(&Token::LParen)?;
+                            dx = self.parse_expression()?;
+                            self.expect(&Token::Comma)?;
+                            dy = self.parse_expression()?;
+                            self.expect(&Token::RParen)?;
+                            flags |= 1;
+                            if self.peek() == &Token::Comma {
+                                self.advance();
+                                style = self.parse_expression()?;
                             }
                         }
                         self.consume_to_eol();
                         return Ok(Statement::Call(CallStmt {
                             name: "XPRINT_COPY".to_string(),
-                            args,
+                            args: vec![
+                                hbmp,
+                                id,
+                                style,
+                                Expr::IntegerLit(flags),
+                                dx,
+                                dy,
+                                sx1,
+                                sy1,
+                                sx2,
+                                sy2,
+                            ],
                             line,
                         }));
                     }
@@ -8370,6 +8535,15 @@ impl Parser {
                         let mut args = self.parse_xprint_pt()?;
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -8386,6 +8560,15 @@ impl Parser {
                         let mut args = self.parse_xprint_pt()?;
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -8402,6 +8585,15 @@ impl Parser {
                         let mut args = self.parse_xprint_pt()?;
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -8462,6 +8654,15 @@ impl Parser {
                         let mut args = self.parse_xprint_pt()?;
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -8477,6 +8678,15 @@ impl Parser {
                         let mut args = self.parse_xprint_pt()?;
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -9216,6 +9426,15 @@ impl Parser {
                         }
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -9437,6 +9656,15 @@ impl Parser {
                         args.push(self.parse_expression()?);
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                     }
@@ -9757,6 +9985,15 @@ impl Parser {
                                                                        // optional comma-separated args (points, style, charset, pitch, escapement)
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         // TO fhndl (TO is a reserved-word token, not an Identifier)
@@ -9804,6 +10041,15 @@ impl Parser {
                         let mut args = vec![self.parse_expression()?]; // nWidth
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         // has_to travels as an explicit argument.  Deriving the
@@ -10395,6 +10641,15 @@ impl Parser {
                         args.push(self.parse_expression()?);
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                     }
@@ -10446,6 +10701,15 @@ impl Parser {
                         let mut args = vec![self.parse_expression()?];
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         self.consume_to_eol();
@@ -15586,6 +15850,15 @@ impl Parser {
                         args.push(self.parse_expression()?);
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                     }
@@ -16259,6 +16532,15 @@ impl Parser {
                         // Remaining comma-separated operands
                         while self.peek() == &Token::Comma {
                             self.advance();
+                            if matches!(
+                                self.peek(),
+                                Token::Comma | Token::Eol | Token::Colon | Token::Eof
+                            ) {
+                                // batch 21: omitted optional argument (e.g.
+                                // `XPRINT BOX (..)-(..),,%Black`).
+                                args.push(Expr::IntegerLit(0));
+                                continue;
+                            }
                             args.push(self.parse_expression()?);
                         }
                         let n_before_at = args.len();

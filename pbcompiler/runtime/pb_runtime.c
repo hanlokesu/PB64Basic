@@ -8425,39 +8425,44 @@ void pb_mat_scale(char* dst, int es, int is_float, long long total, double s, co
     for (long long i = 0; i < total; i++) pb_mat_write(dst, es, is_float, i, s * pb_mat_read(a, es, is_float, i));
 }
 
-/* MAT a() = IDN ? 2-D square identity (rows == cols) */
+/* MAT a() = IDN ? 2-D square identity (rows == cols)
+   PB arrays are column-major: element (row, col) is at row + col * rows. */
 void pb_mat_identity(char* dst, int es, int is_float, int rows, int cols) {
     for (int i = 0; i < rows; i++)
         for (int j = 0; j < cols; j++)
-            pb_mat_write(dst, es, is_float, (long long)i * cols + j, i == j ? 1.0 : 0.0);
+            pb_mat_write(dst, es, is_float, (long long)i + (long long)j * rows, i == j ? 1.0 : 0.0);
 }
 
-/* MAT a() = TRN(b()) ? dst(rows x cols) = src(cols x rows); dst dims must be swapped */
+/* MAT a() = TRN(b()) ? dst(rows x cols) = src(cols x rows); dst dims must be swapped.
+   src element (i,j) is at i + j*src_rows; dst element (j,i) is at j + i*src_cols. */
 void pb_mat_trn(char* dst, const char* src, int es, int is_float, int src_rows, int src_cols) {
     for (int i = 0; i < src_rows; i++)
         for (int j = 0; j < src_cols; j++)
-            pb_mat_write(dst, es, is_float, (long long)j * src_rows + i, pb_mat_read(src, es, is_float, (long long)i * src_cols + j));
+            pb_mat_write(dst, es, is_float, (long long)j + (long long)i * src_cols,
+                         pb_mat_read(src, es, is_float, (long long)i + (long long)j * src_rows));
 }
 
-/* MAT a() = b() * c() ? 2-D multiply: dst(l x n) = a(l x m) * b(m x n) */
+/* MAT a() = b() * c() ? 2-D multiply: dst(l x n) = a(l x m) * b(m x n)
+   Column-major storage throughout: (row, col) lives at row + col * row_count. */
 void pb_mat_mul(char* dst, const char* a, const char* b, int es, int is_float, int l, int m, int n) {
     for (int i = 0; i < l; i++) {
         for (int j = 0; j < n; j++) {
             double acc = 0.0;
             for (int k = 0; k < m; k++)
-                acc += pb_mat_read(a, es, is_float, (long long)i * m + k) * pb_mat_read(b, es, is_float, (long long)k * n + j);
-            pb_mat_write(dst, es, is_float, (long long)i * n + j, acc);
+                acc += pb_mat_read(a, es, is_float, (long long)i + (long long)k * l)
+                     * pb_mat_read(b, es, is_float, (long long)k + (long long)j * m);
+            pb_mat_write(dst, es, is_float, (long long)i + (long long)j * l, acc);
         }
     }
 }
 
 /* MAT a() = INV(b()) ? 2-D square inverse via Gauss-Jordan on the augmented
-   matrix [A | I]. Returns 0 on success, -1 if singular. */
+   matrix [A | I]. Returns 0 on success, -1 if singular. PB arrays are column-major. */
 int pb_mat_inv(char* dst, const char* src, int es, int is_float, int n) {
     if (n <= 0) return -1;
     double* aug = (double*)malloc((size_t)n * n * 2 * sizeof(double));
     for (int i = 0; i < n; i++) {
-        for (int j = 0; j < n; j++) aug[(size_t)i * n * 2 + j] = pb_mat_read(src, es, is_float, (long long)i * n + j);
+        for (int j = 0; j < n; j++) aug[(size_t)i * n * 2 + j] = pb_mat_read(src, es, is_float, (long long)i + (long long)j * n);
         for (int j = 0; j < n; j++) aug[(size_t)i * n * 2 + n + j] = (i == j) ? 1.0 : 0.0;
     }
     int singular = 0;
@@ -8483,7 +8488,7 @@ int pb_mat_inv(char* dst, const char* src, int es, int is_float, int n) {
     }
     for (int i = 0; i < n; i++)
         for (int j = 0; j < n; j++)
-            pb_mat_write(dst, es, is_float, (long long)i * n + j, aug[(size_t)i * n * 2 + n + j]);
+            pb_mat_write(dst, es, is_float, (long long)i + (long long)j * n, aug[(size_t)i * n * 2 + n + j]);
     free(aug);
     return singular ? -1 : 0;
 }
@@ -13922,16 +13927,20 @@ static void pb_graphic_resize_ctl(PbGrCtlBuf* c, int nw, int nh) {
     if (nw == c->w && nh == c->h) return;
     void* sdc = GetDC(0);
     if (!sdc) return;
-    void* ndc = CreateCompatibleDC(sdc);
     void* nbmp = CreateCompatibleBitmap(sdc, nw, nh);
     ReleaseDC(0, sdc);
-    if (!ndc || !nbmp) {
-        if (ndc) DeleteDC(ndc);
-        if (nbmp) DeleteObject(nbmp);
-        return;
-    }
-    void* oldb = SelectObject(ndc, nbmp);
-    (void)oldb;
+    if (!nbmp) return;
+    /* Reuse the control's existing DC and swap its bitmap instead of
+       deleting/recreating the DC.  PBWin keeps a DC returned by
+       GRAPHIC GET DC valid across CONTROL SET SIZE (1626 calls
+       GRAPHIC GET DC before DIALOG SHOW, then StretchBlt's the screen into
+       that saved handle from WM_TIMER after WM_SIZE resized the control).
+       Deleting c->dc here left the program's saved HDC dangling and the
+       whole magnifier client stayed blank. */
+    void* tdc = CreateCompatibleDC(c->dc ? c->dc : 0);
+    if (!tdc) { DeleteObject(nbmp); return; }
+    void* oldsel = SelectObject(tdc, nbmp);
+    (void)oldsel;
     unsigned char rc[16];
     for (int i = 0; i < 16; i++) rc[i] = 0;
     rc[8]  = (unsigned char)(nw & 255);         rc[9]  = (unsigned char)((nw >> 8) & 255);
@@ -13947,27 +13956,31 @@ static void pb_graphic_resize_ctl(PbGrCtlBuf* c, int nw, int nh) {
     if (g_gr_ctl_hwnd == c->hwnd && (int)g_gr_back != -2 && (int)g_gr_back != -1)
         fill = (unsigned long)g_gr_back;
     void* br = CreateSolidBrush(fill);
-    if (br) { FillRect(ndc, (const void*)rc, br); DeleteObject(br); }
+    if (br) { FillRect(tdc, (const void*)rc, br); DeleteObject(br); }
     int cw = c->w < nw ? c->w : nw;
     int ch = c->h < nh ? c->h : nh;
     if (cw > 0 && ch > 0 && c->dc)
-        pb_graphic_src_blit(ndc, 0, 0, cw, ch, c->dc, 0, 0);
-    /* Keep nbmp selected in ndc: the DC becomes the control's retained canvas.
-       Restoring the original 1x1 default bitmap here leaves every later draw
-       and WM_PAINT blit reading an empty surface (0943 white control, 1515
-       missing text). */
+        pb_graphic_src_blit(tdc, 0, 0, cw, ch, c->dc, 0, 0);
+    if (c->dc) {
+        if (oldsel && oldsel != nbmp) SelectObject(tdc, oldsel);
+        DeleteDC(tdc);
+        void* prev = SelectObject(c->dc, nbmp);
+        if (prev && prev != nbmp) DeleteObject(prev);
+        c->bmp = nbmp;
+    } else {
+        /* No prior DC: keep nbmp selected in the new DC so later draws and
+           WM_PAINT blits read the retained surface (0943/1515). */
+        c->dc = tdc;
+        c->bmp = nbmp;
+    }
     if (g_gr_ctl_hwnd == c->hwnd) {
-        g_gr_dc = ndc;
+        g_gr_dc = c->dc;
         g_gr_dc_win = c->hwnd;
-        g_gr_ctl_dc = ndc;
-        g_gr_ctl_bmp = nbmp;
+        g_gr_ctl_dc = c->dc;
+        g_gr_ctl_bmp = c->bmp;
         g_gr_ctl_w = nw;
         g_gr_ctl_h = nh;
     }
-    if (c->dc) DeleteDC(c->dc);
-    if (c->bmp) DeleteObject(c->bmp);
-    c->dc = ndc;
-    c->bmp = nbmp;
     c->w = nw;
     c->h = nh;
     if (c->last_img) {
@@ -14134,6 +14147,32 @@ int pb_graphic_get_overlap(void) {
 #define PB_B182_LR_LOADFROMFILE 0x0010u
 #define PB_B182_LR_SHARED      0x8000u
 #define PB_B182_SRCCOPY        0x00CC0020u
+
+/* PBWin's built-in %MIX_* equates are the 16 ROP2 codes (1..16,
+   R2_BLACK .. R2_WHITENESS; verified against PBWin10).  StretchBlt/BitBlt
+   need the matching ROP3 code instead, so map 1..16 here.  0 (or anything
+   outside 1..16) keeps the old SRCCOPY default. */
+static unsigned long pb_mix_rop3(int mix) {
+    switch (mix) {
+    case 1:  return 0x00000042UL; /* %MIX_BLACKNESS   (BLACKNESS)    */
+    case 2:  return 0x001100A6UL; /* %MIX_NOTMERGESRC (NOTSRCERASE)  */
+    case 3:  return 0x00220326UL; /* %MIX_MASKNOTSRC  (DSna)         */
+    case 4:  return 0x00330008UL; /* %MIX_NOTCOPYSRC  (NOTSRCCOPY)   */
+    case 5:  return 0x00440328UL; /* %MIX_MASKSRCNOT  (SRCERASE)     */
+    case 6:  return 0x00550009UL; /* %MIX_NOT         (DSTINVERT)    */
+    case 7:  return 0x00660046UL; /* %MIX_XORSRC      (SRCINVERT)    */
+    case 8:  return 0x007700E6UL; /* %MIX_NOTMASKSRC  (DSan)         */
+    case 9:  return 0x008800C6UL; /* %MIX_MASKSRC     (SRCAND)       */
+    case 10: return 0x00990066UL; /* %MIX_NOTXORSRC   (DSxn)         */
+    case 11: return 0x00AA0029UL; /* %MIX_NOP         (D)            */
+    case 12: return 0x00BB0226UL; /* %MIX_MERGENOTSRC (MERGEPAINT)   */
+    case 13: return 0x00CC0020UL; /* %MIX_COPYSRC     (SRCCOPY)      */
+    case 14: return 0x00DD0228UL; /* %MIX_MERGESRCNOT (SDno)         */
+    case 15: return 0x00EE0086UL; /* %MIX_MERGESRC    (SRCPAINT)     */
+    case 16: return 0x00FF0062UL; /* %MIX_WHITENESS   (WHITENESS)    */
+    default: return PB_B182_SRCCOPY;
+    }
+}
 
 __declspec(dllimport) int __stdcall ImageList_GetImageCount(void* himl);
 __declspec(dllimport) int __stdcall ImageList_Draw(void* himl, int i, void* hdc,
@@ -14615,7 +14654,7 @@ int pb_graphic_stretch(long long hb, int id, int x1, int y1, int x2, int y2,
     }
     if (stretch) SetStretchBltMode(g_gr_dc, stretch);
     else SetStretchBltMode(g_gr_dc, 1 /* WHITEONBLACK, PBWin GRAPHIC default */);
-    unsigned long rop = mix ? (unsigned long)mix : PB_B182_SRCCOPY;
+    unsigned long rop = pb_mix_rop3(mix);
     int sw = x2 - x1;
     int sh = y2 - y1;
     /* PBWin treats both source and destination endpoints as inclusive.  A
@@ -14676,14 +14715,35 @@ int pb_graphic_stretch_page(long long hb, int id, int mix, int stretch) {
     int tw, th;
     pb_gr_size(&tw, &th);
     if (tw <= 0 || th <= 0) return 0;
-    void* sdc = CreateCompatibleDC(g_gr_dc);
-    if (!sdc) return 0;
-    void* old = SelectObject(sdc, (void*)(long long)hb);
+    /* The source bitmap is usually the one previously attached with
+       GRAPHIC ATTACH hBmp, 0 and is therefore still selected into the
+       retained bitmap DC.  Selecting it into a second DC fails and the
+       stretch painted nothing (batch21 1056/1063 water ripple: blank white
+       instead of the canvas).  Reuse the retained DC when it owns hb. */
+    void* src = (void*)(intptr_t)(long long)hb;
+    void* sdc = 0;
+    void* old = 0;
+    int own_sdc = 0;
+    if (g_gr_bmp_dc && g_gr_bmp_dc_bmp == src) {
+        sdc = g_gr_bmp_dc;
+    } else {
+        sdc = CreateCompatibleDC(g_gr_dc);
+        if (!sdc) return 0;
+        own_sdc = 1;
+        old = SelectObject(sdc, src);
+        if (!old) {
+            DeleteDC(sdc);
+            return 0;
+        }
+    }
     if (stretch) SetStretchBltMode(g_gr_dc, stretch);
-    unsigned long rop = mix ? (unsigned long)mix : PB_B182_SRCCOPY;
+    unsigned long rop = pb_mix_rop3(mix);
     int ok = StretchBlt(g_gr_dc, 0, 0, tw, th, sdc, 0, 0, tw, th, rop);
-    SelectObject(sdc, old);
-    DeleteDC(sdc);
+    if (own_sdc) {
+        SelectObject(sdc, old);
+        DeleteDC(sdc);
+    }
+    if (ok) pb_graphic_present_ctl();
     return ok ? 1 : 0;
 }
 
@@ -16896,6 +16956,18 @@ int pb_xprint_print_str(char* s) {
     }
     return 1;
 }
+/* Bare `XPRINT` / `XPRINT PRINT` with no arguments (batch 21): move POS to
+   the left margin of the next line.  The line height comes from the current
+   font metrics; a missing DC is a silent no-op like the other XPRINT calls. */
+int pb_xprint_newline(void) {
+    if (!g_xp_dc) return 0;
+    int sz[2] = {0, 0};
+    int lh = 16;
+    if (GetTextExtentPoint32A(g_xp_dc, "X", 1, (void*)sz) && sz[1] > 0) lh = sz[1];
+    g_xp_pos_x = 0;
+    g_xp_pos_y += lh;
+    return 1;
+}
 /* === Batch 70: XPRINT ARC/ELLIPSE/PIE/SET FONT/MIX/STRETCHMODE === */
 int pb_xprint_arc(int x1, int y1, int x2, int y2, double start, double end) {
     g_xp_arc_x1 = x1; g_xp_arc_y1 = y1; g_xp_arc_x2 = x2; g_xp_arc_y2 = y2;
@@ -17039,9 +17111,40 @@ int pb_xprint_cell_size(long* w, long* h) {
 int pb_xprint_chr_size(long* w, long* h) {
     return pb_xprint_cell_size(w, h);
 }
-int pb_xprint_copy(int dx, int dy, int w, int h, int sx, int sy) {
-    if (!g_xp_dc) return 0;
-    return BitBlt(g_xp_dc, dx, dy, w, h, g_xp_dc, sx, sy, 0x00CC0020); /* SRCCOPY */
+/* XPRINT COPY hbmp&, id& [, style&] and its TO / source-rectangle forms
+   (batch 21).  flags bit 0: dx,dy destination present; bit 1: source
+   rectangle (sx1,sy1)-(sx2,sy2) present.  style& is a %mix_* ROP code
+   (0 or %mix_CopySrc = SRCCOPY).  id& is ignored: our XPRINT target renders
+   to a screen DC, so the bitmap handle is used directly. */
+int pb_xprint_copy_bmp(long long hbmp, int id, int style, int flags, int dx, int dy,
+                       int sx1, int sy1, int sx2, int sy2) {
+    (void)id;
+    if (!g_xp_dc || !hbmp) return 0;
+    void* hbm = (void*)(uintptr_t)hbmp;
+    unsigned char bm[64];
+    int bi;
+    for (bi = 0; bi < (int)sizeof(bm); bi++) bm[bi] = 0;
+    if (GetObjectA(hbm, (int)sizeof(bm), bm) < 16) return 0;
+    int bw = *(int*)(bm + 4);
+    int bh = *(int*)(bm + 8);
+    if (bw <= 0 || bh == 0) return 0;
+    if (bh < 0) bh = -bh;
+    int sw = bw, sh = bh, srcx = 0, srcy = 0;
+    if (flags & 2) {
+        srcx = sx1; srcy = sy1;
+        sw = sx2 - sx1; sh = sy2 - sy1;
+    }
+    int ddx = (flags & 1) ? dx : 0;
+    int ddy = (flags & 1) ? dy : 0;
+    if (sw <= 0 || sh <= 0) return 0;
+    void* memdc = CreateCompatibleDC(g_xp_dc);
+    if (!memdc) return 0;
+    void* old = SelectObject(memdc, hbm);
+    unsigned long rop = pb_mix_rop3(style);
+    int ok = BitBlt(g_xp_dc, ddx, ddy, sw, sh, memdc, srcx, srcy, rop);
+    SelectObject(memdc, old);
+    DeleteDC(memdc);
+    return ok;
 }
 /* === Batch 73: XPRINT POLYGON / POLYLINE === */
 int pb_xprint_polygon(int* pts, int count, unsigned long col) {
@@ -25568,20 +25671,40 @@ void pb_control_set_size(void* hDlg, long long id, long long w, long long nHigh)
     if (!hc) return;
     dummy_x = 0; dummy_y = 0; px = (int)w; py = (int)nHigh;
     pb_dlu_to_px_for(hDlg, &dummy_x, &dummy_y, &px, &py);
-    /* PBWin10 sizes a bordered GRAPHIC control by its OUTER window: a live
-       0372 probe reports child window 780x580 / client 778x578 for a
-       780x580 request.  Adding 2*SM_CXBORDER here made PB64 782x582 and
-       shifted the virtual scrollbars two pixels right.  Keep the clamp for
-       a full-cover request so the parent does not clip the right/bottom
-       border (1540). */
-    if (pb_gr_ctl_find(hc) && (pb_get_winlong(hc, -16 /* GWL_STYLE */)
-                               & (0x00800000LL /* WS_BORDER */ | 0x00001000LL /* SS_SUNKEN */))) {
-        pb_rect_t prc;
-        prc.left = prc.top = prc.right = prc.bottom = 0;
-        GetClientRect(hDlg, &prc);
-        if (px >= (int)(prc.right - prc.left) && py >= (int)(prc.bottom - prc.top)) {
-            px = (int)(prc.right - prc.left);
-            py = (int)(prc.bottom - prc.top);
+    /* PBWin10 GRAPHIC control resize differs by mode (live probes):
+       - virtual mode (Graphic Set Virtual active): w/h is the OUTER window
+         size; 0372 reports 780x580 outer/client 778x578 for a 780x580
+         request.  Clamp a full-cover request so the parent does not clip the
+         right/bottom border (1540).
+       - non-virtual mode: w/h is the CLIENT area size; PBWin adds the
+         WS_BORDER frame (0992 requests 300x170 and its window is 302x172,
+         clipped at the 300px parent client edge so the right/bottom border
+         disappears).  Passing 300x170 straight to SetWindowPos made PB64's
+         right/bottom border visible at (299,y) / (x,199). */
+    {
+        PbGrCtlBuf* gc = pb_gr_ctl_find(hc);
+        int bordered = gc && (pb_get_winlong(hc, -16 /* GWL_STYLE */)
+                              & (0x00800000LL /* WS_BORDER */ | 0x00001000LL /* SS_SUNKEN */));
+        if (bordered) {
+            if (gc->vw > 0 && gc->vh > 0) {
+                pb_rect_t prc;
+                prc.left = prc.top = prc.right = prc.bottom = 0;
+                GetClientRect(hDlg, &prc);
+                if (px >= (int)(prc.right - prc.left) && py >= (int)(prc.bottom - prc.top)) {
+                    px = (int)(prc.right - prc.left);
+                    py = (int)(prc.bottom - prc.top);
+                }
+            } else {
+                pb_rect_t rc;
+                unsigned long style = (unsigned long)pb_get_winlong(hc, -16 /* GWL_STYLE */);
+                unsigned long exstyle = (unsigned long)pb_get_winlong(hc, -20 /* GWL_EXSTYLE */);
+                rc.left = 0; rc.top = 0;
+                rc.right = (long)px;
+                rc.bottom = (long)py;
+                AdjustWindowRectEx(&rc, style, 0, exstyle);
+                px = (int)(rc.right - rc.left);
+                py = (int)(rc.bottom - rc.top);
+            }
         }
     }
     SetWindowPos(hc, 0, 0, 0, px, py,

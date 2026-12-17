@@ -5,6 +5,24 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.291 (2026-12-17)
+
+Gary Beene corpus batch 21 finalization: 50 previously unused samples compiled and compared against PB/Win 10. 48 of 49 screenshot pairs are pixel-identical; 2 environment differences are documented with evidence (1 live HTTP Date header, 1 no print spooler), and 0 remain unexplained.
+
+* **FONT NEW default 8 pt.** `GRAPHIC FONT` and `FONT NEW` now share the 8.0-point default (previously 12.0); Gary Beene 0273 is pixel-identical.
+* **GRAPHIC control client-area sizing.** In non-virtual mode, `CONTROL SET SIZE` on a GRAPHIC control treats width/height as client-area dimensions and converts them through `AdjustWindowRectEx`; virtual mode keeps outer-window sizing. Samples 0991, 0992 and 1542 lose the extra 1 px right/bottom border.
+* **Graphic Get DC survives resize.** Resizing now reuses the existing DC and swaps the backing bitmap (copying old pixels first), so an HDC saved before `DIALOG SHOW` stays valid. Sample 1626 screen magnifier works.
+* **%MIX_* ROP3 and STRETCH PAGE.** Added the 16 PB/Win `%MIX_*` built-in equates and `pb_mix_rop3` mapping for GRAPHIC/XPRINT stretch and XPRINT COPY; `GRAPHIC STRETCH PAGE` presents the updated control. Samples 1056 and 1063 are identical.
+* **Column-major 2D arrays.** All ordinary and `AT` multi-dimensional arrays now store the first subscript fastest; dynamic descriptors compute strides from earlier live dimensions, and ARRAY ASSIGN flat ordinals map directly to slots. Sample 1225 texture mapping is pixel-identical.
+* **MAT algebra uses column-major storage.** IDN, TRN, * and INV in pb_mat_identity, pb_mat_trn, pb_mat_mul and pb_mat_inv now index as row + col*rows, and MAT multiplication reads the source column count dynamically. xamples/batch032_test and atch316_mat_test pass again.
+* **XPRINT COPY forms and bare XPRINT.** Parser accepts the three official COPY layouts (plus optional style), codegen routes them to `pb_xprint_copy_bmp`, and a bare XPRINT emits `pb_xprint_newline`.
+* **CODEPTR end labels.** A bare label immediately after a `!db` data table is registered as base+length, so `CODEPTR(end)-CODEPTR(start)` returns the table size.
+* **Default Win32 import libraries.** New links include wininet, wsock32, netapi32, setupapi, iphlpapi, secur32, crypt32 and mapi32, covering the system DLLs recognized by `is_win32_stdcall_dll`.
+* **i686 inline assembly.** Pointer operands fall back to `*m` memory-slot constraints when the 6-GPR budget is exhausted, avoiding "requires more registers" errors.
+* **Batch 21 measurements.** Compile layer: PB64 x64 50/50, PB/Win 10 x64 50/50, PB64 i686 50/50. Run/semantic layer: 48 identical, 2 environment_diff (1270 live HTTP Date header at 0.040%; 1401 clipboard XPrint with no print spooler), 0 near, 0 diff, 0 no_pair, 0 unexplained. Missing input assets for 1048/1079/1080 are documented synthetic placeholders; 1245 reuses WinMsg.dll from batch 2.
+* **Tests and regression.** `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 10/10, fmt/clippy clean. Full `--compile-all`: x64 573/0, i686 573/0; `--all-headless`: 411 compiled, 407 ran ok, 0 failed, 4 no-exe. `examples/batch497_test.bas` covers `%MIX_*` constants, column-major flat overlay and CODEPTR end-label ranges. No statement coverage change (952 rows, 918 implemented).
+
+
 ### v0.2.290 (2026-12-16)
 
 Gary Beene corpus batch 20 finalization: every remaining run/semantic difference was either fixed at the compiler/runtime layer or classified with evidence. 44 of 49 screenshot pairs are pixel-identical, 2 are near (0.026 % and 0.028 %), 4 are reviewed non-bug differences, and 0 remain unexplained.

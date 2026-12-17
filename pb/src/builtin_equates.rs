@@ -12,6 +12,27 @@
 /// without this, "%BS_DEFAULT OR %WS_TABSTOP" silently lost WS_TABSTOP
 /// (unknown equates resolved to 0).
 pub const PB_BUILTIN_EQUATES: &[(&str, i64)] = &[
+    /* PBWin compiler built-in GRAPHIC/XPRINT MIX modes (batch 21).
+    PBWin10 probe: the equates are the 16 GDI ROP2 codes 1..16
+    (R2_BLACK .. R2_WHITENESS), not ROP3 values; the runtime maps them
+    to ROP3 for GRAPHIC/XPRINT STRETCH/COPY.  Without these entries the
+    preprocessor folded e.g. %Mix_CopySrc to 0 with a warning. */
+    ("%MIX_BLACKNESS", 1),
+    ("%MIX_NOTMERGESRC", 2),
+    ("%MIX_MASKNOTSRC", 3),
+    ("%MIX_NOTCOPYSRC", 4),
+    ("%MIX_MASKSRCNOT", 5),
+    ("%MIX_NOT", 6),
+    ("%MIX_XORSRC", 7),
+    ("%MIX_NOTMASKSRC", 8),
+    ("%MIX_MASKSRC", 9),
+    ("%MIX_NOTXORSRC", 10),
+    ("%MIX_NOP", 11),
+    ("%MIX_MERGENOTSRC", 12),
+    ("%MIX_COPYSRC", 13),
+    ("%MIX_MERGESRCNOT", 14),
+    ("%MIX_MERGESRC", 15),
+    ("%MIX_WHITENESS", 16),
     /* PBWin's DIR$ attribute flags.  %SubDir is a PowerBASIC built-in
     (FILE_ATTRIBUTE_DIRECTORY); without it `DIR$(mask, ONLY %SubDir)`
     silently filtered on attribute 0 and returned no folders at all

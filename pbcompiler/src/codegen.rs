@@ -694,6 +694,16 @@ fn link_dll(
             "-lshlwapi".to_string(),
             // EnumDirTree and the rest of the DbgHelp API (sample 0013).
             "-ldbghelp".to_string(),
+            // Remaining system DLLs listed by is_win32_stdcall_dll (batch 21:
+            // sample 1280 WinInet).  Unreferenced import libs pull nothing.
+            "-lwininet".to_string(),
+            "-lwsock32".to_string(),
+            "-lnetapi32".to_string(),
+            "-lsetupapi".to_string(),
+            "-liphlpapi".to_string(),
+            "-lsecur32".to_string(),
+            "-lcrypt32".to_string(),
+            "-lmapi32".to_string(),
         ]);
     }
 
@@ -1013,6 +1023,16 @@ fn link_exe(
             "-lshlwapi".to_string(),
             // EnumDirTree and the rest of the DbgHelp API (sample 0013).
             "-ldbghelp".to_string(),
+            // Remaining system DLLs listed by is_win32_stdcall_dll (batch 21:
+            // sample 1280 WinInet).  Unreferenced import libs pull nothing.
+            "-lwininet".to_string(),
+            "-lwsock32".to_string(),
+            "-lnetapi32".to_string(),
+            "-lsetupapi".to_string(),
+            "-liphlpapi".to_string(),
+            "-lsecur32".to_string(),
+            "-lcrypt32".to_string(),
+            "-lmapi32".to_string(),
         ]);
     }
 
@@ -6458,10 +6478,16 @@ impl Compiler {
             &[IrType::Ptr, IrType::Ptr],
             false,
         );
+        // batch 21: XPRINT COPY hbmp, id& [, style&] forms (full bitmap and
+        // optional destination / source rectangle), plus bare `XPRINT` newline.
         self.module.declare_function(
-            "pb_xprint_copy",
+            "pb_xprint_copy_bmp",
             &IrType::I32,
             &[
+                IrType::I64,
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
                 IrType::I32,
                 IrType::I32,
                 IrType::I32,
@@ -6471,6 +6497,8 @@ impl Compiler {
             ],
             false,
         );
+        self.module
+            .declare_function("pb_xprint_newline", &IrType::I32, &[], false);
         self.module.declare_function(
             "pb_xprint_polygon",
             &IrType::I32,
@@ -12850,7 +12878,11 @@ impl Compiler {
     }
 
     /// Collect `label:` + run-of-`! db` byte tables used by CODEPTR(label).
-    fn collect_label_data(stmts: &[Statement], out: &mut Vec<(String, Vec<u8>)>) {
+    fn collect_label_data(
+        stmts: &[Statement],
+        out: &mut Vec<(String, Vec<u8>)>,
+        ends: &mut Vec<(String, String, usize)>,
+    ) {
         let mut i = 0;
         while i < stmts.len() {
             if let Statement::Label(name) = &stmts[i] {
@@ -12871,34 +12903,49 @@ impl Compiler {
                     j += 1;
                 }
                 if pure_data && !bytes.is_empty() {
+                    let total = bytes.len();
                     out.push((name.clone(), bytes));
+                    // batch 21: a bare `label:` immediately after the data
+                    // table (e.g. `enddata:` before END SUB) marks the end of
+                    // the table.  CODEPTR(enddata) - CODEPTR(startdata) is the
+                    // idiomatic way to measure the table length, so register
+                    // such labels as a GEP at base + total.
+                    let mut k = j;
+                    while k < stmts.len() {
+                        if let Statement::Label(end_name) = &stmts[k] {
+                            ends.push((end_name.clone(), name.clone(), total));
+                            k += 1;
+                        } else {
+                            break;
+                        }
+                    }
                 }
             }
             // Recurse into nested bodies, same containers as collect_labels.
             match &stmts[i] {
                 Statement::If(s) => {
-                    Self::collect_label_data(&s.then_body, out);
+                    Self::collect_label_data(&s.then_body, out, ends);
                     for clause in &s.elseif_clauses {
-                        Self::collect_label_data(&clause.body, out);
+                        Self::collect_label_data(&clause.body, out, ends);
                     }
-                    Self::collect_label_data(&s.else_body, out);
+                    Self::collect_label_data(&s.else_body, out, ends);
                 }
-                Statement::For(s) => Self::collect_label_data(&s.body, out),
-                Statement::ForEach(s) => Self::collect_label_data(&s.body, out),
-                Statement::DoLoop(s) => Self::collect_label_data(&s.body, out),
-                Statement::WhileWend(s) => Self::collect_label_data(&s.body, out),
+                Statement::For(s) => Self::collect_label_data(&s.body, out, ends),
+                Statement::ForEach(s) => Self::collect_label_data(&s.body, out, ends),
+                Statement::DoLoop(s) => Self::collect_label_data(&s.body, out, ends),
+                Statement::WhileWend(s) => Self::collect_label_data(&s.body, out, ends),
                 Statement::SelectCase(s) => {
-                    Self::collect_label_data(&s.pre_body, out);
+                    Self::collect_label_data(&s.pre_body, out, ends);
                     for case in &s.cases {
-                        Self::collect_label_data(&case.body, out);
+                        Self::collect_label_data(&case.body, out, ends);
                     }
-                    Self::collect_label_data(&s.else_body, out);
+                    Self::collect_label_data(&s.else_body, out, ends);
                 }
-                Statement::Block(inner) => Self::collect_label_data(inner, out),
+                Statement::Block(inner) => Self::collect_label_data(inner, out, ends),
                 Statement::Try(s) => {
-                    Self::collect_label_data(&s.body, out);
-                    Self::collect_label_data(&s.catch, out);
-                    Self::collect_label_data(&s.finally, out);
+                    Self::collect_label_data(&s.body, out, ends);
+                    Self::collect_label_data(&s.catch, out, ends);
+                    Self::collect_label_data(&s.finally, out, ends);
                 }
                 _ => {}
             }
@@ -13009,10 +13056,24 @@ impl Compiler {
         // .rdata constant before the body is compiled.
         self.codptr_label_globals.clear();
         let mut label_data: Vec<(String, Vec<u8>)> = Vec::new();
-        Self::collect_label_data(body, &mut label_data);
+        let mut label_ends: Vec<(String, String, usize)> = Vec::new();
+        Self::collect_label_data(body, &mut label_data, &mut label_ends);
+        let mut label_base_info: HashMap<String, (String, usize)> = HashMap::new();
         for (name, bytes) in label_data {
+            let len = bytes.len();
             let gep = self.module.add_bytes_global(&bytes);
+            label_base_info.insert(normalize_name(&name), (gep.clone(), len));
             self.codptr_label_globals.insert(normalize_name(&name), gep);
+        }
+        for (name, base, offset) in label_ends {
+            if let Some((base_gep, len)) = label_base_info.get(&normalize_name(&base)) {
+                let expr = format!(
+                    "getelementptr ([{} x i8], ptr {}, i64 0, i64 {})",
+                    len, base_gep, offset
+                );
+                self.codptr_label_globals
+                    .insert(normalize_name(&name), expr);
+            }
         }
 
         let (labels, gosub_targets) = Self::collect_labels(body);
@@ -13854,6 +13915,21 @@ impl Compiler {
                     // stack operand: PBWin's pushad/popad idiom changes ESP,
                     // so any `[esp+N]` memory operand would address the
                     // saved-register block instead of the variable (0274).
+                    if self_.module.is_32bit() {
+                        // i686 has only 6 GPRs.  An asm block that already
+                        // clobbers 5 of them (batch 21 sample 1067) has no
+                        // register left for an "r" operand ("inline assembly
+                        // requires more registers than available").  A `*m`
+                        // operand is the slot address, so `mov edi, fp` still
+                        // loads the pointer value with no GPR reserved.
+                        let slot = constraints.len();
+                        constraints.push("*m".to_string());
+                        args.push(format!("ptr elementtype(i32) {}", info.ptr_name));
+                        return Some(Op::Mem {
+                            width: "dword".to_string(),
+                            slot,
+                        });
+                    }
                     let loaded =
                         fb.load(&IrType::Ptr, &Val::new(info.ptr_name.clone(), IrType::Ptr));
                     let slot = constraints.len();
@@ -18251,7 +18327,7 @@ impl Compiler {
             "FONT_NEW" => {
                 // args: fontname, [points, style, charset, pitch, escapement], to_var
                 let name_v = self.compile_expr(fb, &call.args[0])?;
-                let mut points = fb.const_f32(12.0);
+                let mut points = fb.const_f32(8.0);
                 let mut style = fb.const_i32(0);
                 let mut charset = fb.const_i32(0);
                 let mut pitch = fb.const_i32(0);
@@ -19272,22 +19348,36 @@ impl Compiler {
                 }
             }
             "XPRINT_COPY" => {
+                // Parser normalises all three official forms to ten arguments:
+                // hbmp&, id&, style&, flags&, dx, dy, sx1, sy1, sx2, sy2.
+                let hbmp_v = self.compile_expr(fb, &call.args[0])?;
+                let hbmp = self.convert_value(fb, &hbmp_v, &IrType::I64, &PbType::Dword);
                 let mut ia = Vec::new();
-                for arg in call.args.iter().take(6) {
+                for arg in call.args.iter().skip(1).take(9) {
                     let v = self.compile_expr(fb, arg)?;
                     ia.push(self.convert_value(fb, &v, &IrType::I32, &PbType::Long));
                 }
+                while ia.len() < 9 {
+                    ia.push(fb.const_i32(0));
+                }
                 fb.call_void(
-                    "pb_xprint_copy",
+                    "pb_xprint_copy_bmp",
                     &[
+                        hbmp,
                         ia[0].clone(),
                         ia[1].clone(),
                         ia[2].clone(),
                         ia[3].clone(),
                         ia[4].clone(),
                         ia[5].clone(),
+                        ia[6].clone(),
+                        ia[7].clone(),
+                        ia[8].clone(),
                     ],
                 );
+            }
+            "XPRINT_NEWLINE" => {
+                fb.call_void("pb_xprint_newline", &[]);
             }
             "XPRINT_POLYGON" => {
                 let ncoords = call.args.len() - if call.args.len() % 2 == 1 { 1 } else { 0 };
@@ -22128,32 +22218,9 @@ impl Compiler {
                             // CHW ARRAY ASSIGN fills successive elements in
                             // column-major order: the FIRST subscript varies
                             // fastest ("c ","a ","b " in 0241 are column 0,
-                            // rows 0/1/2).  Internal element addressing is
-                            // row-major, so map the assignment ordinal to the
-                            // row-major flat slot explicitly.
-                            let flat_idx = if ti.dims.len() >= 2 {
-                                let mut ord = v_idx as i64;
-                                let mut coords = Vec::with_capacity(ti.dims.len());
-                                for (_, count) in &ti.dims {
-                                    let c = if *count > 0 { ord % *count } else { 0 };
-                                    coords.push(c);
-                                    if *count > 0 {
-                                        ord /= *count;
-                                    }
-                                }
-                                let mut strides = vec![1i64; ti.dims.len()];
-                                for d in (0..ti.dims.len() - 1).rev() {
-                                    strides[d] = strides[d + 1] * ti.dims[d + 1].1.max(1);
-                                }
-                                coords
-                                    .iter()
-                                    .zip(strides.iter())
-                                    .map(|(c, s)| c * s)
-                                    .sum::<i64>()
-                            } else {
-                                v_idx as i64
-                            };
-                            let flat = fb.const_i32(flat_idx as i32);
+                            // rows 0/1/2).  PB64 element addressing is now
+                            // column-major too, so the ordinal is the flat slot.
+                            let flat = fb.const_i32(v_idx as i32);
                             let elem_ptr = fb.gep_array(&ti.array_ir_type, &base, &flat);
                             if ti.dynamic || ti.indirect_base {
                                 // Dynamic arrays use their live descriptor count;
@@ -32984,11 +33051,8 @@ impl Compiler {
                         .lookup_array(&normalize_name(m.src1.as_ref().unwrap()))
                         .unwrap()
                         .clone();
-                    let m2 = if src1_info.dims.len() >= 2 {
-                        fb.const_i32(src1_info.dims[1].1 as i32)
-                    } else {
-                        fb.const_i32(0)
-                    };
+                    let m2_v = self.array_count(fb, &src1_info, 2);
+                    let m2 = self.to_i32(fb, &m2_v);
                     fb.call_void(
                         "pb_mat_mul",
                         &[
@@ -43023,20 +43087,16 @@ impl Compiler {
         }
         let ndims = arr_info.dims.len();
 
-        // Compute strides: stride[last] = 1, stride[i] = stride[i+1] * count[i+1]
-        // (C-style last subscript fastest).  PBWin's PowerBASIC arrays are
-        // column-major: first subscript fastest, i.e. stride[0] = 1 and
-        // stride[i] = stride[i-1] * count[i-1].  REDIM ... AT overlays set
-        // column_major so an aliased DIB buffer maps Colors(x,y) to y*width+x.
+        // PowerBASIC arrays are column-major: the FIRST subscript varies
+        // fastest, stride[0] = 1 and stride[i] = stride[i-1] * count[i-1].
+        // A PBWin10 probe of `Dim b(n,m)` with b(1,0)=111, b(0,1)=222,
+        // b(1,2)=333 gives offsets 1, 4, 9 (2026-12-17); row-major gave 5, 1,
+        // 7 and transposed every multi-dimensional array exposed through
+        // GRAPHIC GET PIXEL into a texture (batch21 1225).  This holds for
+        // ordinary DIM/REDIM arrays as well as REDIM ... AT overlays.
         let mut strides = vec![1i64; ndims];
-        if arr_info.column_major {
-            for i in 1..ndims {
-                strides[i] = strides[i - 1] * arr_info.dims[i - 1].1;
-            }
-        } else {
-            for i in (0..ndims.saturating_sub(1)).rev() {
-                strides[i] = strides[i + 1] * arr_info.dims[i + 1].1;
-            }
+        for i in 1..ndims {
+            strides[i] = strides[i - 1] * arr_info.dims[i - 1].1.max(1);
         }
 
         let mut result = fb.const_i32(0);
@@ -43117,41 +43177,24 @@ impl Compiler {
             fb.label(&l_oob);
             fb.raise_error(9);
             fb.label(&l_ok);
-            /* Row-major stride: product of the live counts of all later
-            dimensions.  For a REDIM ... AT overlay column_major is set:
-            PowerBASIC lays arrays out with the FIRST subscript fastest, so
-            the stride is the product of the live counts of the earlier
-            dimensions (making Colors(x,y) = y*width + x in a DIB buffer).
+            /* Column-major stride: product of the live counts of all earlier
+            dimensions (PBWin10 first subscript fastest; live counts so
+            REDIM/REDIM PRESERVE and AT overlays use the current shape).
             resolve_dim_count returns 1 for dimensions beyond the
             descriptor's ndims, so `a(i)` on a 2-D array still reads the
             first row instead of over-striding. */
             let mut stride = fb.const_i64(1);
-            if arr_info.column_major {
-                for j in 0..i {
-                    let earlier_dim = fb.const_i32((j + 1) as i32);
-                    let earlier_count = fb.call(
-                        &IrType::I64,
-                        "pb_dynamic_array_dim_count",
-                        &[desc.clone(), earlier_dim],
-                    );
-                    let zero = fb.const_i64(0);
-                    let empty = fb.icmp("eq", &earlier_count, &zero);
-                    let safe = fb.select(&empty, &fb.const_i64(1), &earlier_count);
-                    stride = fb.mul(&stride, &safe);
-                }
-            } else {
-                for j in (i + 1)..indices.len() {
-                    let later_dim = fb.const_i32((j + 1) as i32);
-                    let later_count = fb.call(
-                        &IrType::I64,
-                        "pb_dynamic_array_dim_count",
-                        &[desc.clone(), later_dim],
-                    );
-                    let zero = fb.const_i64(0);
-                    let empty = fb.icmp("eq", &later_count, &zero);
-                    let safe = fb.select(&empty, &fb.const_i64(1), &later_count);
-                    stride = fb.mul(&stride, &safe);
-                }
+            for j in 0..i {
+                let earlier_dim = fb.const_i32((j + 1) as i32);
+                let earlier_count = fb.call(
+                    &IrType::I64,
+                    "pb_dynamic_array_dim_count",
+                    &[desc.clone(), earlier_dim],
+                );
+                let zero = fb.const_i64(0);
+                let empty = fb.icmp("eq", &earlier_count, &zero);
+                let safe = fb.select(&empty, &fb.const_i64(1), &earlier_count);
+                stride = fb.mul(&stride, &safe);
             }
             let adjusted = fb.sub(&idx64, &lower);
             let contribution = fb.mul(&adjusted, &stride);
@@ -43175,6 +43218,7 @@ impl Compiler {
             &Val::new(arr_info.ptr_name.clone(), IrType::Ptr),
         );
         let mut result = fb.const_i64(0);
+        let mut stride = fb.const_i64(1);
         for (i, idx) in indices.iter().enumerate() {
             let dim = fb.const_i64((i + 1) as i64);
             let lower = fb.call(
@@ -43200,9 +43244,11 @@ impl Compiler {
             fb.raise_error(9);
             fb.label(&l_ok);
             let adjusted = fb.sub(&idx64, &lower);
-            // Row-major fold: flat = flat * count_i + (index_i - lower_i).
-            let scaled = fb.mul(&result, &count);
-            result = fb.add(&scaled, &adjusted);
+            // Column-major accumulate: flat += (index_i - lower_i) * stride,
+            // stride *= count_i (first subscript varies fastest).
+            let contribution = fb.mul(&adjusted, &stride);
+            result = fb.add(&result, &contribution);
+            stride = fb.mul(&stride, &count);
         }
         self.to_i32(fb, &result)
     }
