@@ -15509,6 +15509,18 @@ void* pb_graphic_bitmap_load_ex(char* fname, int nw, int nh) {
     void* h = LoadImageA(inst, name, 0 /* IMAGE_BITMAP */, 0, 0, flags);
     if (!h && inst) h = LoadImageA(0, fname, 0, 0, 0, 0x10);
     if (h && nw > 0 && nh > 0) {
+        /* When width/height equal the native bitmap size there is no GDI
+           StretchBlt resize and PBWin keeps the full 24-bit pixels.  Only
+           the explicit-resize path goes through the 565 round-trip. */
+        unsigned char bm[40];
+        int same_size = 0;
+        memset(bm, 0, sizeof(bm));
+        if (GetObjectA(h, sizeof(bm), (void*)bm)) {
+            int bw = bm[4] | (bm[5] << 8) | (bm[6] << 16) | (bm[7] << 24);
+            int bh = bm[8] | (bm[9] << 8) | (bm[10] << 16) | (bm[11] << 24);
+            if (nw == bw && nh == bh) same_size = 1;
+        }
+        if (same_size) return h;
         void* scaled = pb_graphic_bitmap_scale_565(h, nw, nh);
         DeleteObject(h);
         if (scaled) return scaled;
@@ -20866,6 +20878,51 @@ void pb_set_cb_state(long long hwnd, long long msg, long long wparam, long long 
    return PBWin-equivalent values on both 32-bit PBWin and 64-bit fork. */
 static unsigned char cb_nm_buf[12] = {0,0,0,0, 0,0,0,0, 0,0,0,0};
 
+/* batch 495: invoke a dialog callback with the CB.* context saved and
+   restored.  A callback is allowed to send messages that re-enter the same
+   window procedure (DIALOG SET TEXT -> WM_SETTEXT is one; Scintilla sends
+   WM_NOTIFY synchronously from SendMessage).  The nested call overwrites the
+   global cb_msg/cb_lparam/cb_nm_* slots; before this wrapper, after
+   pb_dialog_set_text returned, the outer DlgProc read CB.lParam and got the
+   WM_SETTEXT title pointer instead of the SCNotification pointer, crashing at
+   `@pNSC.hdr.Code` (008/0690).  Save the frame's CB fields too when a traced
+   call frame exists. */
+static long long pb_invoke_dialog_cb(void* fn, void* hwnd, unsigned int msg,
+                                     unsigned long long wparam,
+                                     unsigned long long lparam,
+                                     unsigned int ctl, unsigned int ctlmsg) {
+    unsigned int s_msg = cb_msg;
+    void* s_hwnd = cb_hwnd;
+    unsigned int s_ctl = cb_ctl;
+    unsigned int s_ctlmsg = cb_ctlmsg;
+    unsigned long long s_wp = cb_wparam;
+    unsigned long long s_lp = cb_lparam;
+    int s_nmv = cb_nm_valid;
+    unsigned char s_nm[12];
+    memcpy(s_nm, cb_nm_buf, sizeof(s_nm));
+    pb_callstk_frame_t* fr = pb_cb_frame();
+    pb_callstk_frame_t s_fr;
+    int have_fr = fr != NULL;
+    if (have_fr) s_fr = *fr;
+    cb_msg = msg;
+    cb_hwnd = hwnd;
+    cb_ctl = ctl;
+    cb_ctlmsg = ctlmsg;
+    cb_wparam = wparam;
+    cb_lparam = lparam;
+    long long r = ((pb_dlg_cb_fn)fn)(hwnd, msg, wparam, lparam);
+    cb_msg = s_msg;
+    cb_hwnd = s_hwnd;
+    cb_ctl = s_ctl;
+    cb_ctlmsg = s_ctlmsg;
+    cb_wparam = s_wp;
+    cb_lparam = s_lp;
+    cb_nm_valid = s_nmv;
+    memcpy(cb_nm_buf, s_nm, sizeof(s_nm));
+    if (have_fr) *fr = s_fr;
+    return r;
+}
+
 void* pb_get_cb_nmhdr(void) { return cb_nm_valid ? (void*)cb_nm_buf : 0; }
 char* pb_get_cb_nmhdr_str(int size) {
     int n = (size > 0) ? size : 12;
@@ -21378,16 +21435,8 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
            dialog callback here and consume the message unconditionally. */
         void* dcb = pb_dialog_cb_for(hWnd);
         if (dcb) {
-            cb_msg = Msg;
-            cb_hwnd = hWnd;
-            cb_ctl = di ? di->CtlID : 0;
-            cb_ctlmsg = 0;
-            cb_wparam = wParam;
-            cb_lparam = lParam;
-            {
-                pb_dlg_cb_fn df = (pb_dlg_cb_fn)dcb;
-                (void)df(hWnd, Msg, wParam, lParam);
-            }
+            (void)pb_invoke_dialog_cb(dcb, hWnd, Msg, wParam, lParam,
+                                      di ? di->CtlID : 0, 0);
             return 1;
         }
     }
@@ -21451,12 +21500,8 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
         return 0;
     }
     if (Msg == 0x0111) /* WM_COMMAND */ {
-        cb_msg = Msg;
-        cb_hwnd = hWnd;
-        cb_ctl = (unsigned int)(wParam & 0xFFFF);
-        cb_ctlmsg = (unsigned int)(wParam >> 16);
-        cb_wparam = wParam;
-        cb_lparam = lParam;
+        unsigned int cmd_ctl = (unsigned int)(wParam & 0xFFFF);
+        unsigned int cmd_code = (unsigned int)(wParam >> 16);
         /* batch 243: official callbacks.htm semantics - a control callback
            (registered by `CONTROL ADD ... CALL cb`, lParam is the control
            handle for control notifications) receives the control's
@@ -21466,12 +21511,11 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
            callback never fired. */
         void* fn = pb_lookup_callback_hwnd((void*)lParam);
         if (fn) {
-            pb_dlg_cb_fn cf = (pb_dlg_cb_fn)fn;
-            if (cf(hWnd, Msg, wParam, lParam)) return 0;
+            if (pb_invoke_dialog_cb(fn, hWnd, Msg, wParam, lParam, cmd_ctl, cmd_code)) return 0;
         }
         if (pb_dialog_cb_for(hWnd)) {
-            pb_dlg_cb_fn df = (pb_dlg_cb_fn)pb_dialog_cb_for(hWnd);
-            if (df(hWnd, Msg, wParam, lParam)) return 0;
+            if (pb_invoke_dialog_cb(pb_dialog_cb_for(hWnd), hWnd, Msg, wParam, lParam,
+                                    cmd_ctl, cmd_code)) return 0;
         }
         return DefWindowProcA(hWnd, Msg, wParam, lParam);
     }
@@ -21503,19 +21547,12 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
                 cb_nm_valid = 1;
             }
             if (code == PB_TCN_SELCHANGE) pb_tab_apply_selection(from);
-            cb_msg = Msg;
-            cb_hwnd = hWnd;
-            cb_ctl = idfrom;
-            cb_ctlmsg = code;
-            cb_wparam = wParam;
-            cb_lparam = lParam;
             long long notify_result = 0;
             if (pb_dialog_cb_for(hWnd)) {
-                pb_dlg_cb_fn fn = (pb_dlg_cb_fn)pb_dialog_cb_for(hWnd);
                 void* nlp = pb_tv_notify_copy(from, (void*)(size_t)lParam, code);
-                cb_lparam = (long long)(size_t)nlp;
-                notify_result = fn(hWnd, Msg, wParam, (unsigned long long)(size_t)nlp);
-                cb_lparam = lParam;
+                notify_result = pb_invoke_dialog_cb(pb_dialog_cb_for(hWnd), hWnd, Msg, wParam,
+                                                    (unsigned long long)(size_t)nlp,
+                                                    idfrom, code);
                 /* PB64's $ strings are ANSI byte BSTRs.  The Unicode
                    SysListView32 sends LVN_GETDISPINFOW (-177); a callback
                    that stores STRPTR(temp$) therefore hands the control
@@ -21563,14 +21600,7 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
         void* br = pb_ctlcolor_brush((void*)lParam, (void*)wParam);
         if (br) return (long long)(size_t)br;
         if (pb_dialog_cb_for(hWnd)) {
-            cb_msg = Msg;
-            cb_hwnd = hWnd;
-            cb_ctl = 0;
-            cb_ctlmsg = 0;
-            cb_wparam = wParam;
-            cb_lparam = lParam;
-            pb_dlg_cb_fn df = (pb_dlg_cb_fn)pb_dialog_cb_for(hWnd);
-            long long r = df(hWnd, Msg, wParam, lParam);
+            long long r = pb_invoke_dialog_cb(pb_dialog_cb_for(hWnd), hWnd, Msg, wParam, lParam, 0, 0);
             if (r) return (long)r;
         }
     }
@@ -21601,13 +21631,7 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
            own erasing, so route the question to the callback and hand the
            brush back to the caller. */
         if (pb_dialog_cb_for(hWnd)) {
-            cb_msg = Msg;
-            cb_hwnd = hWnd;
-            cb_ctl = 0;
-            cb_ctlmsg = 0;
-            cb_wparam = wParam;
-            cb_lparam = lParam;
-            long long r = ((pb_dlg_cb_fn)pb_dialog_cb_for(hWnd))(hWnd, Msg, wParam, lParam);
+            long long r = pb_invoke_dialog_cb(pb_dialog_cb_for(hWnd), hWnd, Msg, wParam, lParam, 0, 0);
             if (r) return (long)r;
         }
         return 0;
@@ -21621,14 +21645,7 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
            leaving the flat light-blue brush visible.  Give the callback
            first refusal, then fall back to the registered colour. */
         if (pb_dialog_cb_for(hWnd)) {
-            cb_msg = Msg;
-            cb_hwnd = hWnd;
-            cb_ctl = 0;
-            cb_ctlmsg = 0;
-            cb_wparam = wParam;
-            cb_lparam = lParam;
-            pb_dlg_cb_fn df = (pb_dlg_cb_fn)pb_dialog_cb_for(hWnd);
-            long long r = df(hWnd, Msg, wParam, lParam);
+            long long r = pb_invoke_dialog_cb(pb_dialog_cb_for(hWnd), hWnd, Msg, wParam, lParam, 0, 0);
             if (r) return (long)r;
         }
         /* The program may not paint the background itself but still answer
@@ -21636,13 +21653,7 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
            that brush for the client fill, exactly as the dialog manager
            would; the brush belongs to the program, so do not delete it. */
         if (pb_dialog_cb_for(hWnd)) {
-            cb_msg = 0x0136; /* WM_CTLCOLORDLG */
-            cb_hwnd = hWnd;
-            cb_ctl = 0;
-            cb_ctlmsg = 0;
-            cb_wparam = wParam;
-            cb_lparam = lParam;
-            long long r = ((pb_dlg_cb_fn)pb_dialog_cb_for(hWnd))(hWnd, 0x0136, wParam, lParam);
+            long long r = pb_invoke_dialog_cb(pb_dialog_cb_for(hWnd), hWnd, 0x0136, wParam, lParam, 0, 0);
             if (r) {
                 void* dc = (void*)wParam;
                 long rcs[4];
@@ -21700,17 +21711,8 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
        DefWindowProcA.  A non-zero callback result consumes the message,
        exactly like the WM_COMMAND branch above. */
     if (pb_dialog_cb_for(hWnd)) {
-        cb_msg = Msg;
-        cb_hwnd = hWnd;
-        cb_ctl = 0;
-        cb_ctlmsg = 0;
-        cb_wparam = wParam;
-        cb_lparam = lParam;
-        {
-            pb_dlg_cb_fn df = (pb_dlg_cb_fn)pb_dialog_cb_for(hWnd);
-            long long r = df(hWnd, Msg, wParam, lParam);
-            if (r) return (long)r;
-        }
+        long long r = pb_invoke_dialog_cb(pb_dialog_cb_for(hWnd), hWnd, Msg, wParam, lParam, 0, 0);
+        if (r) return (long)r;
     }
     __try {
         return DefWindowProcA(hWnd, Msg, wParam, lParam);
@@ -23696,7 +23698,23 @@ __declspec(dllimport) int __stdcall EnableWindow(void*, int);
 __declspec(dllimport) void* __stdcall SetFocus(void*);
 
 void pb_dialog_set_text(void* hDlg, const char* text) {
-    SetWindowTextA(hDlg, text);
+    /* batch 495: SetWindowTextA sends WM_SETTEXT to our dialog proc, which
+       synchronously re-enters the compiled DlgProc.  String temporaries live
+       in the statement-scoped arena (pb_str_tmp_*); the re-entered callback
+       resets that arena and overwrites `text` while USER32 is still reading
+       it (008/0690 observed title "\r" instead of " 0 0").  Copy first so the
+       call does not depend on temp lifetime. */
+    if (!text) { SetWindowTextA(hDlg, ""); return; }
+    size_t n = strlen(text);
+    char stackbuf[256];
+    char* copy = stackbuf;
+    if (n + 1 > sizeof(stackbuf)) {
+        copy = (char*)malloc(n + 1);
+        if (!copy) return;
+    }
+    memcpy(copy, text, n + 1);
+    SetWindowTextA(hDlg, copy);
+    if (copy != stackbuf) free(copy);
 }
 /* pb_rect_t is typedef'd above pb_window_new (batch 239) */
 __declspec(dllimport) int __stdcall GetWindowRect(void* hWnd, pb_rect_t* lpRect);

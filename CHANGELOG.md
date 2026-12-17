@@ -5,6 +5,17 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.293 (2026-12-18)
+
+Gary Beene corpus batch 22 finalization: 50 previously unused samples compiled and compared against PB/Win 10. 47 of 50 screenshot pairs are pixel-identical; 2 reviewed PB64-extra cases, 1 nondeterministic case, and 0 unexplained near/diff/no-pair differences.
+
+* **Re-entrant dialog callbacks.** `pb_dialog_set_text` now copies text to a stack or heap buffer before calling `SetWindowTextA`, so a nested `WM_SETTEXT` callback cannot overwrite the temporary string. New `pb_invoke_dialog_cb` saves and restores all callback globals, the NM snapshot and the callstk frame; the nine callback call sites in `pb_wndproc` use it. Gary Beene 0690 (title survives temp-string and nested `WM_SETTEXT` re-entry) is identical.
+* **GRAPHIC control scalar parameters.** The `CONTROL ADD` branch for `TOOLBAR`, `STATUSBAR`, `GRAPHIC` and `HEADER` normalizes `id`, `x`, `y`, `w`, `h`, `style` and `exstyle` to 32-bit values. Gary Beene 1231 creates the Graphic control at the right size and the OpenGL cube renders; identical.
+* **Same-size GRAPHIC BITMAP LOAD.** `pb_graphic_bitmap_load_ex` reads the native bitmap dimensions with `GetObjectA`; when the requested width and height equal the native size it returns the loaded handle unchanged instead of running the 565 quantizer. Quantization now applies only to real resizes. Gary Beene 1224 texture mapping is identical after adding its missing `garyfaceb.bmp` fixture dependency (deterministic generator in `prepare_batch22.py`).
+* **Sample-side 64-bit correction.** Gary Beene 0695 declares `pDoc` as `Quad` so the pointer is not truncated on x64; identical.
+* **Batch 22 measurements.** Compile layer: PB64 x64 50/50, PB/Win 10 x64 50/50, PB64 i686 50/50. Run/semantic layer: 47 identical, 2 reviewed `pb64_extra` (0676 Scintilla notification trace; 1232 in-work window-tree match with PB64 cube and masked PB/Win capture), 1 `nondeterministic` (1212 `Randomize Timer` height field, repeat evidence), 0 near, 0 diff, 0 no_pair, 0 unexplained.
+* **Tests and regression.** `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 10/10, fmt/clippy clean. Full `--compile-all`: x64 575/0, i686 575/0; `--all-headless`: 413 compiled, 409 ran ok, 0 failed, 4 no-exe. `examples/batch499_test.bas` with `batch499_test.bmp` verifies a native-size 4x4 BMP keeps its 24-bit pixels. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.292 (2026-12-17)
 
 PB64Basic overlay include folder for missing Windows constants (GitHub Discussion #13, reported by Erol-2022).

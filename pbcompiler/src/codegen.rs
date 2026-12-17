@@ -25153,16 +25153,24 @@ impl Compiler {
                     if parent.ty != IrType::Ptr {
                         parent = fb.inttoptr(&parent);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
+                    let mut id = self.compile_expr(fb, &call.args[1])?;
                     let text = self.compile_expr(fb, &call.args[2])?;
-                    let x = self.compile_expr(fb, &call.args[3])?;
-                    let y = self.compile_expr(fb, &call.args[4])?;
-                    let w = self.compile_expr(fb, &call.args[5])?;
-                    let h = self.compile_expr(fb, &call.args[6])?;
+                    let mut x = self.compile_expr(fb, &call.args[3])?;
+                    let mut y = self.compile_expr(fb, &call.args[4])?;
+                    let mut w = self.compile_expr(fb, &call.args[5])?;
+                    let mut h = self.compile_expr(fb, &call.args[6])?;
                     let style_v = self.compile_expr(fb, &call.args[8])?;
                     let exstyle_v = self.compile_expr(fb, &call.args[9])?;
-                    // The declared signature takes i32 for both, so normalise
-                    // here: a %CCS_* equate or a LONG variable both land in i32.
+                    // The declared signatures take i32 for these.  Expressions
+                    // such as Lo(Word, CB.lParam)-20 yield i64; passing them
+                    // unconverted miscompiled Control Add Graphic in 044/1231
+                    // (the control was created 0x0).  Normalise every scalar
+                    // argument to the signature's i32 type.
+                    id = self.convert_value(fb, &id, &IrType::I32, &PbType::Long);
+                    x = self.convert_value(fb, &x, &IrType::I32, &PbType::Long);
+                    y = self.convert_value(fb, &y, &IrType::I32, &PbType::Long);
+                    w = self.convert_value(fb, &w, &IrType::I32, &PbType::Long);
+                    h = self.convert_value(fb, &h, &IrType::I32, &PbType::Long);
                     let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
                     let exstyle = self.convert_value(fb, &exstyle_v, &IrType::I32, &PbType::Long);
                     let fname = match call.name.as_str() {
