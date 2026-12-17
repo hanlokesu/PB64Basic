@@ -11,7 +11,7 @@ PB64Basic overlay include folder for missing Windows constants (GitHub Discussio
 
 * **WinExtra.inc overlay.** New `include\PB64Basic\WinExtra.inc`, kept outside Jose Roca's unmodified header folder, provides `%MF_UNCHECKED = &H00000000` (absent from the 3.1.07 headers) and `%TPM_RIGHTBUTTON = &H0002` (defined only in DDT.inc; the WinUser.inc lines are malformed). `#INCLUDE ONCE "WinExtra.inc"` works when the overlay folder is on the include path.
 * **Portable setup integration.** `setup.ps1` appends `IncludeDir=include\PB64Basic` after the chosen Windows API include folder in `PB64Basic.ini`, so the compiler searches the overlay after the main headers, including when setup choice 0 leaves the main IncludeDir empty. `setup.bat` skips the overlay entry when copying IncludeDir into `JKIDE.ini` as `Pb64Inc`.
-* **Packaging and docs.** `README-PB64Basic.txt` points to the overlay folder; `verify_release_zip.py` requires `include/PB64Basic/WinExtra.inc` in the release ZIP (46 checks). Corrected control-character typos in the v0.2.291 CHANGELOG/README note (`examples/batch032_test`, `batch316_mat_test`).
+* **Packaging and docs.** `README-PB64Basic.txt` points to the overlay folder; `verify_release_zip.py` requires `include/PB64Basic/WinExtra.inc` in the release ZIP (42 checks). Corrected control-character typos in the v0.2.291 CHANGELOG/README note (`examples/batch032_test`, `batch316_mat_test`).
 * **Tests.** `examples/batch498_test.bas` verifies both equate values and the include guard. x64 and i686 probes compile and run exit 0 with `#INCLUDE ONCE "WinExtra.inc"`; a relative `PB64Basic.ini` IncludeDir resolves the overlay with an empty main IncludeDir and with a main-plus-overlay pair. No statement coverage change (952 rows, 918 implemented).
 
 
