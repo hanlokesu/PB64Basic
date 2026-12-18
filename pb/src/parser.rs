@@ -21089,6 +21089,17 @@ impl Parser {
                 self.expect(&Token::RParen)?;
                 Ok(e)
             }
+            Token::At => {
+                // Nested prefix dereference: `@@p.field` is `(@@p).field`
+                // in PBWin (all leading `@` bind tighter than `.`), not
+                // `@((@p).field)`.  Consume the inner `@` as part of the
+                // atom so the outer parse_deref_path attaches the member
+                // chain to the fully dereferenced base (WinAPI III
+                // EventSinkEx.inc `@@pUnkSink.cRef`).
+                self.advance();
+                let inner = self.parse_deref_atom()?;
+                Ok(Expr::Deref(Box::new(inner)))
+            }
             Token::Identifier(s) => {
                 let s = s.clone();
                 self.advance();
@@ -22537,6 +22548,8 @@ fn type_from_suffix(name: &str) -> PbType {
         PbType::CurX
     } else if name.ends_with('@') {
         PbType::Cur
+    } else if name.ends_with("$$") {
+        PbType::WString
     } else if name.ends_with('$') {
         PbType::String
     } else {

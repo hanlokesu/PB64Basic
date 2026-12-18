@@ -1747,7 +1747,7 @@ impl Preprocessor {
                             .unwrap_or(false);
                     if ok {
                         let args = extract_paren_args(trimmed, first_end);
-                        let expanded = self.expand_multiline_macro(&def, &args);
+                        let expanded = self.expand_multiline_macro(&def, &args, true);
                         return self.expand_macro_function_calls(&expanded);
                     }
                 }
@@ -1765,7 +1765,73 @@ impl Preprocessor {
                 break;
             }
         }
+        result = self.expand_inline_multiline_macros(&result);
         self.expand_macro_function_calls(&result)
+    }
+
+    /// Expand multi-line regular macros used INSIDE a statement line, e.g.
+    /// `IF VARPTR(guidService) THEN OC_DP(...)` (WINAPI III OLECON.INC).
+    /// The statement-position path above only sees line-leading calls.  Here
+    /// the body is resolved (parameters + #IF) the same way, but without the
+    /// trailing EXIT MACRO label; only single-line/empty expansions are
+    /// spliced so the surrounding statement stays intact.
+    fn expand_inline_multiline_macros(&mut self, text: &str) -> String {
+        let mut current = text.to_string();
+        for _ in 0..64 {
+            let bytes = current.as_bytes();
+            let mut in_string = false;
+            let mut i = 0usize;
+            let mut replaced = false;
+            while i < bytes.len() {
+                let b = bytes[i];
+                if b == b'"' {
+                    in_string = !in_string;
+                    i += 1;
+                    continue;
+                }
+                if in_string || !(b.is_ascii_alphanumeric() || b == b'_') {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < bytes.len()
+                    && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$')
+                {
+                    i += 1;
+                }
+                let name = current[start..i].to_uppercase();
+                let def = match self.macros.get(&name).cloned() {
+                    Some(d) if d.body.len() > 1 && d.kind == MacroKind::Regular => d,
+                    _ => continue,
+                };
+                let mut open = i;
+                while open < bytes.len() && bytes[open].is_ascii_whitespace() {
+                    open += 1;
+                }
+                if open >= bytes.len() || bytes[open] != b'(' {
+                    continue;
+                }
+                let tail = &current[open..];
+                let close = match find_matching_paren(tail) {
+                    Some(c) => c,
+                    None => continue,
+                };
+                let args = split_args(&tail[1..close]);
+                let expanded = self.expand_multiline_macro(&def, &args, false);
+                let trimmed = expanded.trim();
+                if trimmed.contains('\n') {
+                    continue;
+                }
+                let end = open + close + 1;
+                current.replace_range(start..end, trimmed);
+                replaced = true;
+                break;
+            }
+            if !replaced {
+                break;
+            }
+        }
+        current
     }
 
     /// Lower every multi-line MACRO FUNCTION reference in `text`.
@@ -1847,7 +1913,7 @@ impl Preprocessor {
                             .unwrap_or(false);
                     if ok {
                         let args = extract_paren_args(trimmed, name_end);
-                        return Some(self.expand_multiline_macro(&def, &args));
+                        return Some(self.expand_multiline_macro(&def, &args, true));
                     }
                 }
             }
@@ -1982,7 +2048,12 @@ impl Preprocessor {
     /// Expand a multi-line macro for one call site. MACROTEMP identifiers are
     /// suffixed with the current expansion number; EXIT MACRO becomes a GOTO a
     /// generated end label, matching CHW's "GOTO END-MACRO" semantics.
-    fn expand_multiline_macro(&mut self, def: &MacroDef, args: &[String]) -> String {
+    fn expand_multiline_macro(
+        &mut self,
+        def: &MacroDef,
+        args: &[String],
+        with_label: bool,
+    ) -> String {
         let suffix = {
             let expansion = self
                 .macro_expansions
@@ -2016,7 +2087,7 @@ impl Preprocessor {
             }
         }
 
-        if def.kind == MacroKind::Regular {
+        if def.kind == MacroKind::Regular && with_label {
             let end_label = format!("PB_MEND_{}_{}", def.name, suffix);
             for line in lines.iter_mut() {
                 *line = replace_exit_macro(line, &end_label);

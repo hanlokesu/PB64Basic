@@ -5,6 +5,15 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.296 (2026-12-19)
+
+Gary Beene corpus batch 24 finalization: 50 previously unused samples compiled with PB64Basic x64/i686 and PB/Win 10 x64 and compared pixel by pixel. 45 of 50 outcomes are pixel-identical, 4 have no PB/Win reference capture because the PB/Win build crashes during CWindow WebBrowser event setup (PB64 runs), and 1 is an environment-only difference from live foxnews.com page-load timing; 0 near, 0 diff, 0 unexplained.
+
+* **Runtime / controls.** RichEdit1 modal-focus scroll guard preserves the control scroll position across registered window messages and restores the ShowWindow / SetActiveWindow / initial-focus order (0667). RichEdit50W default font, modal edit-like font and dialog default font now follow PB/Win 10 (0619, 0646, 1470, 1471). GRAPHIC `CONTROL SET CLIENT` geometry adds the +2px PB/Win border extent (1174). Fixed-string stores cap the copy length to the destination element size, and WSTRING BSTR slots zero two UTF-16 terminator bytes (0005). New `pb_wcstr_to_bstr` / `pb_wcstr_to_ansi` helpers convert raw UTF-16 C strings.
+* **Codegen and language semantics.** OPTIONAL BYVAL parameters clear result slots by LLVM IR type (1609). Pointer-valued local slots and DWORD/LONG COM pointer fields are widened to I64 on x64, and native 8-byte packing is preserved for Win64 pointer fields in 32-bit headers (1287, 1282). `compile_for` uses an effective I64 wide counter. Parser resolves `$$` as WString before generic string comparison. Preprocessor expands inline multi-line MACRO invocations for WINAPI III OLECON.INC headers, and builtin equates cover LVM / HRESULT / COM / VT_* constants.
+* **Batch 24 measurements.** Compile layer: PB64 x64 50/50, PB/Win 10 x64 50/50, PB64 i686 50/50. Run/semantic layer: 45 identical, 4 reviewed `pb64_extra` (1292, 1293, 1294, 1317: the PB/Win 10 reference exits 0xC0000005 while creating the CWindow WebBrowser event sink; PB64 opens and stays alive), 1 reviewed `environment_diff` (1287: live foxnews.com WebBrowser load timing; blank/blank reruns are identical), 0 near, 0 diff, 0 no_pair, 0 unexplained. 46 plausible pairs = 45 identical + 1 reviewed environment_diff.
+* **Tests and regression.** `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 10/10, fmt/clippy clean. Full `--compile-all`: x64 576/0, i686 576/0; `--all-headless`: 414 compiled / 410 ran ok / 0 failed / 4 no-exe. `examples/batch500_test.bas` remains the release-gate compile/run witness. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.295 (2026-12-18)
 
 Installer fix: `setup.bat` now reports an error and exits with code 1 when a running JK-IDE locks `userdll.dll`, instead of printing a false success message.

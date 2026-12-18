@@ -1434,6 +1434,12 @@ struct Compiler {
     /// may only test a parameter of the current procedure, and needs its
     /// BYVAL/BYREF kind and type.
     current_fn_params: Option<Vec<(String, bool, bool, PbType)>>,
+    /// Local/parameter names in the procedure currently being compiled whose
+    /// DWORD/LONG storage receives a pointer expression (StrPtr/VarPtr, a
+    /// pointer-returning API, pointer arithmetic).  On x64 those slots must
+    /// stay 64-bit; a bare `Local p As Long : p = StrPtr(s) + 8` otherwise
+    /// truncates the address and the next PEEK/POKE faults (1287).
+    current_pointer_locals: HashSet<String>,
 
     // Loop control: stack of (continue_label, exit_label, is_for)
     loop_stack: Vec<LoopInfo>,
@@ -1892,6 +1898,7 @@ impl Compiler {
             thread_methods: std::collections::HashMap::new(),
             class_bases: std::collections::HashMap::new(),
             current_fn_params: None,
+            current_pointer_locals: std::collections::HashSet::new(),
             field_bound_strings: std::collections::HashSet::new(),
             link_files: Vec::new(),
             extern_ptr_vars: std::collections::HashSet::new(),
@@ -2159,6 +2166,18 @@ impl Compiler {
     /// handle spelling and widen the storage.  Only DWORD/LONG scalars are
     /// affected; byte/word arithmetic and user types keep their source width.
     fn is_win64_handle_var_name(name: &str) -> bool {
+        // Classic PBWin COM/DDT code stores raw interface pointers in DWORD
+        // locals with the camel-case `pXxx` spelling (pUnknown, pCPC, pCP,
+        // pDispatch, ...).  On x64 a DWORD slot truncates the pointer and the
+        // next COM call dereferences garbage (OC_CreateObject's pUnknown was
+        // truncated before IUnknown_QueryInterface, 1282).  Detect the
+        // original-case `p` + uppercase prefix before normalize_name() folds
+        // the spelling.  MACROTEMP four-digit suffixes are ignored.
+        let raw = name.trim_end_matches(|c: char| c.is_ascii_digit());
+        let rb = raw.as_bytes();
+        if rb.len() >= 2 && rb[0].eq_ignore_ascii_case(&b'p') && rb[1].is_ascii_uppercase() {
+            return true;
+        }
         let normalized = normalize_name(name);
         // MACROTEMP identifiers get a four-digit expansion suffix
         // (`pProc0001`).  Strip it before the conventional-prefix checks; the
@@ -2213,7 +2232,8 @@ impl Compiler {
     fn effective_var_type(&self, name: &str, pb: &PbType) -> (IrType, PbType) {
         if !self.module.is_32bit()
             && matches!(pb, PbType::Dword | PbType::Long)
-            && Self::is_win64_handle_var_name(name)
+            && (Self::is_win64_handle_var_name(name)
+                || self.current_pointer_locals.contains(&normalize_name(name)))
         {
             (IrType::I64, PbType::Quad)
         } else {
@@ -2279,6 +2299,18 @@ impl Compiler {
             "BYREF",
         ];
         if EXACT.contains(&n.as_str()) {
+            return true;
+        }
+        // COM/DDT helper headers spell pointer members with the Hungarian
+        // `m_p...` / `m_lp...` prefix (OC_DATA.m_pthis, m_pUnkSink, m_pEvtObj,
+        // m_pIFontDisp, ...) while declaring them DWORD for 32-bit PBWin.
+        // On x64 those slots hold 64-bit COM interface pointers: leaving them
+        // 4 bytes truncated OBJPTR values and made OC_Unadvise dereference a
+        // bogus vtable (1282, 0xC0000005).
+        let lower = name.to_ascii_lowercase();
+        if (lower.starts_with("m_p") && lower.len() > 3)
+            || (lower.starts_with("m_lp") && lower.len() > 4)
+        {
             return true;
         }
         // A callback member is a function pointer even when the 32-bit header
@@ -2996,6 +3028,12 @@ impl Compiler {
         );
         self.module
             .declare_function("pb_ansi_to_wide", &IrType::Ptr, &[IrType::Ptr], false);
+        self.module
+            .declare_function("pb_wide_bstr_to_ansi", &IrType::Ptr, &[IrType::Ptr], false);
+        self.module
+            .declare_function("pb_wcstr_to_bstr", &IrType::Ptr, &[IrType::Ptr], false);
+        self.module
+            .declare_function("pb_wcstr_to_ansi", &IrType::Ptr, &[IrType::Ptr], false);
         self.module.declare_function(
             "pb_wstr_left",
             &IrType::Ptr,
@@ -10119,10 +10157,15 @@ impl Compiler {
         // reuse that packing on x64 would put iItem@4/pszText@12 and comctl32
         // then reads a misaligned pointer and faults inside CBEM_INSERTITEM.
         let mut struct_align = td.align;
-        if !self.module.is_32bit()
-            && (struct_align == 1 || name == "EDITSTREAM")
-            && self.type_needs_win64_native(td)
-        {
+        // The 32-bit PBWin headers spell Win64 pointer fields as DWORD/LONG and
+        // routinely declare the enclosing TYPE /* DWORD */ (e.g. CREATESTRUCTW,
+        // LVITEMW).  Widening the field to i64 is not enough: keeping the
+        // 4-byte packing aligns pszText to +20 instead of +24 (LVITEMW) and
+        // puts CREATESTRUCTW.lpszName at +52 instead of +56, so comctl32 /
+        // user32 read a garbage pointer (0005 blank virtual ListView, 1282
+        // crash in OC_OleContainerProc).  Such structures must use NATIVE
+        // Win64 alignment regardless of the alignment token in the header.
+        if !self.module.is_32bit() && struct_align != 0 && self.type_needs_win64_native(td) {
             struct_align = 0; // NATIVE: each field uses its natural boundary
         }
         let is_fill = td.fill;
@@ -11368,6 +11411,77 @@ impl Compiler {
         }
     }
 
+    fn collect_pointer_assigned_vars(body: &[Statement]) -> HashSet<String> {
+        let mut out = HashSet::new();
+        loop {
+            let before = out.len();
+            Self::scan_pointer_assignments(body, &mut out);
+            if out.len() == before {
+                break;
+            }
+        }
+        out
+    }
+
+    fn scan_pointer_assignments(body: &[Statement], out: &mut HashSet<String>) {
+        for stmt in body {
+            match stmt {
+                Statement::Assign(a) => {
+                    if let Expr::Variable(name) = &a.target {
+                        if Self::expr_is_pointer_source(&a.value, out) {
+                            out.insert(normalize_name(name));
+                        }
+                    }
+                }
+                Statement::Block(inner) => Self::scan_pointer_assignments(inner, out),
+                Statement::If(s) => {
+                    Self::scan_pointer_assignments(&s.then_body, out);
+                    for clause in &s.elseif_clauses {
+                        Self::scan_pointer_assignments(&clause.body, out);
+                    }
+                    Self::scan_pointer_assignments(&s.else_body, out);
+                }
+                Statement::For(s) => Self::scan_pointer_assignments(&s.body, out),
+                Statement::ForEach(s) => Self::scan_pointer_assignments(&s.body, out),
+                Statement::DoLoop(s) => Self::scan_pointer_assignments(&s.body, out),
+                Statement::WhileWend(s) => Self::scan_pointer_assignments(&s.body, out),
+                Statement::SelectCase(s) => {
+                    Self::scan_pointer_assignments(&s.pre_body, out);
+                    for clause in &s.cases {
+                        Self::scan_pointer_assignments(&clause.body, out);
+                    }
+                    Self::scan_pointer_assignments(&s.else_body, out);
+                }
+                Statement::Try(s) => {
+                    Self::scan_pointer_assignments(&s.body, out);
+                    Self::scan_pointer_assignments(&s.catch, out);
+                    Self::scan_pointer_assignments(&s.finally, out);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn expr_is_pointer_source(expr: &Expr, pointer_vars: &HashSet<String>) -> bool {
+        match expr {
+            Expr::Varptr(_) => true,
+            Expr::Variable(name) => pointer_vars.contains(&normalize_name(name)),
+            Expr::FunctionCall(name, _) => {
+                let n = normalize_name(name);
+                matches!(
+                    n.as_str(),
+                    "STRPTR" | "VARPTR" | "CODEPTR" | "ADDRESS" | "OBJPTR" | "OBJPTR32"
+                ) || Self::declare_return_is_win64_pointer(name)
+            }
+            Expr::BinaryOp(BinaryOp::Add | BinaryOp::Sub, a, b) => {
+                Self::expr_is_pointer_source(a, pointer_vars)
+                    || Self::expr_is_pointer_source(b, pointer_vars)
+            }
+            Expr::ByvalOverride(inner) => Self::expr_is_pointer_source(inner, pointer_vars),
+            _ => false,
+        }
+    }
+
     fn body_returns_pointer_value(body: &[Statement], pointer_vars: &HashSet<String>) -> bool {
         for stmt in body {
             match stmt {
@@ -11468,12 +11582,45 @@ impl Compiler {
             .clone()
             .or_else(|| ds.raw_name.clone())
             .unwrap_or_else(|| name.clone());
+        // On x64, Win64 stores several per-window slots (GWL_USERDATA / index 0,
+        // GWLP_WNDPROC, GWLP_HINSTANCE, ...) as 64-bit LONG_PTRs.  The 32-bit
+        // PBWin headers only declare Get/SetWindowLongA/W, and a 32-bit
+        // GetWindowLong returns at most 32 bits while SetWindowLong truncates
+        // its value argument to 32 bits.  OLECON.INC parks its OC_DATA* in
+        // SetWindowLong(hwnd, 0, pdata) and reads it back in the window proc,
+        // so without the Ptr mapping the pointer was truncated and the next
+        // WM_DESTROY dereference crashed (1282, 0xC0000005).  Route the
+        // A/W/Ptr spellings to the real *Ptr APIs with a pointer-sized return
+        // and pointer-sized new value on x64; i686 keeps the original import.
+        let windows_long_ptr = !self.module.is_32bit()
+            && matches!(
+                name.as_str(),
+                "GETWINDOWLONGA"
+                    | "GETWINDOWLONGW"
+                    | "GETWINDOWLONG"
+                    | "GETWINDOWLONGPTRA"
+                    | "GETWINDOWLONGPTRW"
+                    | "SETWINDOWLONGA"
+                    | "SETWINDOWLONGW"
+                    | "SETWINDOWLONG"
+                    | "SETWINDOWLONGPTRA"
+                    | "SETWINDOWLONGPTRW"
+            );
         let is_defwin = raw_ir_name.eq_ignore_ascii_case("DefWindowProcA")
             || raw_ir_name.eq_ignore_ascii_case("DefWindowProcW")
             || name == "DEFWINDOWPROCA"
             || name == "DEFWINDOWPROCW";
         let ir_name = if is_defwin {
             "pb_defwindowproc".to_string()
+        } else if windows_long_ptr {
+            let wide = raw_ir_name.to_ascii_lowercase().ends_with('a')
+                && !raw_ir_name.to_ascii_lowercase().ends_with("ptr");
+            let base = if name.starts_with("GET") {
+                "GetWindowLongPtr"
+            } else {
+                "SetWindowLongPtr"
+            };
+            format!("{}{}", base, if wide { "A" } else { "W" })
         } else {
             raw_ir_name
         };
@@ -11496,7 +11643,8 @@ impl Compiler {
                     && !self.module.is_32bit()
                     && matches!(p.pb_type, PbType::Dword | PbType::Long)
                     && (Self::declare_param_name_is_pointer(&p.name)
-                        || Self::is_win64_pointer_field_name(&p.name))
+                        || Self::is_win64_pointer_field_name(&p.name)
+                        || (windows_long_ptr && p.name.eq_ignore_ascii_case("dwNewLong")))
                 {
                     ir_type = IrType::I64;
                 }
@@ -11641,7 +11789,8 @@ impl Compiler {
                     && !self.module.is_32bit()
                     && matches!(p.pb_type, PbType::Dword | PbType::Long)
                     && (Self::declare_param_name_is_pointer(&p.name)
-                        || Self::is_win64_pointer_field_name(&p.name))
+                        || Self::is_win64_pointer_field_name(&p.name)
+                        || (windows_long_ptr && p.name.eq_ignore_ascii_case("dwNewLong")))
                 {
                     ir_type = IrType::I64;
                 }
@@ -11708,9 +11857,10 @@ impl Compiler {
 
         if ds.is_function {
             let mut ret_type = Self::ir_type_for(&ds.return_type);
-            if !self.module.is_32bit()
-                && matches!(ds.return_type, PbType::Dword | PbType::Long)
-                && (Self::declare_return_is_win64_pointer(&ir_name))
+            if windows_long_ptr
+                || (!self.module.is_32bit()
+                    && matches!(ds.return_type, PbType::Dword | PbType::Long)
+                    && Self::declare_return_is_win64_pointer(&ir_name))
             {
                 ret_type = IrType::I64;
             }
@@ -12440,11 +12590,25 @@ impl Compiler {
                 })
                 .collect(),
         );
+        self.current_pointer_locals = Self::collect_pointer_assigned_vars(&fd.body);
         self.symbols.clear_locals();
 
-        // Allocate return value storage
+        // Allocate return value storage.  Only string-returning functions
+        // default to the empty BSTR; interface/object/pointer returns must
+        // default to NULL.  Initialising every Ptr return to the empty-string
+        // sentinel made an early-exit interface function such as
+        // OC_GetDispatch() return a non-null bogus "object" pointer (1282:
+        // CWindow called Navigate2 on the empty BSTR and crashed).
+        let ret_is_string = matches!(
+            &fd.return_type,
+            PbType::String
+                | PbType::WString
+                | PbType::FixedString(_)
+                | PbType::AsciiZ(_)
+                | PbType::FixedWString(_, _)
+        );
         let retval_ptr = fb.alloca(&ret_ir);
-        if ret_ir == IrType::Ptr {
+        if ret_ir == IrType::Ptr && ret_is_string {
             fb.store(
                 &Val::new(self.empty_string_name.clone(), IrType::Ptr),
                 &retval_ptr,
@@ -12528,6 +12692,7 @@ impl Compiler {
         self.current_fn_return_type = None;
         self.current_fn_retval_ptr = None;
         self.current_fn_params = None;
+        self.current_pointer_locals.clear();
         self.gosub_context = None;
         self.onerror_handler = None;
         self.onerror_checkpoints.clear();
@@ -12607,6 +12772,7 @@ impl Compiler {
                 })
                 .collect(),
         );
+        self.current_pointer_locals = Self::collect_pointer_assigned_vars(&sd.body);
         self.symbols.clear_locals();
 
         // Bind parameters
@@ -12650,6 +12816,7 @@ impl Compiler {
 
         self.current_fn_name = None;
         self.current_fn_params = None;
+        self.current_pointer_locals.clear();
         self.gosub_context = None;
         self.onerror_handler = None;
         self.onerror_checkpoints.clear();
@@ -14474,6 +14641,20 @@ impl Compiler {
         }
     }
 
+    /// True when the expression dereferences a `WSTRINGZ PTR` member/local.
+    /// The resulting pointer is a raw NUL-terminated UTF-16 C string, not a
+    /// PB WSTRING BSTR (which carries a 4-byte byte-length prefix).
+    fn expr_is_raw_wide_ptr(&mut self, e: &Expr) -> bool {
+        if let Expr::Deref(inner) = e {
+            matches!(
+                self.expr_pb_type(inner),
+                Some(PbType::Pointer(it)) if *it == PbType::WString
+            )
+        } else {
+            false
+        }
+    }
+
     fn compile_assign(&mut self, fb: &mut FunctionBuilder, assign: &AssignStmt) -> PbResult<()> {
         // batch298: PROPERTY SET — `o.Prop(...) = expr` / `o.Prop = expr` is
         // not a storage write.  It lowers to the <Class>_<Prop>_Set procedure
@@ -15022,7 +15203,23 @@ impl Compiler {
                         // Dynamic STRING variable: copy rather than alias.  The
                         // value may be a literal, a user variable or a temporary
                         // from the statement arena (CHR$/concatenation).
-                        let src = value;
+                        let src = if self.expr_is_wstring(&assign.value) {
+                            if self.expr_is_raw_wide_ptr(&assign.value) {
+                                fb.call(
+                                    &IrType::Ptr,
+                                    "pb_wcstr_to_ansi",
+                                    std::slice::from_ref(&value),
+                                )
+                            } else {
+                                fb.call(
+                                    &IrType::Ptr,
+                                    "pb_wide_bstr_to_ansi",
+                                    std::slice::from_ref(&value),
+                                )
+                            }
+                        } else {
+                            value
+                        };
                         let slot = Val::new(ptr_name, IrType::Ptr);
                         let slen = fb.call(&IrType::I32, "pb_str_len", std::slice::from_ref(&src));
                         fb.call_void("pb_str_assign_copy", &[slot, src, slen]);
@@ -16091,7 +16288,35 @@ impl Compiler {
                             "PEEKPTR requires a pointer and an index".to_string(),
                         ));
                     }
-                    let base = self.compile_expr(fb, &indices[0])?;
+                    let base = if !self.module.is_32bit()
+                        && matches!(
+                            &indices[0],
+                            Expr::Deref(vi)
+                                if matches!(
+                                    vi.as_ref(),
+                                    Expr::Variable(v)
+                                        if self
+                                            .symbols
+                                            .lookup(&normalize_name(v))
+                                            .map(|i| matches!(i.pb_type, PbType::Pointer(_)))
+                                            .unwrap_or(false)
+                                )
+                        ) {
+                        let vi = match &indices[0] {
+                            Expr::Deref(vi) => vi,
+                            _ => unreachable!(),
+                        };
+                        let pv = self.compile_expr(fb, vi)?;
+                        let pv_ptr = if pv.ty == IrType::Ptr {
+                            pv
+                        } else {
+                            let b64 = self.to_i64(fb, &pv);
+                            fb.inttoptr(&b64)
+                        };
+                        fb.load(&IrType::Ptr, &pv_ptr)
+                    } else {
+                        self.compile_expr(fb, &indices[0])?
+                    };
                     let base_ptr = if base.ty == IrType::Ptr {
                         base
                     } else {
@@ -16182,6 +16407,15 @@ impl Compiler {
                         let ptr_ty = Self::ir_type_for(&slot_pb);
                         let ptr_val = fb.load(&ptr_ty, &slot);
                         Ok((ptr_val, (**target).clone()))
+                    }
+                    // Nested prefix dereference `@@p.field` (WinAPI III
+                    // EventSinkEx.inc uses `@@pUnkSink.cRef`): the first `@`
+                    // yields a UDT lvalue whose leading slot holds the next
+                    // pointer (`pVtblAddr` -> vtable/struct).  Load that
+                    // pointer and keep the same UDT shape for the member GEP.
+                    PbType::UserDefined(t) if matches!(inner.as_ref(), Expr::Deref(_)) => {
+                        let ptr_val = fb.load(&IrType::Ptr, &slot);
+                        Ok((ptr_val, PbType::UserDefined(t.clone())))
                     }
                     _ => Err(PbError::runtime(format!(
                         "Dereference (@) of non-PTR expression: {:?}",
@@ -21923,6 +22157,28 @@ impl Compiler {
                         "QUAD" | "DOUBLE" | "EXT" | "CUR" | "CUX" => 8,
                         _ => 1,
                     };
+                    // Legacy x64 COM/DDT code converts a raw interface pointer
+                    // stored in a DWORD field into an object variable with
+                    // `POKE DWORD, VARPTR(pEvtObj), @pData.m_pEvtObj`.  An
+                    // object variable is an 8-byte slot on x64; a 4-byte poke
+                    // left the upper half of the pointer uninitialized and the
+                    // next method call (pEvtObj.AddRef) jumped through garbage
+                    // (OC_Unadvise, 1282 0xC0000005).  When the destination is
+                    // VARPTR of a pointer/object variable, store the full
+                    // pointer-sized value instead.
+                    let poke_ptr_var = !self.module.is_32bit()
+                        && matches!(dt.as_str(), "DWORD" | "LONG")
+                        && matches!(
+                            addr_expr,
+                            Expr::Varptr(inner)
+                                if matches!(
+                                    inner.as_ref(),
+                                    Expr::Variable(o)
+                                        if self.symbols.lookup(&normalize_name(o))
+                                            .map(|i| i.ir_type == IrType::Ptr)
+                                            .unwrap_or(false)
+                                )
+                        );
                     for (i, val_expr) in rest.iter().skip(1).enumerate() {
                         let v = self.compile_expr(fb, val_expr)?;
                         let addr = if i == 0 {
@@ -21941,8 +22197,17 @@ impl Compiler {
                                 fb.call_void("pb_poke16", &[addr, iv])
                             }
                             "DWORD" | "LONG" => {
-                                let iv = self.to_i32(fb, &v);
-                                fb.call_void("pb_poke32", &[addr, iv])
+                                if poke_ptr_var && i == 0 {
+                                    let qv = if v.ty == IrType::Ptr {
+                                        fb.ptrtoint_native(&v, false)
+                                    } else {
+                                        self.to_i64(fb, &v)
+                                    };
+                                    fb.call_void("pb_poke64", &[addr, qv])
+                                } else {
+                                    let iv = self.to_i32(fb, &v);
+                                    fb.call_void("pb_poke32", &[addr, iv])
+                                }
                             }
                             "QUAD" => {
                                 let qv = self.to_i64(fb, &v);
@@ -31727,7 +31992,13 @@ impl Compiler {
                 let default_val = if Self::is_string_pb(&param.pb_type) {
                     Val::new(self.empty_string_name.clone(), IrType::Ptr)
                 } else {
-                    let ir_type = Self::ir_type_for(&param.pb_type);
+                    // Use the EFFECTIVE parameter type, not ir_type_for(pb_type):
+                    // an OPTIONAL BYVAL lpParam AS DWORD promoted to i64 on x64
+                    // must keep its full 8-byte stack slot.  Pushing a bare i32 0
+                    // wrote only 4 bytes into the outgoing stack slot and left the
+                    // upper half stale (CWindow.AddWebBrowserControl omitted
+                    // lpParam arrived as 0x00007FF600000020 and OLECON crashed).
+                    let ir_type = param.ir_type.clone();
                     Val::new(ir_type.zero_literal(), ir_type)
                 };
                 compiled.push(default_val);
@@ -31811,29 +32082,42 @@ impl Compiler {
         let var_name = normalize_name(&for_stmt.var);
         let var_ptr_name = self.ensure_variable_ptr(fb, &var_name, &for_stmt.var)?;
         let var_info = self.symbols.lookup(&var_name).cloned().unwrap();
-        let var_ir = var_info.ir_type.clone();
-        let var_pb = var_info.pb_type.clone();
+        let (var_ir, var_pb) = self.effective_var_type(&var_name, &var_info.pb_type);
+        let wide = var_ir == IrType::I64;
 
-        // Compute and store start using the loop variable's declared type.
-        // The old code stored/loaded i32 directly through var_ptr; for
-        // BYTE/WORD/INTEGER counters that wrote past the slot and left the
-        // counter stuck at its first value (batch19 1534, Error 9).
+        // Compute and store start using the loop variable's effective type.
+        // Pointer-promoted LONG locals (batch24 1287: p = STRPTR(s)) must
+        // keep all 64 bits through the FOR start/limit/step/compare/increment;
+        // truncating the bound to i32 sent the first PEEK/POKE to a bogus
+        // address and crashed the process.
         let start = self.compile_expr(fb, &for_stmt.start)?;
         // PBWin rounds a floating-point FOR bound/step to the integer loop
         // counter type with banker's rounding (18.75 -> 19, 18.5 -> 18);
         // plain fptosi truncated 150/8 to 18 and shifted every hatch line
         // in batch 23 sample 0997.
-        let start_i32 = if start.ty.is_float() {
+        let start_conv = if wide {
+            if start.ty.is_float() {
+                fb.fptosi_round(&start, &IrType::I64)
+            } else {
+                self.to_i64(fb, &start)
+            }
+        } else if start.ty.is_float() {
             fb.fptosi_round(&start, &IrType::I32)
         } else {
             self.to_i32(fb, &start)
         };
         let var_ptr = Val::new(var_ptr_name.clone(), IrType::Ptr);
-        let start_var = self.convert_value(fb, &start_i32, &var_ir, &var_pb);
+        let start_var = self.convert_value(fb, &start_conv, &var_ir, &var_pb);
         fb.store(&start_var, &var_ptr);
 
         let end_val = self.compile_expr(fb, &for_stmt.end)?;
-        let end_i32 = if end_val.ty.is_float() {
+        let end_conv = if wide {
+            if end_val.ty.is_float() {
+                fb.fptosi_round(&end_val, &IrType::I64)
+            } else {
+                self.to_i64(fb, &end_val)
+            }
+        } else if end_val.ty.is_float() {
             fb.fptosi_round(&end_val, &IrType::I32)
         } else {
             self.to_i32(fb, &end_val)
@@ -31841,19 +32125,28 @@ impl Compiler {
 
         let step_val = if let Some(ref step) = for_stmt.step {
             let s = self.compile_expr(fb, step)?;
-            if s.ty.is_float() {
+            if wide {
+                if s.ty.is_float() {
+                    fb.fptosi_round(&s, &IrType::I64)
+                } else {
+                    self.to_i64(fb, &s)
+                }
+            } else if s.ty.is_float() {
                 fb.fptosi_round(&s, &IrType::I32)
             } else {
                 self.to_i32(fb, &s)
             }
+        } else if wide {
+            fb.const_i64(1)
         } else {
             fb.const_i32(1)
         };
 
         // Store end and step in locals so they survive across iterations
-        let end_ptr = fb.alloca(&IrType::I32);
-        fb.store(&end_i32, &end_ptr);
-        let step_ptr = fb.alloca(&IrType::I32);
+        let bound_ty = if wide { IrType::I64 } else { IrType::I32 };
+        let end_ptr = fb.alloca(&bound_ty);
+        fb.store(&end_conv, &end_ptr);
+        let step_ptr = fb.alloca(&bound_ty);
         fb.store(&step_val, &step_ptr);
 
         let cond_label = fb.next_label("for.cond");
@@ -31866,10 +32159,18 @@ impl Compiler {
         // Condition
         fb.label(&cond_label);
         let cur_val = self.compile_expr(fb, &Expr::Variable(for_stmt.var.clone()))?;
-        let cur = self.to_i32(fb, &cur_val);
-        let end = fb.load(&IrType::I32, &end_ptr);
-        let step = fb.load(&IrType::I32, &step_ptr);
-        let zero = fb.const_i32(0);
+        let cur = if wide {
+            self.to_i64(fb, &cur_val)
+        } else {
+            self.to_i32(fb, &cur_val)
+        };
+        let end = fb.load(&bound_ty, &end_ptr);
+        let step = fb.load(&bound_ty, &step_ptr);
+        let zero = if wide {
+            fb.const_i64(0)
+        } else {
+            fb.const_i32(0)
+        };
         let step_pos = fb.icmp("sgt", &step, &zero);
         let cond_le = fb.icmp("sle", &cur, &end);
         let cond_ge = fb.icmp("sge", &cur, &end);
@@ -31898,8 +32199,12 @@ impl Compiler {
         // Increment
         fb.label(&incr_label);
         let cur2_val = self.compile_expr(fb, &Expr::Variable(for_stmt.var.clone()))?;
-        let cur2 = self.to_i32(fb, &cur2_val);
-        let step2 = fb.load(&IrType::I32, &step_ptr);
+        let cur2 = if wide {
+            self.to_i64(fb, &cur2_val)
+        } else {
+            self.to_i32(fb, &cur2_val)
+        };
+        let step2 = fb.load(&bound_ty, &step_ptr);
         let next = fb.add(&cur2, &step2);
         let next_var = self.convert_value(fb, &next, &var_ir, &var_pb);
         fb.store(&next_var, &var_ptr);
@@ -34733,19 +35038,56 @@ impl Compiler {
                 // so the address of slot i is `(*(void***)p) + i*8`, not
                 // `p + i*8`: the vtable pointer must be loaded first.
                 if let Expr::FunctionCall(n, args) = _inner.as_ref() {
+                    // The PBWin COM wrapper idiom `CALL DWORD @@pthis[0]`
+                    // declares pthis AS DWORD PTR.  The parser models the
+                    // double-deref as PEEKPTR(@pthis, i): `@pthis` is a DWORD
+                    // in 32-bit PBWin, but on x64 that slot is the full
+                    // 64-bit vtable pointer.  Loading it as i32 truncated the
+                    // vtable address and crashed on the first wrapper call
+                    // (IUnknown_QueryInterface, 1282).  Load the slot as
+                    // pointer-width when the dereferenced variable is a PTR.
+                    let deref_ptr_var = matches!(
+                        &args[0],
+                        Expr::Deref(vi)
+                            if matches!(
+                                vi.as_ref(),
+                                Expr::Variable(v)
+                                    if self
+                                        .symbols
+                                        .lookup(&normalize_name(v))
+                                        .map(|i| matches!(i.pb_type, PbType::Pointer(_)))
+                                        .unwrap_or(false)
+                            )
+                    );
                     if n.eq_ignore_ascii_case("PEEKPTR")
                         && args.len() == 2
                         && !self.module.is_32bit()
-                        && matches!(self.expr_pb_type(&args[0]), Some(PbType::Pointer(_)))
+                        && (deref_ptr_var
+                            || matches!(self.expr_pb_type(&args[0]), Some(PbType::Pointer(_))))
                     {
-                        let obj = self.compile_expr(fb, &args[0])?;
-                        let obj_ptr = if obj.ty == IrType::Ptr {
-                            obj
+                        let vt = if deref_ptr_var {
+                            let vi = match &args[0] {
+                                Expr::Deref(vi) => vi,
+                                _ => unreachable!(),
+                            };
+                            let pv = self.compile_expr(fb, vi)?;
+                            let pv_ptr = if pv.ty == IrType::Ptr {
+                                pv
+                            } else {
+                                let b64 = self.to_i64(fb, &pv);
+                                fb.inttoptr(&b64)
+                            };
+                            fb.load(&IrType::Ptr, &pv_ptr)
                         } else {
-                            let b64 = self.to_i64(fb, &obj);
-                            fb.inttoptr(&b64)
+                            let obj = self.compile_expr(fb, &args[0])?;
+                            let obj_ptr = if obj.ty == IrType::Ptr {
+                                obj
+                            } else {
+                                let b64 = self.to_i64(fb, &obj);
+                                fb.inttoptr(&b64)
+                            };
+                            fb.load(&IrType::Ptr, &obj_ptr)
                         };
-                        let vt = fb.load(&IrType::Ptr, &obj_ptr);
                         let idx_val = self.compile_expr(fb, &args[1])?;
                         let idx = self.to_i64(fb, &idx_val);
                         let stride = self.pointer_width() as i64;
@@ -38827,9 +39169,47 @@ impl Compiler {
                         "PEEKPTR requires a pointer and an index".to_string(),
                     )));
                 }
-                let base = match self.compile_expr(fb, &args[0]) {
-                    Ok(v) => v,
-                    Err(e) => return Some(Err(e)),
+                // PBWin COM wrapper idiom `@@pthis[i]`: the parser delivers
+                // PEEKPTR(@pthis, i).  pthis is declared AS DWORD PTR in the
+                // 32-bit headers, but on x64 the slot at *pthis is the full
+                // 64-bit vtable pointer; loading it as i32 and indexing gave a
+                // truncated vtable address (IUnknown_QueryInterface crash,
+                // 1282).  Load that slot pointer-width here.
+                let deref_ptr_var = !self.module.is_32bit()
+                    && matches!(
+                        &args[0],
+                        Expr::Deref(vi)
+                            if matches!(
+                                vi.as_ref(),
+                                Expr::Variable(v)
+                                    if self
+                                        .symbols
+                                        .lookup(&normalize_name(v))
+                                        .map(|i| matches!(i.pb_type, PbType::Pointer(_)))
+                                        .unwrap_or(false)
+                            )
+                    );
+                let base = if deref_ptr_var {
+                    let vi = match &args[0] {
+                        Expr::Deref(vi) => vi,
+                        _ => unreachable!(),
+                    };
+                    let pv = match self.compile_expr(fb, vi) {
+                        Ok(v) => v,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    let pv_ptr = if pv.ty == IrType::Ptr {
+                        pv
+                    } else {
+                        let b64 = self.to_i64(fb, &pv);
+                        fb.inttoptr(&b64)
+                    };
+                    fb.load(&IrType::Ptr, &pv_ptr)
+                } else {
+                    match self.compile_expr(fb, &args[0]) {
+                        Ok(v) => v,
+                        Err(e) => return Some(Err(e)),
+                    }
                 };
                 let base_ptr = if base.ty == IrType::Ptr {
                     base

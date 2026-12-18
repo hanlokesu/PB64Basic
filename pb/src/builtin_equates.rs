@@ -638,6 +638,53 @@ pub const PB_BUILTIN_EQUATES: &[(&str, i64)] = &[
     ("%ICC_STANDARD_CLASSES", 0x4000),
     ("%ICC_LINK_CLASS", 0x8000),
     ("%LVM_FIRST", 0x1000),
+    /* CommCtrl.inc comments these out because the PBWin compiler itself
+    predefines them; without built-in entries PB64Basic silently folded
+    them to 0 with an "unknown equate" warning.  ListView_SetItemCountEx
+    then sent message 0, leaving the virtual ListView with zero rows and
+    no LVN_GETDISPINFO callback (batch24 0005). */
+    ("%LVM_SETITEMSTATE", 0x102B),
+    ("%LVM_SETITEMCOUNT", 0x102F),
+    ("%LVM_GETSUBITEMRECT", 0x1038),
+    /* PBWin compiler-predefined COM / VARIANT constants (also absent from
+    WINAPI III because the compiler supplies them).  The OLE event and
+    WebBrowser wrappers use these as HRESULT returns and Variant VT_*
+    values; treating E_NOTIMPL/E_NOINTERFACE/E_INVALIDARG/DISP_E_* as 0
+    made failed calls look like S_OK. */
+    ("%S_OK", 0x00000000),
+    ("%S_FALSE", 0x00000001),
+    ("%E_NOTIMPL", 0x80004001),
+    ("%E_NOINTERFACE", 0x80004002),
+    ("%E_POINTER", 0x80004003),
+    ("%E_FAIL", 0x80004005),
+    ("%E_INVALIDARG", 0x80070057),
+    ("%DISP_E_UNKNOWNINTERFACE", 0x80020001),
+    ("%DISP_E_MEMBERNOTFOUND", 0x80020003),
+    ("%VT_EMPTY", 0),
+    ("%VT_NULL", 1),
+    ("%VT_I2", 2),
+    ("%VT_I4", 3),
+    ("%VT_R4", 4),
+    ("%VT_R8", 5),
+    ("%VT_CY", 6),
+    ("%VT_DATE", 7),
+    ("%VT_BSTR", 8),
+    ("%VT_DISPATCH", 9),
+    ("%VT_ERROR", 10),
+    ("%VT_BOOL", 11),
+    ("%VT_VARIANT", 12),
+    ("%VT_UNKNOWN", 13),
+    ("%VT_DECIMAL", 14),
+    ("%VT_I1", 16),
+    ("%VT_UI1", 17),
+    ("%VT_UI2", 18),
+    ("%VT_UI4", 19),
+    ("%VT_I8", 20),
+    ("%VT_UI8", 21),
+    ("%VT_INT", 22),
+    ("%VT_UINT", 23),
+    ("%VT_ARRAY", 0x2000),
+    ("%VT_BYREF", 0x4000),
     ("%ILC_MASK", 0x1),
     ("%ILC_COLOR", 0x0),
     ("%ILC_COLORDDB", 0xFE),

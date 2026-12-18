@@ -4039,10 +4039,10 @@ void pb_parse_array_fixed(const char* str, const char* delim, int mode,
     #define PB_STORE_FIXED(fs, fe) do {                                    \
         if (filled < capacity) {                                           \
             char* slot = target + (size_t)filled * (size_t)elem_size;      \
-            size_t flen = (size_t)((fe) - (fs));                           \
-            if (flen > (size_t)elem_size) flen = (size_t)elem_size;        \
+            size_t copy_len = (size_t)((fe) - (fs));                       \
+            if (copy_len > (size_t)elem_size) copy_len = (size_t)elem_size; \
             memset(slot, 0, (size_t)elem_size);                            \
-            if (flen) memcpy(slot, (fs), flen);                            \
+            if (copy_len) memcpy(slot, (fs), copy_len);                    \
             filled++;                                                      \
         }                                                                  \
     } while (0)
@@ -8525,17 +8525,24 @@ void pb_str_assign_copy(char** slot, const char* src, unsigned len) {
        a STRPTR into the old buffer across the assignment and expect it to stay
        live.  String constants live in read-only memory, so test writability
        before reusing. */
-    if (*slot && (unsigned)pb_str_len(*slot) == len && !IsBadWritePtr(*slot, len + 1)) {
+    if (*slot && (unsigned)pb_str_len(*slot) == len && !IsBadWritePtr(*slot, len + 2)) {
         if (src && len) memmove(*slot, src, len);
+        /* WSTRING locals are stored as UTF-16 bytes in the same BSTR slot
+           whose byte length is 2 per code unit.  Zero TWO terminator bytes:
+           leaving byte len+1 as uninitialised malloc garbage made Unicode
+           consumers (ListView LVN_GETDISPINFOW) read past the space as
+           " \uXXXX..." and draw an ellipsis (batch24 0005 rows 4-7). */
         (*slot)[len] = 0;
+        (*slot)[len + 1] = 0;
         return;
     }
-    char* buf = (char*)malloc(len + 5);   /* 4-byte length header + data + NUL */
+    char* buf = (char*)malloc(len + 6);   /* 4-byte length header + data + 2 NUL */
     if (!buf) return;
     *(unsigned*)buf = len;
     char* data = buf + 4;
     if (src && len) memcpy(data, src, len);
     data[len] = 0;
+    data[len + 1] = 0;
     *slot = data;
 }
 
@@ -10920,6 +10927,76 @@ char* pb_ansi_to_wide(const char* ansi) {
       tmp[n*2] = 0; tmp[n*2+1] = 0;
       char* result = pb_bstr_alloc(tmp, (unsigned int)(n * 2));
       free(tmp); return result; }
+#endif
+}
+
+/* Raw NUL-terminated UTF-16 C string (WSTRINGZ PTR / LPCWSTR struct member,
+   CREATESTRUCTW.lpszName) -> freshly allocated UTF-16 BSTR. */
+char* pb_wcstr_to_bstr(const void* wv) {
+    const unsigned short* w = (const unsigned short*)wv;
+    unsigned int n = 0;
+    if (!w) return pb_bstr_alloc("", 0);
+    while (n < 1048576u && w[n]) n++;
+    return pb_bstr_alloc((const char*)w, n * 2u);
+}
+
+/* Raw UTF-16 C string -> ANSI BSTR (auto WSTRINGZ -> STRING conversion). */
+char* pb_wcstr_to_ansi(const void* wv) {
+    const unsigned short* w = (const unsigned short*)wv;
+    unsigned int wn = 0;
+    int need, got;
+    char* buf;
+    if (!w) return pb_bstr_alloc("", 0);
+    while (wn < 1048576u && w[wn]) wn++;
+    if (wn == 0) return pb_bstr_alloc("", 0);
+#ifdef _WIN32
+    need = WideCharToMultiByte(PB_CP_ACP, 0, (const short*)w, (int)wn, NULL, 0, NULL, NULL);
+    if (need <= 0) return pb_bstr_alloc("", 0);
+    buf = (char*)malloc((size_t)need + 1);
+    if (!buf) return pb_bstr_alloc("", 0);
+    got = WideCharToMultiByte(PB_CP_ACP, 0, (const short*)w, (int)wn, buf, need, NULL, NULL);
+    if (got < 0) got = 0;
+    {
+        char* out = pb_bstr_alloc(buf, (unsigned int)got);
+        free(buf);
+        return out;
+    }
+#else
+    buf = (char*)malloc((size_t)wn + 1);
+    if (!buf) return pb_bstr_alloc("", 0);
+    got = 0;
+    while ((unsigned int)got < wn) { buf[got] = (char)(w[got] & 0x7F); got++; }
+    { char* out = pb_bstr_alloc(buf, (unsigned int)got); free(buf); return out; }
+#endif
+}
+
+/* UTF-16 BSTR payload -> ANSI BSTR (WSTRING -> STRING assignment). */
+char* pb_wide_bstr_to_ansi(const char* w) {
+    int bytes, wn;
+    if (!w) return pb_bstr_alloc("", 0);
+    bytes = pb_str_len(w);
+    wn = bytes / 2;
+    if (wn <= 0) return pb_bstr_alloc("", 0);
+#ifdef _WIN32
+    {
+        int need = WideCharToMultiByte(PB_CP_ACP, 0, (const short*)w, wn, NULL, 0, NULL, NULL);
+        int got;
+        char* buf;
+        if (need <= 0) return pb_bstr_alloc("", 0);
+        buf = (char*)malloc((size_t)need + 1);
+        if (!buf) return pb_bstr_alloc("", 0);
+        got = WideCharToMultiByte(PB_CP_ACP, 0, (const short*)w, wn, buf, need, NULL, NULL);
+        if (got < 0) got = 0;
+        { char* out = pb_bstr_alloc(buf, (unsigned int)got); free(buf); return out; }
+    }
+#else
+    {
+        char* buf = (char*)malloc((size_t)wn + 1);
+        int i;
+        if (!buf) return pb_bstr_alloc("", 0);
+        for (i = 0; i < wn; i++) buf[i] = (char)(((const unsigned char*)w)[i * 2] & 0x7F);
+        { char* out = pb_bstr_alloc(buf, (unsigned int)wn); free(buf); return out; }
+    }
 #endif
 }
 
@@ -23498,7 +23575,8 @@ static int pb_focus_is_explicit(void* hCtl) {
 }
 
 static int pb_class_is_richedit1(const char* cls);
-
+static int pb_class_is_richedit(const char* cls);
+__declspec(dllimport) unsigned long __stdcall SetFilePointer(void*, long, long*, unsigned long);
 int pb_show_modal_to(void* hDlg);
 static void* pb_modal_initial_focus(void* hDlg);
 
@@ -23515,16 +23593,28 @@ int pb_show_modal_to(void* hDlg) {
        so SHOW MODAL must reveal it before entering the message loop. */
     if (hDlg) {
         pb_dispatch_init(hDlg);
+        /* Show first so the dialog's WM_SIZE handler (for example 0667's
+           EM_SETSCROLLPOS vertical centering) runs normally, then assign
+           the initial focus to the visible first tab stop and restore any
+           RichEdit 1.0 scroll position that its focus/selection reset. */
         ShowWindow(hDlg, 5);
         SetActiveWindow(hDlg);
-        pb_listbox_auto_vscroll(hDlg);
-        /* DDT gives the first tab-stop control the initial focus when a modal
-           dialog is shown; a plain CreateWindow dialog does not do this by
-           itself, so Address/Say/HelloDDT lost the selected edit field. */
         {
             void* cur = GetFocus();
             void* target = pb_modal_initial_focus(hDlg);
             int assigned = 0;
+            int has_scroll = 0;
+            long long saved_scroll[2] = {-1, -1};
+            char cls[64];
+            cls[0] = 0;
+            if (target) {
+                GetClassNameA(target, cls, 64);
+                if (pb_class_is_richedit1(cls)) {
+                    SendMessageA(target, 0x04DD /* EM_GETSCROLLPOS */, 0,
+                                 (pb_lparam_t)(intptr_t)saved_scroll);
+                    if ((int)saved_scroll[0] >= 0) has_scroll = 1;
+                }
+            }
             if (target && (!cur || cur == hDlg || !pb_focus_is_explicit(cur))) {
                 SetFocus(target);
                 assigned = 1;
@@ -23542,22 +23632,28 @@ int pb_show_modal_to(void* hDlg) {
                    WM_INITDIALOG keeps the caret/selection it chose (0480:
                    the explicit text box must not become fully selected). */
                 if (assigned) {
-                    char cls[64];
-                    GetClassNameA(target, cls, 64);
-                    if (pb_class_is_richedit1(cls))
+                    if (pb_class_is_richedit1(cls)) {
                         SendMessageA(target, 0x00B1 /* EM_SETSEL */, 0,
                                      (pb_lparam_t)(intptr_t)-1);
+                    }
                     /* A DDT custom control may be a superclass of Edit (for
                        example "SuperEdit" in 0335).  Its class name does not
                        start with E/R, but it still carries ES_MULTILINE and
-                       must select its initial contents like an edit control. */
-                    int edit_like = (cls[0]=='E'||cls[0]=='e') ||
-                                    ((GetWindowLongA(target, -16) & 0x0004L) != 0);
+                       must select its initial contents like an edit control.
+                       RichEdit 4.1+ is NOT an Edit: selecting its whole text
+                       put 0619's RichEdit50W in a blue highlighted state. */
+                    int edit_like = !pb_class_is_richedit(cls) &&
+                                    ((cls[0]=='E'||cls[0]=='e') ||
+                                     ((GetWindowLongA(target, -16) & 0x0004L) != 0));
                     int selectable = edit_like && GetWindowTextLengthA(target) > 0;
                     if (selectable) {
                         SendMessageA(target, 0x00B1 /* EM_SETSEL */, 0,
                                      (pb_lparam_t)(intptr_t)-1);
                     }
+                }
+                if (has_scroll) {
+                    SendMessageA(target, 0x04DE /* EM_SETSCROLLPOS */, 0,
+                                 (pb_lparam_t)(intptr_t)saved_scroll);
                 }
             }
             if (!target) {
@@ -23565,6 +23661,7 @@ int pb_show_modal_to(void* hDlg) {
                 if (g) SetFocus(g);
             }
         }
+        pb_listbox_auto_vscroll(hDlg);
     }
     pb_modal_done = 0;
     pb_modal_result = 0;
@@ -25073,8 +25170,10 @@ static long long pb_set_winlong(void* h, int idx, long long v) { return (long lo
 #endif
 
 #define PB_WNDPROC_MAX 256
+#if defined(_WIN64)
 static void* g_pb_wndprocs[PB_WNDPROC_MAX];
 static int g_pb_wndproc_used[PB_WNDPROC_MAX];
+#endif
 long long pb_set_window_proc(void* h, long long newproc) {
 #if defined(_WIN64)
     void* old = (void*)(size_t)pb_set_winlong(h, -4 /* GWL_WNDPROC */, newproc);
@@ -25545,7 +25644,7 @@ static void pb_dlg_origin(void* hDlg, pb_point_t* org) {
 }
 
 /* DIALOG GET CLIENT hDlg TO nWide&, nHigh& */
-void pb_dialog_get_client(void* hDlg, long* pw, long* ph) {
+void pb_dialog_get_client(void* hDlg, long long* pw, long long* ph) {
     pb_rect_t rc;
     int dx, dy;
     rc.left = 0; rc.top = 0; rc.right = 0; rc.bottom = 0;
@@ -25581,7 +25680,7 @@ void pb_dialog_set_client(void* hDlg, long long w, long long h) {
 }
 
 /* DIALOG GET LOC hDlg TO x&, y& */
-void pb_dialog_get_loc(void* hDlg, long* px, long* py) {
+void pb_dialog_get_loc(void* hDlg, long long* px, long long* py) {
     pb_rect_t wr;
     pb_point_t org;
     int dx, dy;
@@ -25614,7 +25713,7 @@ void pb_dialog_set_loc(void* hDlg, long long x, long long y) {
 }
 
 /* DIALOG PIXELS hDlg, x&, y& TO UNITS xx&, yy&  - device units -> dialog units */
-void pb_dialog_pixels(void* hDlg, long long x, long long y, long* px, long* py) {
+void pb_dialog_pixels(void* hDlg, long long x, long long y, long long* px, long long* py) {
     int dx, dy;
     (void)hDlg;
     pb_dlg_units_for(hDlg, &dx, &dy);
@@ -25629,7 +25728,7 @@ void pb_dialog_pixels(void* hDlg, long long x, long long y, long* px, long* py) 
 }
 
 /* DIALOG UNITS hDlg, x&, y& TO PIXELS xx&, yy&  - dialog units -> device units */
-void pb_dialog_units(void* hDlg, long long x, long long y, long* px, long* py) {
+void pb_dialog_units(void* hDlg, long long x, long long y, long long* px, long long* py) {
     int dx, dy;
     (void)hDlg;
     pb_dlg_units_for(hDlg, &dx, &dy);
@@ -25682,7 +25781,7 @@ void pb_dialog_units(void* hDlg, long long x, long long y, long* px, long* py) {
    =================================================================== */
 
 /* CONTROL GET CLIENT hDlg, id& TO nWide&, nHigh& */
-void pb_control_get_client(void* hDlg, long long id, long* pw, long* ph) {
+void pb_control_get_client(void* hDlg, long long id, long long* pw, long long* ph) {
     void* h = pb_pb_hwnd(hDlg, id);
     pb_rect_t rc;
     if (!h) { if (pw) *pw = 0; if (ph) *ph = 0; return; }
@@ -25693,7 +25792,7 @@ void pb_control_get_client(void* hDlg, long long id, long* pw, long* ph) {
 }
 
 /* CONTROL GET SIZE hDlg, id& TO nWide&, nHigh& - overall, borders included */
-void pb_control_get_size(void* hDlg, long long id, long* pw, long* ph) {
+void pb_control_get_size(void* hDlg, long long id, long long* pw, long long* ph) {
     void* h = pb_pb_hwnd(hDlg, id);
     pb_rect_t rc;
     if (!h) { if (pw) *pw = 0; if (ph) *ph = 0; return; }
@@ -25704,7 +25803,7 @@ void pb_control_get_size(void* hDlg, long long id, long* pw, long* ph) {
 }
 
 /* CONTROL GET LOC hDlg, id& TO x&, y& - from the parent's client origin */
-void pb_control_get_loc(void* hDlg, long long id, long* px, long* py) {
+void pb_control_get_loc(void* hDlg, long long id, long long* px, long long* py) {
     void* h = pb_pb_hwnd(hDlg, id);
     pb_rect_t wr;
     pb_point_t org;
@@ -25799,6 +25898,15 @@ void pb_control_set_client(void* hDlg, long long id, long long w, long long nHig
     style = (unsigned long)pb_get_winlong(hc, -16 /* GWL_STYLE */);
     exstyle = (unsigned long)pb_get_winlong(hc, -20 /* GWL_EXSTYLE */);
     AdjustWindowRectEx(&rc, style, 0, exstyle);
+    /* PBWin's Control Set Client on a bordered GRAPHIC control ends up with a
+       client 2px larger than requested in each axis (1174: request 480x430,
+       PBWin window 484x434 / client 482x432, PB64 was 482x432 / 480x430).
+       Keep the extra 2px only for the bordered GRAPHIC control family. */
+    if ((style & (0x00800000UL /* WS_BORDER */ | 0x00001000UL /* SS_SUNKEN */)) &&
+        pb_gr_ctl_find(hc)) {
+        rc.right += 2;
+        rc.bottom += 2;
+    }
     SetWindowPos(hc, 0, 0, 0, (int)(rc.right - rc.left), (int)(rc.bottom - rc.top),
                  0x0002u | 0x0004u /* SWP_NOMOVE | SWP_NOZORDER */);
 }
@@ -26087,7 +26195,10 @@ void pb_dialog_default_font(const char* name, int points, int style, int charset
     if (!name || !*name) return;
     if (points <= 0) points = 8;
     dc = GetDC(0);
-    height = dc ? -((points * GetDeviceCaps(dc, 90 /* LOGPIXELSY */)) / 72) : -points;
+    /* PBWin rounds fractional point heights (14pt @ 96dpi -> -19, not -18).
+       Truncation made 1470/1471's Tahoma 14 render one pixel short. */
+    height = dc ? -(((points * GetDeviceCaps(dc, 90 /* LOGPIXELSY */)) + 36) / 72)
+                : -points;
     if (dc) ReleaseDC(0, dc);
     pb_default_font = CreateFontA(height, 0, 0, 0, 400 /* FW_NORMAL */,
                                   (unsigned char)(style == 2 ? 1 : 0), 0, 0,
@@ -26990,6 +27101,61 @@ static int pb_class_is_richedit1(const char* cls) {
     return cls[8] == 0;
 }
 
+/* RichEdit 1.0 resets its own view to the first line when the system's
+   Text Services Framework sends it a registered window message (>= 0xC000)
+   while a dialog is being activated.  PBWin's dialog manager leaves the view
+   where the application's WM_SIZE / EN_CHANGE handler put it (0667 centers
+   short content with EM_SETSCROLLPOS, and the repaint must keep that scroll).
+   Subclass legacy RichEdit controls and, for registered messages only,
+   restore the scroll position if the control changed it while handling the
+   system notification.  Ordinary EM_SETSCROLLPOS / scrolling is untouched. */
+#define PB_RE1_GUARD_MAX 64
+static void* pb_re1_guard_hwnd[PB_RE1_GUARD_MAX];
+static long long pb_re1_guard_old[PB_RE1_GUARD_MAX];
+static int pb_re1_guard_used;
+static PB_CTL_RET __stdcall pb_richedit1_guard_proc(void* h, unsigned int Msg,
+                                                     PB_CTL_WP wp, PB_CTL_LP lp) {
+    int i, idx = -1;
+    long long before = -1;
+    int had = 0;
+    for (i = 0; i < pb_re1_guard_used; i++) {
+        if (pb_re1_guard_hwnd[i] == h) { idx = i; break; }
+    }
+    if (idx < 0) return 0;
+    if (Msg >= 0xC000u) {
+        SendMessageA(h, 0x04DD /* EM_GETSCROLLPOS */, 0,
+                     (pb_lparam_t)(intptr_t)&before);
+        if ((int)before >= 0) had = 1;
+    }
+    PB_CTL_RET r = (PB_CTL_RET)pb_call_window_proc(pb_re1_guard_old[idx], h,
+                                                   Msg, wp, lp);
+    if (had) {
+        long long after = -1;
+        SendMessageA(h, 0x04DD /* EM_GETSCROLLPOS */, 0,
+                     (pb_lparam_t)(intptr_t)&after);
+        if (after != before) {
+            SendMessageA(h, 0x04DE /* EM_SETSCROLLPOS */, 0,
+                         (pb_lparam_t)(intptr_t)&before);
+            InvalidateRect(h, 0, 1);
+        }
+    }
+    return r;
+}
+static void pb_richedit1_guard_install(void* h) {
+    int i;
+    long long ref;
+    if (!h) return;
+    for (i = 0; i < pb_re1_guard_used; i++) {
+        if (pb_re1_guard_hwnd[i] == h) return;
+    }
+    if (pb_re1_guard_used >= PB_RE1_GUARD_MAX) return;
+    ref = pb_set_window_proc(h, (long long)(size_t)pb_richedit1_guard_proc);
+    if (!ref) return;
+    pb_re1_guard_hwnd[pb_re1_guard_used] = h;
+    pb_re1_guard_old[pb_re1_guard_used] = ref;
+    pb_re1_guard_used++;
+}
+
 void* pb_control_add_custom(const char* cls, void* parent, long id, const char* text,
                             int x, int y, int w, int ht,
                             long style, long exstyle) {
@@ -27016,26 +27182,40 @@ void* pb_control_add_custom(const char* cls, void* parent, long id, const char* 
        EM_SETCHARFORMAT (SCF_DEFAULT) before the initial text arrives.
        The face/size are the same MS Sans Serif 8.25pt (165 twips) the
        dialog font uses; see pb_dialog_font() below.  With ES_NOHIDESEL
-       PBWin also leaves the whole initial text selected. */
+       PBWin also leaves the whole initial text selected.  RichEdit 4.1+
+       (RichEdit50W) DOES honour WM_SETFONT: it must inherit the dialog's
+       DIALOG DEFAULT FONT (Tahoma 24 in 0619, Tahoma 12 in 0646), not the
+       hardcoded 8.25pt face. */
     if (h && is_rich) {
-        pb_charformat_a cf;
-        memset(&cf, 0, sizeof(cf));
-        cf.cbSize = (unsigned long)sizeof(cf);
-        cf.dwMask = 0xA8000001UL;   /* CFM_FACE | CFM_SIZE | CFM_CHARSET | CFM_BOLD */
-        cf.yHeight = 165;           /* 8.25 pt */
-        cf.dwEffects = 0;           /* clear the default System face's bold bit */
-        cf.bCharSet = 0;            /* ANSI_CHARSET */
-        cf.bPitchAndFamily = 0x22;  /* VARIABLE_PITCH | FF_SWISS */
-        strcpy(cf.szFaceName, "MS Sans Serif");
-        SendMessageA(h, 0x0444 /* EM_SETCHARFORMAT */, 0 /* SCF_DEFAULT */,
-                    (long long)(size_t)&cf);
-        if (text) SendMessageA(h, 0x000C /* WM_SETTEXT */, 0,
-                               (long long)(size_t)text);
+        if (!pb_class_is_richedit1(cls)) {
+            void* f = pb_dialog_font_for(parent);
+            SendMessageA(h, 0x0030 /* WM_SETFONT */,
+                         (unsigned long long)(size_t)f, 1);
+            if (text) SendMessageA(h, 0x000C /* WM_SETTEXT */, 0,
+                                   (long long)(size_t)text);
+        } else {
+            pb_charformat_a cf;
+            memset(&cf, 0, sizeof(cf));
+            cf.cbSize = (unsigned long)sizeof(cf);
+            cf.dwMask = 0xA8000001UL;   /* CFM_FACE | CFM_SIZE | CFM_CHARSET | CFM_BOLD */
+            cf.yHeight = 165;           /* 8.25 pt */
+            cf.dwEffects = 0;           /* clear the default System face's bold bit */
+            cf.bCharSet = 0;            /* ANSI_CHARSET */
+            cf.bPitchAndFamily = 0x22;  /* VARIABLE_PITCH | FF_SWISS */
+            strcpy(cf.szFaceName, "MS Sans Serif");
+            SendMessageA(h, 0x0444 /* EM_SETCHARFORMAT */, 0 /* SCF_DEFAULT */,
+                        (long long)(size_t)&cf);
+            if (text) SendMessageA(h, 0x000C /* WM_SETTEXT */, 0,
+                                   (long long)(size_t)text);
+        }
         /* ES_NOHIDESEL keeps a selection visible while the control loses
            focus, but PBWin does not select anything at creation time.  The
            selection for a freshly shown RichEdit 1.0 is applied only when it
            receives the initial dialog focus (pb_show_modal_to), which keeps
            0614's never-focused RichEdit unselected like the reference. */
+    }
+    if (h && is_rich && pb_class_is_richedit1(cls)) {
+        pb_richedit1_guard_install(h);
     }
     /* SysIPAddress32 is built from four child EDIT controls, and the control
        does not forward WM_SETFONT to them.  PBWin leaves the IP fields on
