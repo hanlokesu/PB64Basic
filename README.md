@@ -545,7 +545,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 500 (v0.2.294). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 501 (v0.2.295). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 501 (v0.2.295): setup.bat now detects a failed userdll.dll copy into JK-IDE (for example while JK-IDE is running), prints [ERROR], skips the remaining JK-IDE steps, and exits 1 instead of claiming the addon files were updated. No compiler/runtime change; no statement coverage change (952 rows, 918 implemented).
 > batch 500 (v0.2.294): Gary Beene batch 23 - 50 new samples. Fixes ASCIIZ PTR dereference to BSTR (pb_cstr_to_bstr), docked status bars/toolbars via WM_SIZE/TB_AUTOSIZE, FOR float STEP ties-to-even rounding, GRAPHIC POLYGON/POLYLINE UDT SINGLE coordinate ties-to-even rounding, CLASS/INTERFACE parsing and Class Method Create / INCR implicit field, MSGBOX WString ANSI conversion, DWORD FORMAT$ unsigned, and FRAME/LISTVIEW/GRAPHIC/modal-focus defaults. Compile layer: PB64 x64 50/50, PB/Win 10 x64 50/50, PB64 i686 50/50. Run/semantic layer: 42 identical, 6 nondeterministic, 1 pb64_extra, 1 both_error, 0 near/diff/no_pair. No statement coverage change (952 rows, 918 implemented).
 > batch 499 (v0.2.293): Gary Beene batch 22 - 50 new samples. Fixes re-entrant dialog callbacks (pb_invoke_dialog_cb context save/restore), GRAPHIC control scalar parameters normalized to 32-bit in codegen, and same-size GRAPHIC BITMAP LOAD keeping original 24-bit pixels instead of 565 quantization; sample pDoc widened to Quad. Compile layer: PB64 x64 50/50, PB/Win 10 x64 50/50, PB64 i686 50/50. Run/semantic layer: 47 identical, 2 reviewed pb64_extra, 1 nondeterministic, 0 near/diff/no-pair. No statement coverage change (952 rows, 918 implemented).
 > batch 498 (v0.2.292): PB64Basic overlay include\PB64Basic\WinExtra.inc adds %MF_UNCHECKED and %TPM_RIGHTBUTTON missing from WINAPI III 3.1.07 (Discussion #13); setup.ps1 appends the overlay to PB64Basic.ini IncludeDir and setup.bat keeps Pb64Inc on the main headers; release zip verify requires the overlay. No statement coverage change (952 rows, 918 implemented).
@@ -1371,6 +1372,14 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.295 (2026-12-18)
+
+Installer fix: `setup.bat` now reports an error and exits with code 1 when a running JK-IDE locks `userdll.dll`, instead of printing a false success message.
+
+* **JK-IDE addon copy failure detection.** After copying `userdll.dll` to the JK-IDE root and `Addon\` folder, `setup.bat` now checks `errorlevel` after each copy. If either copy fails (for example because JK-IDE is still running and Windows keeps the DLL locked), it prints `[ERROR] Could not update the JK-IDE addon files in: <folder>` and `[ERROR] Close JK-IDE completely, then run setup.bat again.`, sets `SETUP_RC=1`, skips the remaining JK-IDE steps, and exits with code 1.
+* **Reproduction context.** Reported in PUMP thread 142 when a JK-IDE build reported a missing path and exit code 3 after `setup.bat` had claimed the addon files were updated. The DWM sample itself compiles on x64; the remaining exit code 3 is a stale `JKIDE.ini` path pointing at a removed compiler folder, not a compiler defect.
+* **Tests.** Temporary harness runs covered both branches with a locked target: failure printed both error lines and returned exit code 1; the success branch still printed the ok message and returned 0. `examples/batch500_test.bas` remains the release-gate compile/run witness because no compiler or runtime code changed. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.294 (2026-12-18)
 
 Gary Beene corpus batch 23 finalization: 50 previously unused samples compiled with PB64Basic and PB/Win 10 (x64 and i686) and compared pixel by pixel. 42 of 50 sample outcomes are pixel-identical, 6 sprites are repeat-proven nondeterministic, 1 sample fails on both compilers from a shared LO(BYTE) quirk, and 1 has no PB/Win reference capture because the PB/Win build crashes during initialization; 0 near, 0 diff, 0 no_pair, 0 unexplained.

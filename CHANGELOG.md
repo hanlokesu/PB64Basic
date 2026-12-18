@@ -5,6 +5,14 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.295 (2026-12-18)
+
+Installer fix: `setup.bat` now reports an error and exits with code 1 when a running JK-IDE locks `userdll.dll`, instead of printing a false success message.
+
+* **JK-IDE addon copy failure detection.** After copying `userdll.dll` to the JK-IDE root and `Addon\` folder, `setup.bat` now checks `errorlevel` after each copy. If either copy fails (for example because JK-IDE is still running and Windows keeps the DLL locked), it prints `[ERROR] Could not update the JK-IDE addon files in: <folder>` and `[ERROR] Close JK-IDE completely, then run setup.bat again.`, sets `SETUP_RC=1`, skips the remaining JK-IDE steps, and exits with code 1.
+* **Reproduction context.** Reported in PUMP thread 142 when a JK-IDE build reported a missing path and exit code 3 after `setup.bat` had claimed the addon files were updated. The DWM sample itself compiles on x64; the remaining exit code 3 is a stale `JKIDE.ini` path pointing at a removed compiler folder, not a compiler defect.
+* **Tests.** Temporary harness runs covered both branches with a locked target: failure printed both error lines and returned exit code 1; the success branch still printed the ok message and returned 0. `examples/batch500_test.bas` remains the release-gate compile/run witness because no compiler or runtime code changed. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.294 (2026-12-18)
 
 Gary Beene corpus batch 23 finalization: 50 previously unused samples compiled with PB64Basic and PB/Win 10 (x64 and i686) and compared pixel by pixel. 42 of 50 sample outcomes are pixel-identical, 6 sprites are repeat-proven nondeterministic, 1 sample fails on both compilers from a shared LO(BYTE) quirk, and 1 has no PB/Win reference capture because the PB/Win build crashes during initialization; 0 near, 0 diff, 0 no_pair, 0 unexplained.
