@@ -215,17 +215,31 @@ del "%TEMP%\pb64_old_ini.txt" >nul 2>nul
 :old_ini_done
 set "ADDON=%JKIDE_DIR%\Addon"
 if not exist "%ADDON%" mkdir "%ADDON%"
-copy /Y "%~dp0jkide\User_Setup.bas"  "%ADDON%\" >nul
-copy /Y "%~dp0jkide\User_Code.bas"   "%ADDON%\" >nul
-copy /Y "%~dp0jkide\User_Command.bas" "%ADDON%\" >nul
-copy /Y "%~dp0jkide\User_Menu.bas"   "%ADDON%\" >nul
-copy /Y "%~dp0jkide\User_Exit.bas"   "%ADDON%\" >nul
-copy /Y "%~dp0jkide\Userdll.bas"     "%ADDON%\" >nul
-copy /Y "%~dp0jkide\userdll.dll"     "%JKIDE_DIR%\" >nul
+set "ADDON_FAILED="
+rem Replace the loaded DLL first: if JK-IDE is still running Windows locks it,
+rem and a failed copy must stop setup instead of reporting success.
+copy /Y "%~dp0jkide\userdll.dll" "%JKIDE_DIR%\userdll.dll" >nul
+if errorlevel 1 set "ADDON_FAILED=1"
 rem JK-IDE 2.5 loads the addon from %JKIDE_DIR%\Addon\, not from the root, so
 rem the DLL has to exist in both places or the Compilers menu never appears.
-copy /Y "%~dp0jkide\userdll.dll"     "%ADDON%\" >nul
-copy /Y "%~dp0jkide\JK_Restore.exe" "%JKIDE_DIR%\" >nul
+copy /Y "%~dp0jkide\userdll.dll" "%ADDON%\userdll.dll" >nul
+if errorlevel 1 set "ADDON_FAILED=1"
+if defined ADDON_FAILED goto :jk_addon_failed
+copy /Y "%~dp0jkide\User_Setup.bas" "%ADDON%\User_Setup.bas" >nul
+if errorlevel 1 set "ADDON_FAILED=1"
+copy /Y "%~dp0jkide\User_Code.bas" "%ADDON%\User_Code.bas" >nul
+if errorlevel 1 set "ADDON_FAILED=1"
+copy /Y "%~dp0jkide\User_Command.bas" "%ADDON%\User_Command.bas" >nul
+if errorlevel 1 set "ADDON_FAILED=1"
+copy /Y "%~dp0jkide\User_Menu.bas" "%ADDON%\User_Menu.bas" >nul
+if errorlevel 1 set "ADDON_FAILED=1"
+copy /Y "%~dp0jkide\User_Exit.bas" "%ADDON%\User_Exit.bas" >nul
+if errorlevel 1 set "ADDON_FAILED=1"
+copy /Y "%~dp0jkide\Userdll.bas" "%ADDON%\Userdll.bas" >nul
+if errorlevel 1 set "ADDON_FAILED=1"
+copy /Y "%~dp0jkide\JK_Restore.exe" "%JKIDE_DIR%\JK_Restore.exe" >nul
+if errorlevel 1 set "ADDON_FAILED=1"
+if defined ADDON_FAILED goto :jk_addon_failed
 rem A package downloaded from the internet keeps the Mark-of-the-Web on every
 rem file.  Windows then shows "Open File - Security Warning" each time
 rem JK_Restore.exe is started.  Clear the zone marker for the whole install.
@@ -235,6 +249,13 @@ rem Reset INI values that JK-IDE writes as garbage on exit (Error #70 guard).
 if exist "%JKIDE_DIR%\JK_Restore.exe" start "" /wait "%JKIDE_DIR%\JK_Restore.exe" 0 0 "%TEMP%\pb64_no_session.txt" >nul 2>nul
 echo [OK] addon sources copied to %ADDON%
 echo [OK] addon files updated to the latest version (userdll.dll replaced)
+goto :jk_addon_ok
+:jk_addon_failed
+echo [ERROR] Could not update the JK-IDE addon files in: %JKIDE_DIR%
+echo [ERROR] Close JK-IDE completely, then run setup.bat again.
+set "SETUP_RC=1"
+goto :skip_jk
+:jk_addon_ok
 rem The addon owns session save/restore. Disable JK-IDE native reload so
 rem the old "File modified externally" prompt is never reached. This is
 rem done by setup, not by hand, so a fresh install behaves the same.
