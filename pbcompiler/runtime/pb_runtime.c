@@ -5095,6 +5095,15 @@ char* pb_asciiz_to_bstr(const char* buf, long long n) {
     return pb_bstr_alloc(buf, (unsigned int)pb_asciiz_len(buf, n));
 }
 
+/* Dereferenced ASCIIZ PTR member (e.g. STARTUPINFO.@lpTitle, a raw LPSTR
+   returned by GetStartupInfoA): length is unknown, measure up to the NUL.
+   Treating the LPSTR as a BSTR read a garbage length header and crashed
+   (batch 23 sample 0210). */
+char* pb_cstr_to_bstr(const char* s) {
+    if (!s) return pb_bstr_alloc("", 0);
+    return pb_bstr_alloc(s, (unsigned int)strlen(s));
+}
+
 /* ASCIIZ*n assignment: copy at most n-1 bytes and always NUL-terminate.
    The remaining capacity is zero-filled, never space-padded. */
 void pb_copy_bstr_to_asciiz(char* buf, const char* src, long long n) {
@@ -8249,10 +8258,14 @@ static const char* pb_rex_match_here(const char* pat, const char* s, const char*
         if (ilen >= sizeof(inner)) return NULL;
         memcpy(inner, pat + 1, ilen); inner[ilen] = 0;
         int child = gdepth + 1;
-        if (child < PB_REX_MAX_GROUPS) gstart[child] = s;
+        /* batch23 1512: pb_regex_scan passes gstart/gend = NULL (captures
+         * are only collected for REGREPL).  Writing gstart[child] through a
+         * NULL array crashed `RegExpr "\shttp.*\.(jpg)|(gif)"` with an AV the
+         * moment the pattern reached a '(' group. */
+        if (gstart && child < PB_REX_MAX_GROUPS) gstart[child] = s;
         const char* e = pb_rex_match_here(inner, s, send, tbegin, cs, shortest, gstart, gend, child);
         if (!e) return NULL;
-        if (child < PB_REX_MAX_GROUPS) gend[child] = e;
+        if (gend && child < PB_REX_MAX_GROUPS) gend[child] = e;
         /* After this group, the next sibling group must be numbered after this
          * group AND every group nested inside its body (CHW left-to-right
          * capture numbering). Passing the parent gdepth here reused index 1
@@ -15742,14 +15755,29 @@ int pb_graphic_polygon(long* pts, int count, unsigned long col) {
 /* CHW GRAPHIC POLYGON/POLYLINE points form: a LONG vertex count followed by
    SINGLE x/y pairs.  The UDT may be a scalar list or an array of POINT-like
    user types; in both cases the packed layout is count(4) + 8*n. */
+/* PBWin converts SINGLE polygon coordinates to LONG with the x87 FISTP
+   round-to-nearest, ties-to-even rule (same as SINGLE -> LONG assignment),
+   not C truncation.  Use integer arithmetic so the freestanding runtime does
+   not depend on libm lrintf. */
+static long pb_f32_to_long_rne(float x) {
+    if (x != x) return 0;
+    long i = (long)x;
+    float frac = x - (float)i;
+    if (frac > 0.5f) return i + 1;
+    if (frac < -0.5f) return i - 1;
+    if (frac == 0.5f || frac == -0.5f) {
+        if (i & 1) return i + (frac > 0.0f ? 1 : -1);
+    }
+    return i;
+}
 static int pb_poly_udt_points(const void* udt, long* pts, int maxpts) {
     if (!udt) return 0;
     int count = *(const int*)udt;
     if (count < 0 || count > maxpts) return 0;
     const float* xy = (const float*)((const char*)udt + 4);
     for (int i = 0; i < count; i++) {
-        pts[i * 2] = (long)xy[i * 2];
-        pts[i * 2 + 1] = (long)xy[i * 2 + 1];
+        pts[i * 2] = pb_f32_to_long_rne(xy[i * 2]);
+        pts[i * 2 + 1] = pb_f32_to_long_rne(xy[i * 2 + 1]);
     }
     return count;
 }
@@ -20235,17 +20263,12 @@ static const char* pb_il_res_id(const char* name) {
    system, so it must never be freed; a handle loaded with LR_LOADFROMFILE
    (0x10) is a private copy, and *owned reports that. */
 static void* pb_il_load_name(const char* raw_name, unsigned int type, int cx, int cy, int* owned) {
-    /* WSTRING resource names arrive from Unicode source as UTF-16.  Detect the
-       common ASCII-in-UTF-16 shape (second byte NUL) and convert to the active
-       ANSI code page; an ANSI one-character name converts to itself, so this
-       does not change the existing A-path. */
-    char name_buf[520];
+    /* `raw_name` is always ANSI here.  WSTRING names are converted by the
+       separate `_w` entry points before calling the ANSI path.  The previous
+       UTF-16 sniffer misread a one-character ANSI name ("x\0") as UTF-16 and
+       read past the NUL into adjacent literal data, corrupting the resource
+       name (batch 23, sample 0444). */
     const char* name = raw_name;
-    if (raw_name && raw_name[0] && raw_name[1] == 0) {
-        int n = WideCharToMultiByte(PB_CP_ACP, 0, (const short*)raw_name, -1,
-                                    name_buf, (int)sizeof(name_buf), 0, 0);
-        if (n > 0) name = name_buf;
-    }
     if (owned) *owned = 0;
     if (!name || !name[0]) return 0;
     if (strchr(name, '.')) {
@@ -21303,6 +21326,27 @@ static void pb_lv_paint_top_bands(void* hWnd, void* dc) {
 static void pb_default_id_set(void* hDlg, long id);
 static long pb_default_id_get(void* hDlg);
 
+/* Re-dock common-control bars when the dialog's client size changes.
+   DDT creates Toolbar/StatusBar with 0x0 bounds (the documented form ignores
+   x/y/w/h); the controls only position themselves after receiving WM_SIZE
+   (status bar) or TB_AUTOSIZE (toolbar).  Without this the 0212/0215/1616
+   status bars stayed 0x0 and were invisible. */
+static void pb_bars_on_parent_size(void* hWnd, unsigned int wParam,
+                                   unsigned long long lParam) {
+    void* z = GetWindow(hWnd, 5 /* GW_CHILD */);
+    while (z) {
+        char cls[64];
+        cls[0] = 0;
+        GetClassNameA(z, cls, 64);
+        if (strncmp(cls, "msctls_statusbar32", 18) == 0) {
+            SendMessageA(z, 0x0005 /* WM_SIZE */, wParam, (pb_lparam_t)lParam);
+        } else if (strncmp(cls, "ToolbarWindow32", 15) == 0) {
+            SendMessageA(z, 0x0400 + 33 /* TB_AUTOSIZE */, 0, 0);
+        }
+        z = GetWindow(z, 2 /* GW_HWNDNEXT */);
+    }
+}
+
 #if defined(_WIN64)
 static long long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned long long wParam, unsigned long long lParam) {
     PB_CSLOG("CS WNDPROC msg=%x hwnd=%p wp=%p lp=%p cb=%p", Msg, hWnd, (void*)(size_t)wParam, (void*)(size_t)lParam, pb_dialog_cb);
@@ -21335,6 +21379,10 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
     }
     if (Msg == 0x0031) /* WM_GETFONT */ {
         return (long long)(size_t)pb_font_get(hWnd);
+    }
+    if (Msg == 0x0005 /* WM_SIZE */) {
+        pb_bars_on_parent_size(hWnd, (unsigned int)wParam,
+                               (unsigned long long)lParam);
     }
     if (Msg == 0x0400) /* DM_GETDEFID */ {
         long id = pb_default_id_get(hWnd);
@@ -24308,7 +24356,11 @@ void* pb_control_add_check3state(void* parent, long id, const char* text,
 void* pb_control_add_frame(void* parent, long id, const char* text,
                            int x, int y, int w, int h) {
     pb_dlu_to_px_for(parent, &x, &y, &w, &h);
-    unsigned long style = 0x7 | 0x100 | 0x400 | 0x40000000 | 0x10000000;
+    /* PBWin10 probe (batch 23 sample 0036): FRAME default style is
+       0x50000007 = WS_CHILD | WS_VISIBLE | BS_GROUPBOX(0x7); BS_LEFT(0x100)
+       and BS_TOP(0x400) are not added implicitly (the extra bits shifted the
+       caption one pixel down). */
+    unsigned long style = 0x7 | 0x40000000 | 0x10000000;
     void* hw = CreateWindowExA(0, "BUTTON", text, style,
                            x, y, w, h, parent,
                            (void*)(long long)id, GetModuleHandleA(0), 0);
@@ -24343,7 +24395,7 @@ void* pb_control_add_check3state_ex_w(void* parent, long id, const char* text,
 void* pb_control_add_frame_w(void* parent, long id, const char* text,
                              int x, int y, int w, int h) {
     return pb_control_add_text_w(parent, id, text, x, y, w, h,
-                                 "BUTTON", 0x7 | 0x100 | 0x400, 0, 0);
+                                 "BUTTON", 0x7, 0, 0);
 }
 void* pb_control_add_frame_ex_w(void* parent, long id, const char* text,
                                 int x, int y, int w, int h,
@@ -24351,7 +24403,7 @@ void* pb_control_add_frame_ex_w(void* parent, long id, const char* text,
     /* PBWin10 keeps BS_GROUPBOX but drops a caller-supplied %WS_BORDER on
        FRAME (measured: 0x50000007, no 0x00800000).  Passing it through drew
        the extra dark outer rectangle seen in 0294. */
-    long s = ((style ? style : (0x100 | 0x400)) & ~0x00800000L) | 0x7;
+    long s = ((style ? style : 0) & ~0x00800000L) | 0x7;
     return pb_control_add_text_w(parent, id, text, x, y, w, h,
                                  "BUTTON", s, exstyle, fn);
 }
@@ -26592,20 +26644,15 @@ void* pb_listview_getheader(void* hLV) {
 
 void* pb_control_add_listview(void* parent, long id, int x, int y, int w, int ht,
                               unsigned long user_style, unsigned long user_exstyle) {
-    /* PBWin's DDT LISTVIEW default has LVS_REPORT (1), LVS_SINGLESEL (4),
-       LVS_SHOWSELALWAYS (8), WS_CHILD and WS_VISIBLE - but **no**
-       WS_TABSTOP.  A PBWin10 probe of the 0086 default-controls sample
-       reports 0x50000009; the fork's old default was 0x50010009 because it
-       added WS_TABSTOP, which made the dialog focus the ListView instead of
-       the later TreeView and suppressed TreeView's automatic Root selection.
-       Neither WS_BORDER nor WS_EX_CLIENTEDGE is part of the default either.
-       An explicit style& from CONTROL ADD LISTVIEW overrides the default,
-       but a style with no LVS_TYPEMASK bits still becomes a report view:
-       PBWin10's 0294 passes only %WS_Border and shows the inserted column
-       header, so the default LVS_REPORT is not discarded by WS_Border.
-       WS_CHILD and WS_VISIBLE are structural: without WS_VISIBLE the LISTVIEW
-       exists and receives its columns/items yet never paints (third-batch 0528
-       and fourth-batch 0294 both passed only %WS_Border and came up blank). */
+    /* PBWin's DDT LISTVIEW default has LVS_REPORT (1), LVS_SHOWSELALWAYS (8),
+       WS_CHILD and WS_VISIBLE - but **no** WS_TABSTOP and **no** LVS_SINGLESEL.
+       A PBWin10 probe of the 0086 default-controls sample reports 0x50000009
+       (batch 23 probe 0036 agrees); the fork's old default 0x5000000D added
+       LVS_SINGLESEL (4).  An explicit style& from CONTROL ADD LISTVIEW
+       overrides the default, but a style with no LVS_TYPEMASK bits still
+       becomes a report view: PBWin10's 0294 passes only %WS_Border and shows
+       the inserted column header, so the default LVS_REPORT is not discarded
+       by WS_Border. */
     /* An explicit style replaces the documented default, but WS_CHILD and
        WS_VISIBLE are structural: without WS_VISIBLE the LISTVIEW exists and
        receives its columns/items yet never paints (third-batch 0528 and
@@ -26615,7 +26662,7 @@ void* pb_control_add_listview(void* parent, long id, int x, int y, int w, int ht
         ? (user_style | 0x40000000u /* WS_CHILD */ | 0x10000000u /* WS_VISIBLE */
            | (((user_style & 0x3u) == 0u && (user_style & 0x20000000u) == 0u)
                   ? 0x1u /* LVS_REPORT */ : 0u))
-        : (0x1u | 0x4u | 0x8u | 0x40000000u | 0x10000000u);
+        : (0x1u | 0x8u | 0x40000000u | 0x10000000u);
     /* 0x20000000 is an internal codegen marker, not a window style: it says
        the source named %LVS_ICON explicitly.  LVS_ICON is zero, so without
        this marker an explicit icon-mode style looks identical to a style
@@ -26795,8 +26842,21 @@ void* pb_control_add_statusbar(void* parent, long id, const char* text,
                         s | 0x40000000 | 0x10000000,
                         x, y, w, ht, parent, (void*)(long long)id,
                         GetModuleHandleA(0), 0);
-    if (h) SendMessageA(h, 0x0030 /* WM_SETFONT */,
-                        (unsigned long long)(size_t)pb_dialog_font_for(parent), 1);
+    if (h) {
+        SendMessageA(h, 0x0030 /* WM_SETFONT */,
+                     (unsigned long long)(size_t)pb_dialog_font_for(parent), 1);
+        /* The documented `CONTROL ADD STATUSBAR ..., 0,0,0,0` form gives
+           DDT bounds 0x0; the status bar docks itself at the bottom of its
+           parent only after WM_SIZE.  Send the parent's client size once so
+           the bar gets its real height/width immediately. */
+        pb_rect_t prc;
+        if (GetClientRect(parent, &prc)) {
+            unsigned long long cx = (unsigned int)(prc.right - prc.left);
+            unsigned long long cy = (unsigned int)(prc.bottom - prc.top);
+            SendMessageA(h, 0x0005 /* WM_SIZE */, 0,
+                         (pb_lparam_t)((cy << 16) | (cx & 0xFFFFu)));
+        }
+    }
     return h;
 }
 
@@ -26824,6 +26884,10 @@ void* pb_control_add_graphic(void* parent, long id, const char* text,
        preserving the supplied style verbatim produced 0x50001100 and left
        the control on the ordinary STATIC paint path. */
     unsigned long s = (unsigned long)style | 0x0000000Du /* SS_OWNERDRAW */;
+    /* PBWin10 probe (0036): a GRAPHIC with no explicit style carries
+       WS_TABSTOP (0x5001000D); an explicit style is preserved verbatim
+       (1546: %WS_VISIBLE|%SS_SUNKEN|%SS_NOTIFY -> 0x5000110D). */
+    if (style == 0) s |= 0x00010000u /* WS_TABSTOP */;
     s |= 0x40000000u /* WS_CHILD */ | 0x10000000u /* WS_VISIBLE */;
     g_gr_ctl_dlu_w = w;
     g_gr_ctl_dlu_h = ht;
@@ -27685,12 +27749,13 @@ static void* pb_modal_initial_focus(void* hDlg) {
         if (remembered && IsWindow(remembered) && pb_focus_is_explicit(remembered))
             return remembered;
     }
-    /* PBWin gives a tab control priority over the dialog's other controls:
-       0292 has buttons, a text box and list boxes before the tab, yet the
-       active page's dotted focus ring sits on the tab strip (the page only
-       holds a STATIC label).  When the page holds a focusable field, PBWin
-       focuses that field instead (0315/0411).  Find the tab first, then fall
-       back to the ordinary first-tab-stop scan for dialogs without one. */
+    /* PBWin gives the initial focus to the first control in creation order
+       (GW_CHILD order) that is a visible, enabled, non-static WS_TABSTOP
+       control.  A PBWin10 probe of 0036 shows TreeView winning over a later
+       Tab even though older samples (0292/0315/0411) put no WS_TABSTOP on
+       their TreeView, leaving Tab the first tab-stop.  Do not special-case
+       Tab ahead of the scan; when the first tab-stop is a tab control the
+       page descent below still applies. */
     first = 0;
     {
         void* child = GetWindow(hDlg, 5 /* GW_CHILD */);
@@ -27698,9 +27763,9 @@ static void* pb_modal_initial_focus(void* hDlg) {
             long st = GetWindowLongA(child, -16 /* GWL_STYLE */);
             char c[64];
             GetClassNameA(child, c, 64);
+            int is_static = (c[0]=='S' && c[1]=='t' && c[2]=='a' && c[3]=='t');
             if ((st & 0x10000000 /* WS_VISIBLE */) && IsWindowEnabled(child) &&
-                c[0]=='S' && c[1]=='y' && c[2]=='s' && c[3]=='T' &&
-                c[4]=='a' && c[5]=='b') {
+                (st & 0x00010000 /* WS_TABSTOP */) && !is_static) {
                 first = child;
                 break;
             }
@@ -29332,7 +29397,7 @@ void* pb_control_add_frame_ex(void* parent, long id, const char* text,
                               int x, int y, int w, int h,
                               long style, long exstyle, void* fn) {
     pb_dlu_to_px_for(parent, &x, &y, &w, &h);
-    unsigned long s = ((style ? (unsigned long)style : 0x100u | 0x400u) & ~0x00800000u) | 0x7u;
+    unsigned long s = ((style ? (unsigned long)style : 0) & ~0x00800000u) | 0x7u;
     s |= 0x40000000u | 0x10000000u;
     void* hw = CreateWindowExA((unsigned long)exstyle, "BUTTON", "", s,
                            x, y, w, h, parent,

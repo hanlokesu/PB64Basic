@@ -7160,6 +7160,9 @@ impl Compiler {
             &[IrType::Ptr, IrType::I64],
             false,
         );
+        // Raw LPSTR (dereferenced ASCIIZ PTR field, unknown length) -> BSTR.
+        self.module
+            .declare_function("pb_cstr_to_bstr", &IrType::Ptr, &[IrType::Ptr], false);
         // ASCIIZ*n logical length (stops at the first NUL; PBWin LEN).
         self.module.declare_function(
             "pb_asciiz_len",
@@ -16187,6 +16190,28 @@ impl Compiler {
                 }
             }
             Expr::TypeMember(base_expr, member) => {
+                // EXE.PATH$ / EXE.NAME$ / EXE.FULL$ / EXE.INST are read-only
+                // system pseudo-properties (compile_expr intercepts them).
+                // Passing one to a BYREF parameter (Gary Beene 0866:
+                // `GetFolder(Exe.path$)`) reaches this lvalue path first; hand
+                // back a temporary slot holding the value instead of trying to
+                // take the address of the pseudo-variable `EXE`.
+                if let Expr::Variable(ref base_name) = **base_expr {
+                    let bn = normalize_name(base_name);
+                    let mn = normalize_name(member);
+                    if bn == "EXE" && (mn == "PATH" || mn == "NAME" || mn == "FULL" || mn == "INST")
+                    {
+                        let val = self.compile_expr(fb, expr)?;
+                        let slot = fb.alloca(&val.ty);
+                        fb.store(&val, &slot);
+                        let pb_ty = if mn == "INST" {
+                            PbType::Long
+                        } else {
+                            PbType::String
+                        };
+                        return Ok((slot, pb_ty));
+                    }
+                }
                 // `%EnumName.Member` — non-SINGULAR ENUM members are named
                 // this way in PBWin samples (Martini.bas uses %Garnish.Olive).
                 if let Expr::PercentConst(enum_name) = base_expr.as_ref() {
@@ -18004,7 +18029,40 @@ impl Compiler {
                 .current_fn_return_type
                 .clone()
                 .unwrap_or((PbType::Long, IrType::I32));
-            let value = self.compile_expr(fb, &fr.value)?;
+            // `FUNCTION = udtvar` when the function returns a dynamic String:
+            // TYPE SET semantics — the UDT's raw bytes become the string
+            // payload (Gary Beene 0197).  Without this the struct value was
+            // stored straight into the 8-byte return slot, corrupting the
+            // stack frame and returning a garbage pointer.
+            if matches!(pb_type, PbType::String) {
+                if let Some(udt) = self.struct_type_of_expr(&fr.value) {
+                    if !self.expr_is_com_member(&fr.value) {
+                        if let Some(size) = self.type_layouts.get(&udt).map(|l| l.size as i32) {
+                            let (src_ptr, _) = self.compile_lvalue_ptr(fb, &fr.value)?;
+                            let sz = fb.const_i32(size);
+                            let bstr = fb.call(&IrType::Ptr, "pb_bstr_from_bytes", &[src_ptr, sz]);
+                            let ptr = Val::new(retval_ptr.name, IrType::Ptr);
+                            fb.store(&bstr, &ptr);
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+            let mut value = self.compile_expr(fb, &fr.value)?;
+            // WSTRING FUNCTION returning an ANSI expression (STRING, FORMAT$,
+            // USING$, string literal, ...): PBWin converts to UTF-16 implicitly,
+            // the same way assignment to a WSTRING variable does.  Without this
+            // the ANSI pointer was stored into a UTF-16 slot (batch 23, 1253).
+            if matches!(pb_type, PbType::WString)
+                && value.ty == IrType::Ptr
+                && !self.expr_is_wstring(&fr.value)
+            {
+                value = fb.call(
+                    &IrType::Ptr,
+                    "pb_ansi_to_wide",
+                    std::slice::from_ref(&value),
+                );
+            }
             let src_pb = self.expr_pb_type(&fr.value);
             let converted = self.convert_value_from(fb, &value, ir_type, pb_type, src_pb.as_ref());
             let ptr = Val::new(retval_ptr.name, IrType::Ptr);
@@ -21558,7 +21616,15 @@ impl Compiler {
                 // "PowerBASIC"; empty comma slots (`, ,`) are Expr::Omitted
                 // (batch 250, PBWin-accepted).
                 if !call.args.is_empty() {
-                    let text = self.compile_expr(fb, &call.args[0])?;
+                    let mut text = self.compile_expr(fb, &call.args[0])?;
+                    /* pb_msgbox_impl uses MessageBoxA.  A concatenation that
+                    touches a WString operand is UTF-16 in memory; passing
+                    its pointer straight to MessageBoxA showed only the
+                    first character (batch 23 sample 1253: "T").  Convert
+                    wide text back to the ANSI code page first. */
+                    if self.expr_is_wstring(&call.args[0]) {
+                        text = fb.call(&IrType::Ptr, "pb_acode", &[text, fb.const_i32(0)]);
+                    }
                     let style = if call.args.len() > 1 {
                         match &call.args[1] {
                             Expr::Omitted => fb.const_i32(0),
@@ -21573,7 +21639,14 @@ impl Compiler {
                     let title = if call.args.len() > 2 {
                         match &call.args[2] {
                             Expr::Omitted => Val::new(self.msgbox_title_name.clone(), IrType::Ptr),
-                            _ => self.compile_expr(fb, &call.args[2])?,
+                            _ => {
+                                let tv = self.compile_expr(fb, &call.args[2])?;
+                                if self.expr_is_wstring(&call.args[2]) {
+                                    fb.call(&IrType::Ptr, "pb_acode", &[tv, fb.const_i32(0)])
+                                } else {
+                                    tv
+                                }
+                            }
                         }
                     } else {
                         Val::new(self.msgbox_title_name.clone(), IrType::Ptr)
@@ -31218,6 +31291,21 @@ impl Compiler {
                             }
                         }
                         _ => {
+                            // A zero-length string literal passed to an ASCIIZ
+                            // (BYREF) parameter is a NULL pointer in PBWin:
+                            // GetModuleHandle("") reaches GetModuleHandleA(NULL)
+                            // and returns the calling module handle (batch 23,
+                            // 1449/1453).  Passing the BSTR data pointer pointed
+                            // at "" instead, which GetModuleHandleA treats as a
+                            // failed name lookup (returns 0).  Only the literal
+                            // is special-cased; a STRING variable holding ""
+                            // still passes its character pointer.
+                            if let Expr::StringLit(s) = inner_arg {
+                                if s.is_empty() {
+                                    compiled.push(Val::new("null", IrType::Ptr));
+                                    continue;
+                                }
+                            }
                             let val = self.compile_expr(fb, inner_arg)?;
                             compiled.push(val);
                         }
@@ -31731,17 +31819,33 @@ impl Compiler {
         // BYTE/WORD/INTEGER counters that wrote past the slot and left the
         // counter stuck at its first value (batch19 1534, Error 9).
         let start = self.compile_expr(fb, &for_stmt.start)?;
-        let start_i32 = self.to_i32(fb, &start);
+        // PBWin rounds a floating-point FOR bound/step to the integer loop
+        // counter type with banker's rounding (18.75 -> 19, 18.5 -> 18);
+        // plain fptosi truncated 150/8 to 18 and shifted every hatch line
+        // in batch 23 sample 0997.
+        let start_i32 = if start.ty.is_float() {
+            fb.fptosi_round(&start, &IrType::I32)
+        } else {
+            self.to_i32(fb, &start)
+        };
         let var_ptr = Val::new(var_ptr_name.clone(), IrType::Ptr);
         let start_var = self.convert_value(fb, &start_i32, &var_ir, &var_pb);
         fb.store(&start_var, &var_ptr);
 
         let end_val = self.compile_expr(fb, &for_stmt.end)?;
-        let end_i32 = self.to_i32(fb, &end_val);
+        let end_i32 = if end_val.ty.is_float() {
+            fb.fptosi_round(&end_val, &IrType::I32)
+        } else {
+            self.to_i32(fb, &end_val)
+        };
 
         let step_val = if let Some(ref step) = for_stmt.step {
             let s = self.compile_expr(fb, step)?;
-            self.to_i32(fb, &s)
+            if s.ty.is_float() {
+                fb.fptosi_round(&s, &IrType::I32)
+            } else {
+                self.to_i32(fb, &s)
+            }
         } else {
             fb.const_i32(1)
         };
@@ -33560,6 +33664,31 @@ impl Compiler {
         match &stmt.target {
             Expr::Variable(ref orig_name) => {
                 let name = normalize_name(orig_name);
+                // batch23 1386-1392: `Incr X` inside a CLASS method, where X is
+                // a bare INSTANCE field, is this.X (same rule assignment and
+                // value reads already follow).  Without this it fell through to
+                // ensure_variable_ptr and died with "DefType/AS required: X".
+                if self.symbols.lookup(&name).is_none() {
+                    if let Some(member_expr) = self.implicit_this_member(&name) {
+                        let (ptr, pb) = self.compile_lvalue_ptr(fb, &member_expr)?;
+                        let ir = Self::ir_type_for(&pb);
+                        let current = fb.load(&ir, &ptr);
+                        let amount = if let Some(ref amt) = stmt.amount {
+                            let v = self.compile_expr(fb, amt)?;
+                            self.to_i32(fb, &v)
+                        } else {
+                            fb.const_i32(1)
+                        };
+                        let result = if is_incr {
+                            fb.add(&current, &amount)
+                        } else {
+                            fb.sub(&current, &amount)
+                        };
+                        let converted = self.convert_value(fb, &result, &ir, &pb);
+                        fb.store(&converted, &ptr);
+                        return Ok(());
+                    }
+                }
                 let ptr_name = self.ensure_variable_ptr(fb, &name, orig_name)?;
                 let ptr = Val::new(ptr_name, IrType::Ptr);
                 let current = fb.load(&IrType::I32, &ptr);
@@ -34652,7 +34781,15 @@ impl Compiler {
                         | PbType::UserDefined(_)
                 );
                 if is_ref_like {
-                    Ok(self.null_guard_string(fb, &ptr_val))
+                    let guarded = self.null_guard_string(fb, &ptr_val);
+                    // A dereferenced ASCIIZ PTR member points at a raw
+                    // NUL-terminated C string (GetStartupInfoA lpTitle), not
+                    // a BSTR: materialise a BSTR before string builtins read
+                    // its length header.  (batch 23 sample 0210)
+                    if matches!(target, PbType::AsciiZ(_)) {
+                        return Ok(fb.call(&IrType::Ptr, "pb_cstr_to_bstr", &[guarded]));
+                    }
+                    Ok(guarded)
                 } else {
                     let ty = Self::ir_type_for(&target);
                     Ok(fb.load(&ty, &ptr_val))
@@ -35300,6 +35437,27 @@ impl Compiler {
                         idp, name, obj.name
                     ));
                     fb.raw_line(&format!("  store i64 {}, ptr {}", cid, idp));
+                }
+                // PowerBASIC CLASS lifecycle (batch23 1386-1389): creating an
+                // object runs `Class Method Create()` automatically when the
+                // class defines one.  CREATE is a SUB taking only the implicit
+                // BYREF receiver; its body prints "Object created" before the
+                // caller's first statement, matching PBWin's dialog order.
+                let create_name = format!("{}_CREATE", name);
+                let create_info = self
+                    .subs
+                    .get(&create_name)
+                    .cloned()
+                    .or_else(|| self.functions.get(&create_name).cloned());
+                if let Some(info) = create_info {
+                    if info.params.len() == 1 {
+                        self.note_reference(&create_name, &info);
+                        if info.ret_type == IrType::Void {
+                            fb.call_void(&create_name, std::slice::from_ref(&obj));
+                        } else {
+                            fb.call(&info.ret_type, &create_name, std::slice::from_ref(&obj));
+                        }
+                    }
                 }
                 Ok(obj)
             }
@@ -40810,7 +40968,10 @@ impl Compiler {
         if args.is_empty() {
             return Err(PbError::runtime("MSGBOX: expected txt$"));
         }
-        let text = self.compile_expr(fb, &args[0])?;
+        let mut text = self.compile_expr(fb, &args[0])?;
+        if self.expr_is_wstring(&args[0]) {
+            text = fb.call(&IrType::Ptr, "pb_acode", &[text, fb.const_i32(0)]);
+        }
         let style = if args.len() > 1 {
             match &args[1] {
                 Expr::Omitted => fb.const_i32(0),
@@ -40825,7 +40986,14 @@ impl Compiler {
         let title = if args.len() > 2 {
             match &args[2] {
                 Expr::Omitted => Val::new(self.msgbox_title_name.clone(), IrType::Ptr),
-                _ => self.compile_expr(fb, &args[2])?,
+                _ => {
+                    let tv = self.compile_expr(fb, &args[2])?;
+                    if self.expr_is_wstring(&args[2]) {
+                        fb.call(&IrType::Ptr, "pb_acode", &[tv, fb.const_i32(0)])
+                    } else {
+                        tv
+                    }
+                }
             }
         } else {
             Val::new(self.msgbox_title_name.clone(), IrType::Ptr)
@@ -42656,7 +42824,16 @@ impl Compiler {
         // digits& -> pb_format_digits (significant digits, CHW: 1-18)
         // fmt$    -> pb_format      (full mask system)
         let val = self.compile_expr(fb, &args[0])?;
-        let f64_val = self.to_f64(fb, &val);
+        // DWORD is unsigned: FORMAT$(&HAA000000, "#,###,##0") must print
+        // 2,852,587,520 rather than the signed negative value (batch 23,
+        // 1597).  to_f64 sign-extends i32; use uitofp when the PB type is DWORD.
+        let f64_val = if matches!(self.expr_pb_type(&args[0]), Some(PbType::Dword))
+            && matches!(val.ty, IrType::I32 | IrType::I64)
+        {
+            fb.uitofp(&val, &IrType::Double)
+        } else {
+            self.to_f64(fb, &val)
+        };
         if args.len() < 2 {
             // no second arg: default formatting (STR$ without leading space)
             let (n, _) = self.module.add_string_constant("");

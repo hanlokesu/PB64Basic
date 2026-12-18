@@ -60,7 +60,7 @@ END SUB
 '    through GetWindowLongA(GWL_STYLE), so a wrong default cannot pass:
 '      OPTION      %WS_TABSTOP | %BS_LEFT | %BS_VCENTER   type BS_AUTORADIOBUTTON
 '      CHECK3STATE %BS_LEFT | %BS_VCENTER | %WS_TABSTOP   type BS_AUTO3STATE
-'      FRAME       %BS_LEFT | %BS_TOP                     type BS_GROUPBOX
+'      FRAME       WS_CHILD | WS_VISIBLE | %BS_GROUPBOX    type 7 (no BS_LEFT/BS_TOP)
 '      TEXTBOX     %WS_TABSTOP | %ES_LEFT | %ES_AUTOHSCROLL (no WS_BORDER;
 '                  the frame is the %WS_EX_CLIENTEDGE extended style)
 '      LINE        %SS_ETCHEDFRAME
@@ -85,8 +85,9 @@ END SUB
 '   * A LINE never displays its text, but the text is still carried on the
 '     control ("it is possible to use this string for your own purposes"), so
 '     WM_GETTEXT must return it - asserted here.
-'   * FRAME's syntax has NO CALL callback operand, and %BS_TOP is persistent
-'     (FRAME does not support %BS_BOTTOM).  That is why FRAME is created here
+'   * FRAME's syntax has NO CALL callback operand.  A PB/Win 10 probe reports
+'     0x50000007 (WS_CHILD | WS_VISIBLE | BS_GROUPBOX, no BS_LEFT/BS_TOP).
+'     That is why FRAME is created here
 '     without a callback while the other four are created with one.
 '
 ' WHAT IT NEEDS FROM USER32
@@ -333,16 +334,12 @@ FUNCTION PBMAIN () AS LONG
         fail = fail + 1
         ConPrint "FAIL FRAME type nibble =" & STR$(typ) & " (want 7)"
     END IF
-    #IF %MY_PBVER = 10
-        ConPrint "ok   FRAME carries BS_TOP (0x400, the persistent default)"
-    #ELSE
-        IF (st AND 1024) <> 0 THEN
-            ConPrint "ok   FRAME carries BS_TOP (0x400, the persistent default)"
-        ELSE
-            fail = fail + 1
-            ConPrint "FAIL FRAME lost BS_TOP; style =" & STR$(st)
-        END IF
-    #ENDIF
+    IF st = 1342177287 THEN
+        ConPrint "ok   FRAME default style is exactly 0x50000007 (no BS_LEFT/BS_TOP)"
+    ELSE
+        fail = fail + 1
+        ConPrint "FAIL FRAME default style =" & STR$(st) & " (want 0x50000007)"
+    END IF
 
     CALL DWORD gwlA USING GetWindowLongA(hTb, idx) TO st
     IF st = 1342242944 THEN

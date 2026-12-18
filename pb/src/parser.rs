@@ -142,6 +142,32 @@ impl Parser {
         // interfaces by the I-prefix heuristic in `parse_type`.
         let mut declared_types = std::collections::HashSet::new();
         let mut declared_procs = std::collections::HashSet::new();
+        // Pre-scan INTERFACE declarations (top-level `INTERFACE Name` and the
+        // `INTERFACE Name` / `INTERFACE DIRECT Name` / `INTERFACE IDBIND Name`
+        // blocks inside a CLASS) so a LOCAL declared before its CLASS still
+        // resolves to an object reference (Gary Beene 1386/1387/1389/1392 put
+        // PBMain first and declare `Local z As MyInterface` before the CLASS).
+        let mut declared_interfaces = std::collections::HashSet::new();
+        let mut j = 0;
+        while j + 1 < tokens.len() {
+            if let Token::Identifier(w) = &tokens[j].token {
+                if w.eq_ignore_ascii_case("INTERFACE") {
+                    if let Token::Identifier(name) = &tokens[j + 1].token {
+                        let up = name.to_uppercase();
+                        if up == "DIRECT" || up == "IDBIND" {
+                            if j + 2 < tokens.len() {
+                                if let Token::Identifier(name2) = &tokens[j + 2].token {
+                                    declared_interfaces.insert(name2.to_uppercase());
+                                }
+                            }
+                        } else {
+                            declared_interfaces.insert(up);
+                        }
+                    }
+                }
+            }
+            j += 1;
+        }
         let mut i = 0;
         while i + 1 < tokens.len() {
             let is_udt_keyword = matches!(tokens[i].token, Token::Type | Token::Union)
@@ -168,7 +194,7 @@ impl Parser {
             error_count: 0,
             first_error_message: None,
             option_explicit: false,
-            interface_names: std::collections::HashSet::new(),
+            interface_names: declared_interfaces,
             current_function_name: None,
             defined_types: std::collections::HashSet::new(),
             percent_consts: std::collections::HashMap::new(),
@@ -592,6 +618,16 @@ impl Parser {
             if !produced && self.pos == saved_pos && !self.at_end() {
                 self.advance();
             }
+        }
+
+        // batch23 1386/1387/1389/1392: a CLASS block placed at the very end of
+        // the file pushes its Class Method / Property bodies into `pending`.
+        // The top-level loop only pops pending on its NEXT call, so with no
+        // tokens left after END CLASS those methods were silently dropped and
+        // the class lost every CREATE / GET / SET / METHOD function.  Drain
+        // whatever is left once the token stream is exhausted.
+        while let Some(item) = self.pending.pop_front() {
+            items.push(item);
         }
 
         // Resolve INHERIT field layouts after the whole file is parsed.
