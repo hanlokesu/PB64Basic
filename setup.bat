@@ -72,6 +72,20 @@ if defined PB64_INCLUDE (
 if errorlevel 1 set "SETUP_RC=1"
 echo.
 echo ==================================================
+echo   Carrying user overlay files from a previous install
+echo ==================================================
+rem A previous PB64Basic install (found through JK-IDE's old Pb64Exe/Pb64Cwd,
+rem the cached JK-IDE folder, or a sibling PB64Basic-* folder) may contain
+rem user edits such as custom definitions in include\PB64Basic\WinExtra.inc.
+rem Copy/merge them into this new folder. If no previous install exists
+rem (first-time user), keep the bundled overlay files untouched.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0jkide\migrate_user_overlay.ps1" -NewRoot "%PB64_REPO%"
+if errorlevel 1 (
+    echo [WARN] Could not migrate user overlay files from a previous install.
+    set "SETUP_RC=1"
+)
+echo.
+echo ==================================================
 echo   Optional: JK-IDE integration (Compilers menu)
 echo ==================================================
 echo This installs the PB64Basic Compilers menu into JK-IDE so you can
@@ -200,19 +214,30 @@ rem an undetected compiler blanked Pbxb64Exe/Pbxb64Cwd and broke the
 rem Compilers > PBXB64 menu. Read the previous values first and reuse them.
 set "OLD_PBWIN="
 set "OLD_PB64="
+set "OLD_PB64CWD="
 set "OLD_PBX="
 set "OLD_PB64HELP="
 if not exist "%JKIDE_DIR%\JKIDE.ini" goto :old_ini_done
-"%SystemRoot%\System32\findstr.exe" /b /i "PbwinExe= Pb64Exe= Pbxb64Exe= Pb64HelpFile=" "%JKIDE_DIR%\JKIDE.ini" > "%TEMP%\pb64_old_ini.txt" 2>nul
+"%SystemRoot%\System32\findstr.exe" /b /i "PbwinExe= Pb64Exe= Pb64Cwd= Pbxb64Exe= Pb64HelpFile=" "%JKIDE_DIR%\JKIDE.ini" > "%TEMP%\pb64_old_ini.txt" 2>nul
 if not exist "%TEMP%\pb64_old_ini.txt" goto :old_ini_done
 for /f "usebackq tokens=1,* delims==" %%A in ("%TEMP%\pb64_old_ini.txt") do (
     if /i "%%A"=="PbwinExe" set "OLD_PBWIN=%%B"
     if /i "%%A"=="Pb64Exe" set "OLD_PB64=%%B"
+    if /i "%%A"=="Pb64Cwd" set "OLD_PB64CWD=%%B"
     if /i "%%A"=="Pbxb64Exe" set "OLD_PBX=%%B"
     if /i "%%A"=="Pb64HelpFile" set "OLD_PB64HELP=%%B"
 )
 del "%TEMP%\pb64_old_ini.txt" >nul 2>nul
 :old_ini_done
+rem The first migration pass above ran before JK-IDE was located, so it could
+rem only use the cached JK-IDE folder or a sibling install. Use the old path
+rem just read from JKIDE.ini as a second chance; the helper is idempotent and
+rem stays quiet when no changes are needed.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0jkide\migrate_user_overlay.ps1" -NewRoot "%PB64_REPO%" -JkIdeDir "%JKIDE_DIR%" -OldExe "%OLD_PB64%" -OldCwd "%OLD_PB64CWD%" -QuietIfMissing
+if errorlevel 1 (
+    echo [WARN] Could not migrate user overlay files from a previous install.
+    set "SETUP_RC=1"
+)
 set "ADDON=%JKIDE_DIR%\Addon"
 if not exist "%ADDON%" mkdir "%ADDON%"
 set "ADDON_FAILED="

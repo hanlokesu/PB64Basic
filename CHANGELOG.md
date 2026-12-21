@@ -5,6 +5,15 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.300 (2026-12-21)
+
+Installer upgrade: `setup.bat` now carries user overlay files from the previous PB64Basic installation into the new folder. If no previous installation exists, setup treats it as a first-time install and keeps the bundled files.
+
+* **Old install lookup.** Setup reads the old `Pb64Exe` and `Pb64Cwd` values from JK-IDE's `JKIDE.ini`, falls back to the cached JK-IDE folder, and then to a sibling `PB64Basic-*` directory.
+* **Overlay carry-over.** User files under `include\PB64Basic\` are copied into the new folder; `WinExtra.inc` is merged by definition name so constants added by the new release stay while custom definitions such as `%TPM_TESTING` are appended when absent. Same-name definitions from the new release keep the new value.
+* **First-time users.** When no previous install exists, setup keeps the bundled overlay files unchanged. Old compiler binaries, runtime objects and `.ini` files are never copied over the new release.
+* **Tests.** Temporary installs verified the 0.297 to 0.300 merge (adds `%TPM_TESTING`, keeps `%MF_UNCHECKED`/`%TPM_RIGHTBUTTON`, copies other overlay files), a second pass is a no-op, and an isolated new folder reports first-time setup and keeps the bundled overlay byte-identical. No compiler/runtime change; statement coverage stays at 952 rows / 918 implemented.
+
 ### v0.2.299 (2026-12-21)
 
 Installer fix: `setup.bat` now writes `JKIDE.ini` again after JK-IDE integration and waits for a key before closing, instead of aborting halfway with an unhelpful error.

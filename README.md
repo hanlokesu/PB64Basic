@@ -200,6 +200,17 @@ licensed PowerBASIC installation can compile Windows API programs too.
    Pick one; the choice is saved to `PB64Basic.ini` and `PB64Basic.exe` uses
    that folder on every build (a command-line `--include-dir` / `/I` still
    comes first).
+
+   **Upgrading from an older version?** Extract the new ZIP into its own
+   folder and run `setup.bat`. Setup finds the previous PB64Basic
+   installation from the old `JKIDE.ini` `Pb64Exe`/`Pb64Cwd` paths, the
+   remembered JK-IDE folder, or a sibling `PB64Basic-*` folder. It carries
+   your user files under `include\PB64Basic\` into the new folder and merges
+   `WinExtra.inc` by definition name, so constants added by the new release
+   stay while your custom definitions (for example `%TPM_TESTING`) are added.
+   If no previous install is found, setup treats this as a first-time install
+   and keeps the bundled files; old compiler binaries and `.ini` files are
+   never copied over the new release.
 3. **Double-click `compile.bat`.** It runs the x64 ABI port step on
    `examples\hello.bas` and builds `examples\hello_x64.exe`. `compile.bat`
    calls `CHK_CONSOLE.EXE`, which adds `--console` automatically when the
@@ -545,7 +556,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 505 (v0.2.299). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 506 (v0.2.300). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 506 (v0.2.300): setup.bat carries user overlay files from the previous PB64Basic install (old JKIDE.ini Pb64Exe/Pb64Cwd, cached JK-IDE folder, or sibling folder): include\PB64Basic\WinExtra.inc is merged by definition and other user overlay files are copied; no previous install keeps bundled files. No compiler/runtime change; no statement coverage change (952 rows, 918 implemented).
 > batch 505 (v0.2.299): setup.bat fixes JKIDE.ini writing (an unescaped parenthesis in the redirected block aborted the script before the file was written and before the final pause) and adds a waitkey helper. No compiler/runtime change; no statement coverage change (952 rows, 918 implemented).
 > batch 504 (v0.2.298): Gary Beene batch 25 finalization - 50/50 outcomes accounted for: 34 identical, 1 near, 3 nondeterministic, 3 environment_diff, 3 pb64_extra, 6 semantic_equivalent_no_window, 0 diff / size_mismatch / no_pair / unexplained. Fixes COM connection-point event advise and AS EVENT sink IID, bare COM property get (DISPATCH_PROPERTYGET), GRAPHIC SET BITS in place, 24-bit GRAPHIC SAVE, fixed-dialog max-track clamp, f80 division context, single RHS evaluation, WSTRINGZ arguments. Compile layer: PB64 x64 50/50, PB/Win 10 x64 50/50, PB64 i686 50/50. No statement coverage change (952 rows, 918 implemented).
 > batch 503 (v0.2.297): Gary Beene batch 25 - 50 new samples. Fixes COM INTERFACE blocks and early-bound vtable dispatch, CLASS AS EVENT/AS COMMON vtables, interface QueryInterface assignment, x64 COM pointer widths (raw_name pointer fields, PSI, BYREF ppv*, cbWndExtra, sub-4GB class instances), x64 IUnknown trio for PB objects, WHILE...LOOP, XPRINT TAB/SPC, and the i686 DefWindowProcW import. Compile layer: PB64 x64 50/50, PB/Win 10 x64 50/50, PB64 i686 50/50. Run/semantic layer: 26 identical, 6 diff, 1 near, 1 size_mismatch, 16 no_pair, 0 unexplained. No statement coverage change (952 rows, 918 implemented).
@@ -1376,13 +1388,14 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
-### v0.2.299 (2026-12-21)
+### v0.2.300 (2026-12-21)
 
-Installer fix: `setup.bat` now writes `JKIDE.ini` again after JK-IDE integration and waits for a key before closing, instead of aborting halfway with an unhelpful error.
+Installer upgrade: `setup.bat` now carries user overlay files from the previous PB64Basic installation into the new folder. If no previous installation exists, setup treats it as a first-time install and keeps the bundled files.
 
-* **JKIDE.ini write fixed.** The `Pb64Inc` comment line inside the redirected `JKIDE.ini` block contained an unescaped parenthesis, which made `cmd` stop parsing the block with `'.' was unexpected at this time.` and terminate the script before the file was written or the final `pause` ran. The comment no longer contains parentheses, and `setup.bat` now verifies that the written `JKIDE.ini` contains the current `Pb64Exe` path and reports `[ERROR] Could not write ...` when it does not.
-* **Wait key before closing.** The final `pause` calls were replaced by a `:waitkey` helper that prints `Press any key to close this window . . .` and uses `[Console]::ReadKey` when a console is attached, so the summary remains visible on both success and error exits; redirected runs return after 300 ms.
-* **Tests.** Temporary harness runs verified the patched `JKIDE.ini` block writes `Pb64Exe`, `Pb64Cwd`, `Pb64PortTool`, Android paths and help paths with exit code 0, and the `:waitkey` helper waits on a console and returns immediately with redirected stdin. `examples/batch500_test.bas` remains the release-gate compile/run witness because no compiler or runtime code changed. No statement coverage change (952 rows, 918 implemented).
+* **Old install lookup.** Setup reads the old `Pb64Exe` and `Pb64Cwd` values from JK-IDE's `JKIDE.ini`, falls back to the cached JK-IDE folder, and then to a sibling `PB64Basic-*` directory.
+* **Overlay carry-over.** User files under `include\PB64Basic\` are copied into the new folder; `WinExtra.inc` is merged by definition name so constants added by the new release stay while custom definitions such as `%TPM_TESTING` are appended when absent. Same-name definitions from the new release keep the new value.
+* **First-time users.** When no previous install exists, setup keeps the bundled overlay files unchanged. Old compiler binaries, runtime objects and `.ini` files are never copied over the new release.
+* **Tests.** Temporary installs verified the 0.297 to 0.300 merge (adds `%TPM_TESTING`, keeps `%MF_UNCHECKED`/`%TPM_RIGHTBUTTON`, copies other overlay files), a second pass is a no-op, and an isolated new folder reports first-time setup and keeps the bundled overlay byte-identical. No compiler/runtime change; statement coverage stays at 952 rows / 918 implemented.
 
 ### v0.2.298 (2026-12-21)
 

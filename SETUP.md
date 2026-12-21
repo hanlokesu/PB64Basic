@@ -59,6 +59,29 @@ app to make changes to your device?"):
 If you click **No**, the installation cannot finish. Run `setup.bat` again and
 click **Yes**.
 
+## Upgrading from an older version
+
+1. Extract the new ZIP into its own folder. Do not extract it on top of the
+   old folder.
+2. Double-click `setup.bat` in the new folder. During the
+   **Carrying user overlay files from a previous install** step, setup looks
+   for an earlier PB64Basic installation in three places:
+   - the old `Pb64Exe` and `Pb64Cwd` paths recorded in JK-IDE's `JKIDE.ini`;
+   - the JK-IDE folder remembered by setup;
+   - a sibling folder named `PB64Basic-*` next to the new folder.
+3. If a previous installation is found, setup copies the user files under
+   `include\PB64Basic\` into the new folder. `WinExtra.inc` is merged by
+   definition name: constants added by the new release stay, and custom
+   definitions from your old file (for example `%TPM_TESTING`) are added if the
+   new file does not already define them. If the new release defines the same
+   name with a different value, the new release value is kept.
+4. If no previous installation is found, setup treats it as a first-time
+   install and keeps the bundled overlay files unchanged.
+
+Only the user overlay folder `include\PB64Basic\` is carried over. Old
+compiler binaries, runtime objects and `.ini` files are never copied over the
+new release.
+
 ---
 
 ## Step 3 - Answer the Android question
