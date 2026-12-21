@@ -5,6 +5,14 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.299 (2026-12-21)
+
+Installer fix: `setup.bat` now writes `JKIDE.ini` again after JK-IDE integration and waits for a key before closing, instead of aborting halfway with an unhelpful error.
+
+* **JKIDE.ini write fixed.** The `Pb64Inc` comment line inside the redirected `JKIDE.ini` block contained an unescaped parenthesis, which made `cmd` stop parsing the block with `'.' was unexpected at this time.` and terminate the script before the file was written or the final `pause` ran. The comment no longer contains parentheses, and `setup.bat` now verifies that the written `JKIDE.ini` contains the current `Pb64Exe` path and reports `[ERROR] Could not write ...` when it does not.
+* **Wait key before closing.** The final `pause` calls were replaced by a `:waitkey` helper that prints `Press any key to close this window . . .` and uses `[Console]::ReadKey` when a console is attached, so the summary remains visible on both success and error exits; redirected runs return after 300 ms.
+* **Tests.** Temporary harness runs verified the patched `JKIDE.ini` block writes `Pb64Exe`, `Pb64Cwd`, `Pb64PortTool`, Android paths and help paths with exit code 0, and the `:waitkey` helper waits on a console and returns immediately with redirected stdin. `examples/batch500_test.bas` remains the release-gate compile/run witness because no compiler or runtime code changed. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.298 (2026-12-21)
 
 Gary Beene corpus batch 25 finalization: all 50 outcomes are now reviewed and accounted for - 34 pixel-identical screenshots, 1 near, 3 nondeterministic, 3 environment_diff, 3 pb64_extra and 6 windowless semantic equivalents; 0 diff, 0 size_mismatch, 0 no_pair, 0 unexplained. The main fix completes the WebBrowser COM event chain so sample 1295 is pixel-identical.

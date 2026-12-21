@@ -416,7 +416,7 @@ if exist "%PB64_REPO%\PB64Basic.ini" for /f "usebackq tokens=1,* delims==" %%A i
     echo Pb64RuntimeX86=pb_runtime_x86.obj
     echo Pb64PortEnabled=1
     if defined PB64_PORT_TOOL echo Pb64PortTool=%PB64_PORT_TOOL%
-    echo ; Pb64Inc: include folder for PB64Basic builds (from PB64Basic.ini).
+    echo ; Pb64Inc: include folder for PB64Basic builds - from PB64Basic.ini.
     if defined PB64_INC_DIR echo Pb64Inc=%PB64_INC_DIR%
     if exist "%JKIDE_DIR%\PB64Basic.chm" echo Pb64HelpFile=%JKIDE_DIR%\PB64Basic.chm
     if not exist "%JKIDE_DIR%\PB64Basic.chm" if defined OLD_PB64HELP echo Pb64HelpFile=%OLD_PB64HELP%
@@ -430,6 +430,13 @@ if exist "%PB64_REPO%\PB64Basic.ini" for /f "usebackq tokens=1,* delims==" %%A i
     rem that was never created.
     if exist "%JKIDE_DIR%\PBWin.chm" echo PbHelpFile=%JKIDE_DIR%\PBWin.chm
     if not exist "%JKIDE_DIR%\PBWin.chm" echo PbHelpFile=%JKIDE_DIR%\PB.chm
+)
+"%SystemRoot%\System32\findstr.exe" /b /i /c:"Pb64Exe=%PB64%" "%JKIDE_DIR%\JKIDE.ini" >nul 2>nul
+if errorlevel 1 (
+    echo [ERROR] Could not write "%JKIDE_DIR%\JKIDE.ini".
+    echo [ERROR] Close JK-IDE completely, then run setup.bat again.
+    set "SETUP_RC=1"
+    goto :skip_jk
 )
 echo [OK] wrote JKIDE.ini
 rem Create JK-IDE.ini before anything reads it.  enable_userdll.ps1 owns the
@@ -452,7 +459,14 @@ echo [OK] JK-IDE integration installed. Restart JK-IDE to see the Compilers menu
 :skip_jk
 if "%SETUP_RC%"=="1" (
     echo [WARN] Setup completed with errors; review the messages above.
-    pause
+    call :waitkey
     exit /b 1
 )
-pause
+call :waitkey
+exit /b %SETUP_RC%
+
+:waitkey
+echo.
+echo Press any key to close this window . . .
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "if ([Console]::IsInputRedirected) { Start-Sleep -Milliseconds 300 } else { $null = [Console]::ReadKey($true) }"
+exit /b 0
