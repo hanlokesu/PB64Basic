@@ -75,10 +75,10 @@ echo ==================================================
 echo   Carrying user overlay files from a previous install
 echo ==================================================
 rem A previous PB64Basic install (found through JK-IDE's old Pb64Exe/Pb64Cwd,
-rem the cached JK-IDE folder, or a sibling PB64Basic-* folder) may contain
-rem user edits such as custom definitions in include\PB64Basic\WinExtra.inc.
-rem Copy/merge them into this new folder. If no previous install exists
-rem (first-time user), keep the bundled overlay files untouched.
+rem the cached JK-IDE folder, or the closest older sibling PB64Basic-* folder)
+rem may contain user edits such as custom definitions in
+rem include\PB64Basic\WinExtra.inc. Copy/merge them into this new folder. If
+rem no previous install exists (first-time user), keep bundled files untouched.
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0jkide\migrate_user_overlay.ps1" -NewRoot "%PB64_REPO%"
 if errorlevel 1 (
     echo [WARN] Could not migrate user overlay files from a previous install.

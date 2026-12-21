@@ -8,13 +8,14 @@
 
     1. the old Pb64Exe / Pb64Cwd recorded in JK-IDE's JKIDE.ini;
     2. the cached JK-IDE folder in %LOCALAPPDATA%\PB64Basic\jkide_dir.txt;
-    3. a sibling PB64Basic install next to the new folder.
+    3. the closest older sibling PB64Basic install next to the new folder.
 
   No previous install -> first-time user: leave the bundled overlay untouched.
   Only user overlay files (include\PB64Basic\*) are copied. Old compiler
   binaries and old config files are never copied over the new release.
-  WinExtra.inc is merged line-by-line by definition name so old custom
-  definitions survive while definitions added by the new release stay too.
+  WinExtra.inc is treated as the user's file: the old file is kept whole and
+  any definitions added by the new release are inserted into it before the
+  final #ENDIF. Existing old definitions are never dropped.
 #>
 param(
     [Parameter(Mandatory = $true)][string]$NewRoot,
@@ -51,6 +52,29 @@ function Test-OldInstallRoot {
     if (-not $hasExe) { return '' }
     if (-not (Test-Path -LiteralPath (Join-Path $d 'include\PB64Basic') -PathType Container)) { return '' }
     return $d
+}
+
+function Parse-VersionFromName {
+    param([string]$Name)
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $null }
+    $m = [regex]::Match($Name, '(?i)(?<!\d)v?(\d+)\.(\d+)\.(\d+)(?!\d)')
+    if (-not $m.Success) { return $null }
+    try {
+        return [version]::Parse("$($m.Groups[1].Value).$($m.Groups[2].Value).$($m.Groups[3].Value)")
+    } catch { return $null }
+}
+
+function Get-InstallVersion {
+    param([string]$Root)
+    $vf = Join-Path $Root 'VERSION'
+    if (Test-Path -LiteralPath $vf -PathType Leaf) {
+        try {
+            $raw = Get-Content -LiteralPath $vf -TotalCount 1 -ErrorAction Stop
+            $v = Parse-VersionFromName $raw
+            if ($v) { return $v }
+        } catch { }
+    }
+    return Parse-VersionFromName (Split-Path -Leaf $Root)
 }
 
 function Root-FromExePath {
@@ -128,17 +152,43 @@ foreach ($jk in $jkCandidates) {
     }
 }
 
-# 3. sibling PB64Basic install next to the new folder (covers a first run
-#    where JK-IDE has not been configured yet).
+# 3. closest older sibling PB64Basic install next to the new folder (covers a
+#    first run where JK-IDE has not been configured yet). When several old
+#    version folders exist, choose the highest version that is still older
+#    than this new install. Never migrate from a newer sibling.
 if (-not $oldRoot) {
     $parent = Split-Path -Parent $newRootFull
     if ($parent -and (Test-Path -LiteralPath $parent -PathType Container)) {
+        $newVer = Get-InstallVersion $newRootFull
+        $candidates = New-Object System.Collections.ArrayList
         $siblings = @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -like 'PB64Basic*' -and $_.FullName.TrimEnd('\') -ine $newRootFull } |
-            Sort-Object LastWriteTime -Descending)
+            Where-Object { $_.Name -like 'PB64Basic*' -and $_.FullName.TrimEnd('\') -ine $newRootFull })
         foreach ($s in $siblings) {
             $r = Test-OldInstallRoot $s.FullName
-            if ($r) { $oldRoot = $r; break }
+            if ($r) {
+                [void]$candidates.Add(@{
+                    Root = $r
+                    Version = (Parse-VersionFromName $s.Name)
+                    Time = $s.LastWriteTime
+                })
+            }
+        }
+        if ($candidates.Count -gt 0) {
+            if ($newVer) {
+                $older = @($candidates | Where-Object { $_.Version -and $_.Version -lt $newVer } |
+                    Sort-Object @{ Expression = { $_.Version }; Descending = $true },
+                                @{ Expression = { $_.Time }; Descending = $true })
+                if ($older.Count -gt 0) { $oldRoot = $older[0].Root }
+                if (-not $oldRoot) {
+                    # Unversioned sibling names remain a last resort; never take a newer versioned one.
+                    $unversioned = @($candidates | Where-Object { -not $_.Version } |
+                        Sort-Object @{ Expression = { $_.Time }; Descending = $true })
+                    if ($unversioned.Count -gt 0) { $oldRoot = $unversioned[0].Root }
+                }
+            } else {
+                $fallback = @($candidates | Sort-Object @{ Expression = { $_.Time }; Descending = $true })
+                if ($fallback.Count -gt 0) { $oldRoot = $fallback[0].Root }
+            }
         }
     }
 }
@@ -204,59 +254,99 @@ function Merge-WinExtraFile {
     param([string]$OldFile, [string]$NewFile)
     $oldText = [IO.File]::ReadAllText($OldFile)
     $newText = [IO.File]::ReadAllText($NewFile)
-    if ($oldText -ceq $newText) { return 'unchanged' }
-    $newBody = @(Get-BodyLines $newText)
-    $newTrimmed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-    $newNames = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-    foreach ($ln in $newBody) {
-        [void]$newTrimmed.Add($ln.Trim())
-        if ($ln -match '^\s*(%[A-Za-z0-9_]+)\s*=') { [void]$newNames.Add($Matches[1]) }
+    if ($oldText -ceq $newText) {
+        return [pscustomobject]@{ Status = 'unchanged'; Detail = ''; Note = '' }
     }
-    $oldBody = @(Get-BodyLines $oldText)
+
+    # Old file is the base. Collect old definitions and add only definitions
+    # that the new bundle introduces and the old file does not define yet.
+    $oldDefs = @{}
+    foreach ($ln in ($oldText -split "`r?`n")) {
+        if ($ln -match '^\s*(%[A-Za-z0-9_]+)\s*=(.*)$') {
+            $name = $Matches[1]
+            $val = ($Matches[2] -replace "\s*'.*$", '').Trim()
+            $oldDefs[$name.ToUpperInvariant()] = @{ Name = $name; Value = $val }
+        }
+    }
+
+    $newBody = @(Get-BodyLines $newText)
     $addLines = New-Object System.Collections.ArrayList
     $addedNames = New-Object System.Collections.ArrayList
-    $skippedNames = New-Object System.Collections.ArrayList
-    foreach ($ln in $oldBody) {
-        $t = $ln.Trim()
-        if ([string]::IsNullOrWhiteSpace($t)) { continue }
-        if ($newTrimmed.Contains($t)) { continue }
-        if ($t -match '^\s*(%[A-Za-z0-9_]+)\s*=') {
-            $n = $Matches[1]
-            if ($newNames.Contains($n)) {
-                if (-not $skippedNames.Contains($n)) { [void]$skippedNames.Add($n) }
-                continue
+    $differentNames = New-Object System.Collections.ArrayList
+    $seenNew = @{}
+    foreach ($ln in $newBody) {
+        if ($ln -notmatch '^\s*(%[A-Za-z0-9_]+)\s*=(.*)$') { continue }
+        $name = $Matches[1]
+        if ($name -ieq '%WINEXTRA_INC') { continue }
+        $key = $name.ToUpperInvariant()
+        if ($seenNew.ContainsKey($key)) { continue }
+        $seenNew[$key] = $true
+        $newVal = ($Matches[2] -replace "\s*'.*$", '').Trim()
+        if ($oldDefs.ContainsKey($key)) {
+            if ($oldDefs[$key].Value -ine $newVal) {
+                if (-not ($differentNames -contains $oldDefs[$key].Name)) {
+                    [void]$differentNames.Add($oldDefs[$key].Name)
+                }
             }
-            [void]$newNames.Add($n)
-            [void]$addedNames.Add($n)
+            continue
         }
         [void]$addLines.Add($ln.TrimEnd())
+        [void]$addedNames.Add($name)
     }
-    if ($addLines.Count -eq 0) { return 'unchanged' }
 
-    $eol = if ($newText.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $lines = New-Object System.Collections.ArrayList
-    foreach ($ln in ($newText -split "`r?`n")) { [void]$lines.Add($ln) }
-    $endifIdx = -1
-    for ($i = $lines.Count - 1; $i -ge 0; $i--) {
-        if ($lines[$i] -match '^\s*#ENDIF\b') { $endifIdx = $i; break }
+    $oldEol = if ($oldText.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $outText = $oldText
+    $noEndif = $false
+    if ($addLines.Count -gt 0) {
+        $lines = New-Object System.Collections.ArrayList
+        foreach ($ln in ($oldText -split "`r?`n")) { [void]$lines.Add($ln) }
+        $endifIdx = -1
+        for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+            if ($lines[$i] -match '^\s*#ENDIF\b') { $endifIdx = $i; break }
+        }
+        if ($endifIdx -lt 0) {
+            $noEndif = $true
+        } else {
+            $insert = New-Object System.Collections.ArrayList
+            if ($endifIdx -gt 0 -and -not [string]::IsNullOrWhiteSpace($lines[$endifIdx - 1])) {
+                [void]$insert.Add('')
+            }
+            foreach ($ln in $addLines) { [void]$insert.Add($ln) }
+            [void]$insert.Add('')
+            $lines.InsertRange($endifIdx, $insert)
+            $outText = ($lines -join $oldEol)
+        }
     }
-    if ($endifIdx -lt 0) { return 'no-endif' }
-    $insert = New-Object System.Collections.ArrayList
-    if ($endifIdx -gt 0 -and -not [string]::IsNullOrWhiteSpace($lines[$endifIdx - 1])) {
-        [void]$insert.Add('')
+
+    if ($outText -ceq $newText) {
+        return [pscustomobject]@{ Status = 'unchanged'; Detail = ''; Note = '' }
     }
-    foreach ($ln in $addLines) { [void]$insert.Add($ln) }
-    [void]$insert.Add('')
-    $lines.InsertRange($endifIdx, $insert)
-    $outText = ($lines -join $eol)
-    $bytes = [IO.File]::ReadAllBytes($NewFile)
-    $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
-    $enc = New-Object System.Text.UTF8Encoding($hasBom)
-    [IO.File]::WriteAllText($NewFile, $outText, $enc)
-    $detail = 'migrated WinExtra.inc'
-    if ($addedNames.Count -gt 0) { $detail += '; added definitions: ' + ($addedNames -join ', ') }
-    if ($skippedNames.Count -gt 0) { $detail += '; kept new definition for: ' + ($skippedNames -join ', ') }
-    return $detail
+
+    if ($outText -ceq $oldText) {
+        # Preserve the old file byte-for-byte when no bundled lines were added.
+        Copy-Item -LiteralPath $OldFile -Destination $NewFile -Force
+    } else {
+        $bytes = [IO.File]::ReadAllBytes($OldFile)
+        $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+        $enc = New-Object System.Text.UTF8Encoding($hasBom)
+        [IO.File]::WriteAllText($NewFile, $outText, $enc)
+    }
+
+    $note = ''
+    if ($noEndif) {
+        $detail = 'WinExtra.inc (copied; no #ENDIF guard)'
+        $note = 'WinExtra.inc has no #ENDIF guard; copied old file without bundled definitions: ' + ($addedNames -join ', ')
+    } else {
+        if ($addedNames.Count -gt 0) {
+            $detail = 'migrated WinExtra.inc; added bundled definitions: ' + ($addedNames -join ', ')
+        } else {
+            $detail = 'migrated WinExtra.inc (kept existing file)'
+        }
+        if ($differentNames.Count -gt 0) {
+            $note = 'WinExtra.inc kept existing definition values that differ from the bundle: ' + ($differentNames -join ', ')
+        }
+    }
+    return [pscustomobject]@{ Status = 'changed'; Detail = $detail; Note = $note }
 }
 
 if (-not (Test-Path -LiteralPath $newOverlay -PathType Container)) {
@@ -266,7 +356,8 @@ if (-not (Test-Path -LiteralPath $newOverlay -PathType Container)) {
 $changed = New-Object System.Collections.ArrayList
 $notes = New-Object System.Collections.ArrayList
 
-# WinExtra.inc is merged first so the result keeps new-release definitions too.
+# WinExtra.inc keeps the old user file as its base so every user edit survives;
+# definitions newly added by this release are inserted before #ENDIF.
 $oldWinExtra = Join-Path $oldOverlay 'WinExtra.inc'
 $newWinExtra = Join-Path $newOverlay 'WinExtra.inc'
 if (Test-Path -LiteralPath $oldWinExtra -PathType Leaf) {
@@ -275,10 +366,9 @@ if (Test-Path -LiteralPath $oldWinExtra -PathType Leaf) {
         [void]$changed.Add('WinExtra.inc (copied)')
     } else {
         $merged = Merge-WinExtraFile -OldFile $oldWinExtra -NewFile $newWinExtra
-        if ($merged -eq 'no-endif') {
-            [void]$notes.Add('WinExtra.inc has no #ENDIF guard; left new bundled file untouched')
-        } elseif ($merged -ne 'unchanged') {
-            [void]$changed.Add($merged)
+        if ($merged.Status -eq 'changed') {
+            [void]$changed.Add($merged.Detail)
+            if ($merged.Note) { [void]$notes.Add($merged.Note) }
         }
     }
 }

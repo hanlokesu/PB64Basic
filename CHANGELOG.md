@@ -5,6 +5,14 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.301 (2026-12-21)
+
+Installer upgrade refinement: overlay migration now uses the closest older sibling version and keeps the user's whole `WinExtra.inc` file as the base before adding definitions introduced by the new release.
+
+* **Closest older install.** When several sibling `PB64Basic-*` folders exist, setup reads their `vX.Y.Z` names (or the new folder's `VERSION` file), ignores newer versions, and picks the highest version that is still older than the new install. Explicit old `Pb64Exe`/`Pb64Cwd` paths from JK-IDE's `JKIDE.ini` and the cached JK-IDE folder still take priority.
+* **User-owned `WinExtra.inc`.** The old `WinExtra.inc` is copied whole to the new folder (comments, spacing, ordering, line endings and BOM preserved). Any definition present in the new bundled file but missing from the old file is inserted before the final `#ENDIF`; existing old definitions are never replaced. If an old value differs from the new bundle value, the old value is kept and setup prints a `[WARN]` naming it. A file without an `#ENDIF` guard is copied byte-for-byte with a warning and no insertion.
+* **Tests.** PowerShell 5.1 tests covered sibling selection among 0.2.296/0.2.297/0.2.299 and a newer 0.2.301 (picks 0.2.299 even when 0.2.296 has a newer timestamp), installing 0.2.298 beside 0.2.299/0.2.296 (picks 0.2.296), explicit JK-IDE path overriding siblings, old-base merge with UTF-8 BOM/CRLF preservation and conflict warning, no-`#ENDIF` copy, idempotent second run, and first-time bundle untouched. No compiler/runtime change; statement coverage stays at 952 rows / 918 implemented.
+
 ### v0.2.300 (2026-12-21)
 
 Installer upgrade: `setup.bat` now carries user overlay files from the previous PB64Basic installation into the new folder. If no previous installation exists, setup treats it as a first-time install and keeps the bundled files.

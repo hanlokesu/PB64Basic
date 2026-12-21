@@ -67,14 +67,18 @@ click **Yes**.
    **Carrying user overlay files from a previous install** step, setup looks
    for an earlier PB64Basic installation in three places:
    - the old `Pb64Exe` and `Pb64Cwd` paths recorded in JK-IDE's `JKIDE.ini`;
-   - the JK-IDE folder remembered by setup;
-   - a sibling folder named `PB64Basic-*` next to the new folder.
+   - the closest older sibling `PB64Basic-*` folder next to the new folder.
+     Setup reads the version from the folder name (`vX.Y.Z`) and picks the
+     highest version that is still older than the new folder. Newer sibling
+     versions are ignored.
 3. If a previous installation is found, setup copies the user files under
-   `include\PB64Basic\` into the new folder. `WinExtra.inc` is merged by
-   definition name: constants added by the new release stay, and custom
-   definitions from your old file (for example `%TPM_TESTING`) are added if the
-   new file does not already define them. If the new release defines the same
-   name with a different value, the new release value is kept.
+   `include\PB64Basic\` into the new folder. `WinExtra.inc` is treated as
+   your file: the old file is copied whole (comments, spacing, ordering,
+   line endings and BOM preserved), then definitions present in the new
+   bundled file but missing from your old file are inserted before the final
+   `#ENDIF`. Existing old definitions are never replaced; if your value
+   differs from the new bundle, your value is kept and a `[WARN]` is printed.
+   A file without `#ENDIF` is copied byte-for-byte with a warning.
 4. If no previous installation is found, setup treats it as a first-time
    install and keeps the bundled overlay files unchanged.
 

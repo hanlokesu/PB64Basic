@@ -204,13 +204,15 @@ licensed PowerBASIC installation can compile Windows API programs too.
    **Upgrading from an older version?** Extract the new ZIP into its own
    folder and run `setup.bat`. Setup finds the previous PB64Basic
    installation from the old `JKIDE.ini` `Pb64Exe`/`Pb64Cwd` paths, the
-   remembered JK-IDE folder, or a sibling `PB64Basic-*` folder. It carries
-   your user files under `include\PB64Basic\` into the new folder and merges
-   `WinExtra.inc` by definition name, so constants added by the new release
-   stay while your custom definitions (for example `%TPM_TESTING`) are added.
-   If no previous install is found, setup treats this as a first-time install
-   and keeps the bundled files; old compiler binaries and `.ini` files are
-   never copied over the new release.
+   remembered JK-IDE folder, or the closest older sibling `PB64Basic-*`
+   folder (newer sibling versions are ignored). It carries your user files
+   under `include\PB64Basic\` into the new folder. `WinExtra.inc` is kept
+   as your file: comments and existing definitions are preserved, and only
+   definitions introduced by the new release are inserted before `#ENDIF`
+   (if an old value differs from the new bundle, the old value is kept with
+   a warning). If no previous install is found, setup treats this as a
+   first-time install and keeps the bundled files; old compiler binaries and
+   `.ini` files are never copied over the new release.
 3. **Double-click `compile.bat`.** It runs the x64 ABI port step on
    `examples\hello.bas` and builds `examples\hello_x64.exe`. `compile.bat`
    calls `CHK_CONSOLE.EXE`, which adds `--console` automatically when the
@@ -556,7 +558,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 506 (v0.2.300). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 507 (v0.2.301). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 507 (v0.2.301): installer overlay migration refinement - sibling lookup picks the closest older PB64Basic version and never a newer one; WinExtra.inc keeps the old user file wholesale and inserts only definitions added by the new bundle before #ENDIF (old values win on conflict with a warning; no #ENDIF copies old file byte-for-byte). No compiler/runtime change; no statement coverage change (952 rows, 918 implemented).
 > batch 506 (v0.2.300): setup.bat carries user overlay files from the previous PB64Basic install (old JKIDE.ini Pb64Exe/Pb64Cwd, cached JK-IDE folder, or sibling folder): include\PB64Basic\WinExtra.inc is merged by definition and other user overlay files are copied; no previous install keeps bundled files. No compiler/runtime change; no statement coverage change (952 rows, 918 implemented).
 > batch 505 (v0.2.299): setup.bat fixes JKIDE.ini writing (an unescaped parenthesis in the redirected block aborted the script before the file was written and before the final pause) and adds a waitkey helper. No compiler/runtime change; no statement coverage change (952 rows, 918 implemented).
 > batch 504 (v0.2.298): Gary Beene batch 25 finalization - 50/50 outcomes accounted for: 34 identical, 1 near, 3 nondeterministic, 3 environment_diff, 3 pb64_extra, 6 semantic_equivalent_no_window, 0 diff / size_mismatch / no_pair / unexplained. Fixes COM connection-point event advise and AS EVENT sink IID, bare COM property get (DISPATCH_PROPERTYGET), GRAPHIC SET BITS in place, 24-bit GRAPHIC SAVE, fixed-dialog max-track clamp, f80 division context, single RHS evaluation, WSTRINGZ arguments. Compile layer: PB64 x64 50/50, PB/Win 10 x64 50/50, PB64 i686 50/50. No statement coverage change (952 rows, 918 implemented).
@@ -1388,14 +1391,13 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
-### v0.2.300 (2026-12-21)
+### v0.2.301 (2026-12-21)
 
-Installer upgrade: `setup.bat` now carries user overlay files from the previous PB64Basic installation into the new folder. If no previous installation exists, setup treats it as a first-time install and keeps the bundled files.
+Installer upgrade refinement: overlay migration now uses the closest older sibling version and keeps the user's whole `WinExtra.inc` file as the base before adding definitions introduced by the new release.
 
-* **Old install lookup.** Setup reads the old `Pb64Exe` and `Pb64Cwd` values from JK-IDE's `JKIDE.ini`, falls back to the cached JK-IDE folder, and then to a sibling `PB64Basic-*` directory.
-* **Overlay carry-over.** User files under `include\PB64Basic\` are copied into the new folder; `WinExtra.inc` is merged by definition name so constants added by the new release stay while custom definitions such as `%TPM_TESTING` are appended when absent. Same-name definitions from the new release keep the new value.
-* **First-time users.** When no previous install exists, setup keeps the bundled overlay files unchanged. Old compiler binaries, runtime objects and `.ini` files are never copied over the new release.
-* **Tests.** Temporary installs verified the 0.297 to 0.300 merge (adds `%TPM_TESTING`, keeps `%MF_UNCHECKED`/`%TPM_RIGHTBUTTON`, copies other overlay files), a second pass is a no-op, and an isolated new folder reports first-time setup and keeps the bundled overlay byte-identical. No compiler/runtime change; statement coverage stays at 952 rows / 918 implemented.
+* **Closest older install.** When several sibling `PB64Basic-*` folders exist, setup reads their `vX.Y.Z` names (or the new folder's `VERSION` file), ignores newer versions, and picks the highest version that is still older than the new install. Explicit old `Pb64Exe`/`Pb64Cwd` paths from JK-IDE's `JKIDE.ini` and the cached JK-IDE folder still take priority.
+* **User-owned `WinExtra.inc`.** The old `WinExtra.inc` is copied whole to the new folder (comments, spacing, ordering, line endings and BOM preserved). Any definition present in the new bundled file but missing from the old file is inserted before the final `#ENDIF`; existing old definitions are never replaced. If an old value differs from the new bundle value, the old value is kept and setup prints a `[WARN]` naming it. A file without an `#ENDIF` guard is copied byte-for-byte with a warning and no insertion.
+* **Tests.** PowerShell 5.1 tests covered sibling selection among 0.2.296/0.2.297/0.2.299 and a newer 0.2.301 (picks 0.2.299 even when 0.2.296 has a newer timestamp), installing 0.2.298 beside 0.2.299/0.2.296 (picks 0.2.296), explicit JK-IDE path overriding siblings, old-base merge with UTF-8 BOM/CRLF preservation and conflict warning, no-`#ENDIF` copy, idempotent second run, and first-time bundle untouched. No compiler/runtime change; statement coverage stays at 952 rows / 918 implemented.
 
 ### v0.2.298 (2026-12-21)
 
