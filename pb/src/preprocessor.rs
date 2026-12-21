@@ -1800,6 +1800,14 @@ impl Preprocessor {
                     i += 1;
                 }
                 let name = current[start..i].to_uppercase();
+                let after_dot = current[..start]
+                    .chars()
+                    .rev()
+                    .find(|ch| !ch.is_whitespace())
+                    == Some('.');
+                if after_dot {
+                    continue;
+                }
                 let def = match self.macros.get(&name).cloned() {
                     Some(d) if d.body.len() > 1 && d.kind == MacroKind::Regular => d,
                     _ => continue,
@@ -1969,6 +1977,10 @@ impl Preprocessor {
                 i += 1;
             }
             let word = &line[start..i];
+            let after_dot = line[..start].chars().rev().find(|ch| !ch.is_whitespace()) == Some('.');
+            if after_dot {
+                continue;
+            }
             let key = word.to_uppercase();
             let def = match self.macros.get(&key) {
                 Some(d) if d.kind == MacroKind::Function && d.return_expr.is_some() => d.clone(),
@@ -2219,6 +2231,15 @@ impl Preprocessor {
                 // rejected it.  Never expand an identifier immediately
                 // preceded by the PB constant prefix.
                 let prefixed_by_percent = start > 0 && bytes[start - 1] == b'%';
+                // `pWindow.CreateWindow(...)` is a member call, not the
+                // WinAPI function: WinUser.inc defines
+                // `MACRO CreateWindow = CreateWindowW` and expanding it across
+                // the dot turned the CWindow method call into CreateWindowW,
+                // which no class implements (1295 then fell through to
+                // late-bound IDispatch on a PB object and crashed).  PBWin
+                // leaves identifiers after a dot untouched.
+                let preceded_by_dot =
+                    result[..start].chars().rev().find(|ch| !ch.is_whitespace()) == Some('.');
                 // A procedure declaration may reuse a macro name.  MMSystem.inc
                 // defines `MACRO MAKEFOURCC(...)=...`, and ddraw.inc later
                 // declares `FUNCTION MAKEFOURCC (...)`.  Expanding the
@@ -2245,7 +2266,7 @@ impl Preprocessor {
                         )
                     }
                 };
-                let hit = if prefixed_by_percent || declaration_name {
+                let hit = if prefixed_by_percent || declaration_name || preceded_by_dot {
                     None
                 } else {
                     macros.get(&key).filter(|d| {

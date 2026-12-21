@@ -80,6 +80,8 @@ pub struct Parser {
     /// (batch 264).  `AS <IfaceName>` then parses to PbType::Interface, whose
     /// variable storage is a pointer (an object reference), never a struct.
     interface_names: std::collections::HashSet<String>,
+    /// Top-level INTERFACE declarations (method order = COM vtable order).
+    interfaces: Vec<InterfaceDecl>,
     /// Name of the FUNCTION whose body is being parsed (batch 276).  Inside a
     /// function body, `LIBMAIN = expr` is the official return-value assignment
     /// (CHW LIBMAIN_DLLMAIN_function.htm) and must parse as FunctionReturn,
@@ -133,6 +135,9 @@ pub struct Parser {
     /// ELSE keyword so `IF c THEN MSGBOX "a" ELSE MSGBOX "b"` keeps its
     /// else-branch (batch 6, sample 0753).
     single_line_if_depth: usize,
+    /// COM dispatch id parsed by the most recent parse_method_decl call
+    /// (`METHOD Name <dispid>`), consumed by the enclosing CLASS parser.
+    last_method_dispid: Option<i32>,
 }
 
 impl Parser {
@@ -195,6 +200,7 @@ impl Parser {
             first_error_message: None,
             option_explicit: false,
             interface_names: declared_interfaces,
+            interfaces: Vec::new(),
             current_function_name: None,
             defined_types: std::collections::HashSet::new(),
             percent_consts: std::collections::HashMap::new(),
@@ -205,6 +211,7 @@ impl Parser {
             declared_types,
             declared_procs,
             single_line_if_depth: 0,
+            last_method_dispid: None,
         };
         // batch271: pre-register the built-in COM interface names (CHW
         // Object_Data_Types.htm: IDISPATCH = generic IDispatch object variable;
@@ -649,7 +656,10 @@ impl Parser {
             }
         }
 
-        Ok(Program { items })
+        Ok(Program {
+            items,
+            interfaces: std::mem::take(&mut self.interfaces),
+        })
     }
 
     fn resolve_class_fields(
@@ -852,6 +862,7 @@ impl Parser {
                 // CLASS Name GUID$("{...}") AS COM.  Preserve the literal
                 // GUID + COM flag for DllRegisterServer generation.
                 let mut com = false;
+                let mut com_kind: u8 = 0; // 0 normal, 1 AS EVENT, 2 AS COMMON
                 let mut guid: Option<String> = None;
                 // CLASS Derived INHERIT Base: record the base class.  The
                 // INHERIT IPowerThread form lives inside the class body and is
@@ -896,6 +907,28 @@ impl Parser {
                         {
                             com = true;
                         }
+                        Some(Token::Common)
+                            if matches!(self.peek_at(k - 1), Some(Token::As))
+                                || matches!(self.peek_at(k - 1),
+                                    Some(Token::Identifier(a))
+                                        if a.eq_ignore_ascii_case("AS")) =>
+                        {
+                            com_kind = 2;
+                        }
+                        Some(Token::Identifier(w))
+                            if (w.eq_ignore_ascii_case("EVENT")
+                                || w.eq_ignore_ascii_case("COMMON"))
+                                && (matches!(self.peek_at(k - 1), Some(Token::As))
+                                    || matches!(self.peek_at(k - 1),
+                                        Some(Token::Identifier(a))
+                                            if a.eq_ignore_ascii_case("AS"))) =>
+                        {
+                            com_kind = if w.eq_ignore_ascii_case("EVENT") {
+                                1
+                            } else {
+                                2
+                            };
+                        }
                         _ => {}
                     }
                     k += 1;
@@ -910,6 +943,9 @@ impl Parser {
                 // mapping so `LOCAL o AS Iface` + `o.M(a)` can be lowered to the
                 // compiled <Class>_<Method> function.
                 let mut interfaces: Vec<String> = Vec::new();
+                // COM sink/handler metadata for `CLASS ... AS EVENT|AS COMMON`.
+                let mut com_ifaces: Vec<ComClassIface> = Vec::new();
+                let mut current_iface_idx: Option<usize> = None;
                 // THREAD METHOD name (batch 369).  Exactly one per CLASS;
                 // codegen turns it into the thread entry point.
                 let mut thread_method: Option<String> = None;
@@ -934,6 +970,7 @@ impl Parser {
                             if self.at_end() {
                                 break;
                             }
+                            let raw_fname = self.peek_located().raw.clone().unwrap_or_default();
                             let fname = match self.peek() {
                                 Token::Identifier(f) => {
                                     let n = f.clone();
@@ -1016,6 +1053,7 @@ impl Parser {
                             };
                             fields.push(TypeField {
                                 name: fname,
+                                raw_name: raw_fname,
                                 pb_type: ftype,
                                 nested: None,
                                 array_dim,
@@ -1045,6 +1083,20 @@ impl Parser {
                     if is_class_method {
                         self.advance(); // CLASS
                         let item = self.parse_method_decl(Some(&name))?;
+                        let md = self.last_method_dispid;
+                        if let Some(ci) = current_iface_idx {
+                            let fname = match &item {
+                                TopLevel::FunctionDecl(f) => Some(f.name.clone()),
+                                TopLevel::SubDecl(s) => Some(s.name.clone()),
+                                _ => None,
+                            };
+                            if let Some(fname) = fname {
+                                com_ifaces[ci].methods.push(ComClassMethod {
+                                    func_name: fname,
+                                    dispid: md,
+                                });
+                            }
+                        }
                         self.pending.push_back(item);
                         self.skip_eol();
                         continue;
@@ -1081,6 +1133,20 @@ impl Parser {
                         }
                         self.advance(); // THREAD
                         let item = self.parse_method_decl(Some(&name))?;
+                        let md = self.last_method_dispid;
+                        if let Some(ci) = current_iface_idx {
+                            let fname = match &item {
+                                TopLevel::FunctionDecl(f) => Some(f.name.clone()),
+                                TopLevel::SubDecl(s) => Some(s.name.clone()),
+                                _ => None,
+                            };
+                            if let Some(fname) = fname {
+                                com_ifaces[ci].methods.push(ComClassMethod {
+                                    func_name: fname,
+                                    dispid: md,
+                                });
+                            }
+                        }
                         if let TopLevel::FunctionDecl(fd) = &item {
                             let prefix = format!("{}_", name.to_uppercase());
                             let m = fd.name.to_uppercase();
@@ -1097,6 +1163,20 @@ impl Parser {
                                                if k.eq_ignore_ascii_case("METHOD"));
                     if is_method {
                         let item = self.parse_method_decl(Some(&name))?;
+                        let md = self.last_method_dispid;
+                        if let Some(ci) = current_iface_idx {
+                            let fname = match &item {
+                                TopLevel::FunctionDecl(f) => Some(f.name.clone()),
+                                TopLevel::SubDecl(s) => Some(s.name.clone()),
+                                _ => None,
+                            };
+                            if let Some(fname) = fname {
+                                com_ifaces[ci].methods.push(ComClassMethod {
+                                    func_name: fname,
+                                    dispid: md,
+                                });
+                            }
+                        }
                         self.pending.push_back(item);
                         self.skip_eol();
                         continue;
@@ -1125,11 +1205,42 @@ impl Parser {
                                               if k.eq_ignore_ascii_case("INTERFACE"));
                     if is_iface {
                         self.advance(); // INTERFACE
+                        let mut iface_name = String::new();
                         if let Token::Identifier(iname) = self.peek() {
                             let iface = iname.to_uppercase();
+                            iface_name = iface.clone();
                             interfaces.push(iface.clone());
                             self.interface_names.insert(iface);
                             self.advance();
+                        }
+                        let mut iface_is_event = false;
+                        for k in 0..12usize {
+                            match self.peek_at(k) {
+                                Some(Token::Eol) | Some(Token::Eof) | None => break,
+                                Some(Token::As) => {
+                                    if let Some(Token::Identifier(w)) = self.peek_at(k + 1) {
+                                        if w.eq_ignore_ascii_case("EVENT") {
+                                            iface_is_event = true;
+                                        }
+                                    }
+                                }
+                                Some(Token::Identifier(a)) if a.eq_ignore_ascii_case("AS") => {
+                                    if let Some(Token::Identifier(w)) = self.peek_at(k + 1) {
+                                        if w.eq_ignore_ascii_case("EVENT") {
+                                            iface_is_event = true;
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        if !iface_name.is_empty() {
+                            current_iface_idx = Some(com_ifaces.len());
+                            com_ifaces.push(ComClassIface {
+                                name: iface_name,
+                                is_event: iface_is_event,
+                                methods: Vec::new(),
+                            });
                         }
                         self.consume_to_eol();
                         self.skip_eol();
@@ -1213,6 +1324,8 @@ impl Parser {
                         base_class,
                         com,
                         guid,
+                        com_kind,
+                        com_ifaces,
                     })))
                 }
             }
@@ -1237,12 +1350,17 @@ impl Parser {
             }
             Token::Identifier(w) if w.eq_ignore_ascii_case("INTERFACE") => {
                 // INTERFACE Name [DIRECT|IDBIND] ... END INTERFACE — OOP interface block
+                let iface_line = line;
                 self.advance(); // consume INTERFACE
                                 // `INTERFACE IDBIND Name` / `INTERFACE DIRECT Name`: the
                                 // binding keyword precedes the interface name (Excel.inc).
+                let mut idbind = false;
                 if let Token::Identifier(w2) = self.peek() {
                     let up = w2.to_uppercase();
                     if up == "DIRECT" || up == "IDBIND" {
+                        if up == "IDBIND" {
+                            idbind = true;
+                        }
                         self.advance();
                     }
                 }
@@ -1255,8 +1373,29 @@ impl Parser {
                 if let Some(n) = &iface_name {
                     self.interface_names.insert(n.to_uppercase());
                 }
+                // `INTERFACE IVideoWindow $IID_IVideoWindow`: after preprocessing
+                // that becomes `GUID$("{...}")`, so scan the rest of the
+                // header line for its GUID string literal.  Keep it so
+                // implicit interface assignment can QueryInterface.
+                let mut iface_iid = None;
+                let mut iid_scan = 0usize;
+                while let Some(tok) = self.peek_at(iid_scan) {
+                    match tok {
+                        Token::Eol | Token::Eof => break,
+                        Token::StringLiteral(s) => {
+                            iface_iid = Some(s.clone());
+                            break;
+                        }
+                        _ => {}
+                    }
+                    iid_scan += 1;
+                }
                 self.consume_to_eol();
                 let mut depth = 1;
+                // Method table of the interface (COM vtable order) and its
+                // INHERIT parent.  Slot k of this interface = parent count + k.
+                let mut parent: Option<String> = None;
+                let mut methods: Vec<InterfaceMethod> = Vec::new();
                 // Batch 491: only an INTERFACE that *starts a line* opens a
                 // nested block.  `BYVAL Interface AS WSTRING` inside
                 // CDO_IMessage.GetInterface used to bump the depth, so the
@@ -1266,7 +1405,7 @@ impl Parser {
                 while depth > 0 && self.peek() != &Token::Eof {
                     let is_iface_start = line_start
                         && matches!(self.peek(), Token::Identifier(w2) if w2.eq_ignore_ascii_case("INTERFACE"));
-                    let is_end = line_start && matches!(self.peek(), Token::End);
+                    let is_end = line_start && self.peek() == &Token::End;
                     let next_is_iface = matches!(self.peek_at(1), Some(Token::Identifier(w3)) if w3.eq_ignore_ascii_case("INTERFACE"));
                     if is_end && next_is_iface {
                         depth -= 1;
@@ -1278,6 +1417,66 @@ impl Parser {
                     }
                     if is_iface_start {
                         depth += 1;
+                    }
+                    if depth == 1 && line_start && !is_iface_start {
+                        let kw = match self.peek() {
+                            Token::Identifier(w2) => Some(w2.clone()),
+                            _ => None,
+                        };
+                        if let Some(kw) = kw {
+                            if kw.eq_ignore_ascii_case("INHERIT") {
+                                self.advance();
+                                if let Token::Identifier(p) = self.peek() {
+                                    parent = Some(p.to_uppercase());
+                                    self.advance();
+                                }
+                                self.consume_to_eol();
+                                line_start = true;
+                                continue;
+                            }
+                            if kw.eq_ignore_ascii_case("METHOD") {
+                                self.advance(); // METHOD
+                                let mline = self.current_line();
+                                let mname = if self.peek_identifier().is_some() {
+                                    self.consume_identifier()?
+                                } else if let Some(sp) = Self::keyword_field_spelling(self.peek()) {
+                                    self.advance();
+                                    sp
+                                } else if let Some(sp) = self.peek().keyword_spelling() {
+                                    self.advance();
+                                    sp.to_string()
+                                } else {
+                                    String::new()
+                                };
+                                let params = if self.peek() == &Token::LParen {
+                                    self.advance();
+                                    let p = self.parse_params()?;
+                                    if self.peek() == &Token::RParen {
+                                        self.advance();
+                                    }
+                                    p
+                                } else {
+                                    Vec::new()
+                                };
+                                let return_type = if self.peek() == &Token::As {
+                                    self.advance();
+                                    Some(self.parse_type()?)
+                                } else {
+                                    None
+                                };
+                                self.consume_to_eol();
+                                if !mname.is_empty() {
+                                    methods.push(InterfaceMethod {
+                                        name: mname.to_uppercase(),
+                                        params,
+                                        return_type,
+                                        line: mline,
+                                    });
+                                }
+                                line_start = true;
+                                continue;
+                            }
+                        }
                     }
                     let tok_was_eol = self.peek() == &Token::Eol;
                     self.advance();
@@ -1291,6 +1490,16 @@ impl Parser {
                         "Error: unterminated INTERFACE block (started on line {}) at end of file",
                         line
                     );
+                }
+                if let Some(n) = iface_name {
+                    self.interfaces.push(InterfaceDecl {
+                        name: n.to_uppercase(),
+                        parent,
+                        idbind,
+                        iid: iface_iid,
+                        methods,
+                        line: iface_line,
+                    });
                 }
                 Ok(None)
             }
@@ -2331,6 +2540,7 @@ impl Parser {
             // out flat (product of the per-dimension counts) — byte-identical
             // to the nested layout, which is what random-file/API binary
             // compatibility needs.
+            let raw_fname = self.peek_located().raw.clone().unwrap_or_default();
             let fname = self.consume_field_name()?;
             let (dim, dims) = if self.peek() == &Token::LParen {
                 self.advance();
@@ -2421,6 +2631,7 @@ impl Parser {
                 }
                 fields.push(TypeField {
                     name: String::new(),
+                    raw_name: String::new(),
                     pb_type: PbType::Long,
                     nested: Some(nested_name),
                     array_dim: None,
@@ -2434,6 +2645,7 @@ impl Parser {
             let ftype = self.parse_type()?;
             fields.push(TypeField {
                 name: fname,
+                raw_name: raw_fname,
                 pb_type: ftype,
                 nested: None,
                 array_dim: dim,
@@ -2459,6 +2671,8 @@ impl Parser {
             base_class: None,
             com: false,
             guid: None,
+            com_kind: 0,
+            com_ifaces: Vec::new(),
         })
     }
 
@@ -2490,6 +2704,7 @@ impl Parser {
             // arrays follow the same rules — CHW TYPE/END TYPE "TYPE Members").
             // Multi-dimensional members are accepted and laid out flat (see
             // parse_type_decl, batch306).
+            let raw_fname = self.peek_located().raw.clone().unwrap_or_default();
             let fname = self.consume_field_name()?;
             let (dim, dims) = if self.peek() == &Token::LParen {
                 self.advance();
@@ -2556,6 +2771,7 @@ impl Parser {
                 let nested_name = fname.to_uppercase();
                 fields.push(TypeField {
                     name: String::new(),
+                    raw_name: String::new(),
                     pb_type: PbType::Long,
                     nested: Some(nested_name),
                     array_dim: None,
@@ -2569,6 +2785,7 @@ impl Parser {
             let ftype = self.parse_type()?;
             fields.push(TypeField {
                 name: fname,
+                raw_name: raw_fname,
                 pb_type: ftype,
                 nested: None,
                 array_dim: dim,
@@ -2594,6 +2811,8 @@ impl Parser {
             base_class: None,
             com: false,
             guid: None,
+            com_kind: 0,
+            com_ifaces: Vec::new(),
         })
     }
 
@@ -2718,6 +2937,20 @@ impl Parser {
         } else {
             self.consume_identifier()?
         };
+
+        // COM event/interface methods may carry a dispatch id before the
+        // parameter list: `METHOD DocumentComplete <259> (...)`.
+        self.last_method_dispid = None;
+        if self.peek() == &Token::Lt {
+            if let Some(Token::IntegerLiteral(d)) = self.peek_at(1) {
+                if matches!(self.peek_at(2), Some(Token::Gt)) {
+                    self.last_method_dispid = Some(*d as i32);
+                    self.advance(); // <
+                    self.advance(); // dispid
+                    self.advance(); // >
+                }
+            }
+        }
 
         // Optional CDECL/STDCALL/BDECL decoration.
         let call_conv = self.parse_optional_call_conv();
@@ -8132,7 +8365,9 @@ impl Parser {
                         if matches!(self.peek(), Token::End) {
                             self.advance();
                             let mut args = Vec::new();
-                            if self.peek() != &Token::Eol && self.peek() != &Token::Eof {
+                            // [hBmp&] is optional: `GRAPHIC BITMAP END : x = 0` must
+                            // leave the Colon boundary to the caller (batch25 0369).
+                            if !self.at_eol_or_eof() {
                                 args.push(self.parse_expression()?);
                             }
                             self.consume_to_eol();
@@ -16822,7 +17057,45 @@ impl Parser {
                             call_args.extend(margs);
                             Some((mname, call_args))
                         }
-                        Expr::TypeMember(base, mname) => Some((mname, vec![*base])),
+                        Expr::TypeMember(base, mname) => {
+                            // `o.Method arg1, arg2` without parentheses:
+                            // same argument syntax as a no-paren SUB call.
+                            let mut call_args = vec![*base];
+                            if !matches!(self.peek(), Token::Eol | Token::Eof | Token::Colon)
+                                && !self.at_eol_or_eof()
+                            {
+                                loop {
+                                    let mut hb = matches!(self.peek(), Token::Byval);
+                                    if hb {
+                                        self.advance();
+                                    }
+                                    if matches!(self.peek(), Token::Identifier(ref s) if s.eq_ignore_ascii_case("BYCOPY"))
+                                    {
+                                        hb = true;
+                                        self.advance();
+                                    }
+                                    let e = self.parse_expression()?;
+                                    call_args.push(if hb {
+                                        Expr::ByvalOverride(Box::new(e))
+                                    } else {
+                                        e
+                                    });
+                                    if self.peek() == &Token::Comma {
+                                        self.advance();
+                                        if matches!(
+                                            self.peek(),
+                                            Token::Comma | Token::Eol | Token::Eof | Token::Colon
+                                        ) {
+                                            call_args.push(Expr::Omitted);
+                                            continue;
+                                        }
+                                    } else {
+                                        break;
+                                    }
+                                }
+                            }
+                            Some((mname, call_args))
+                        }
                         _ => None,
                     };
                     if let Some((mname, call_args)) = method_stmt {
@@ -17446,9 +17719,11 @@ impl Parser {
         let condition = self.parse_expression()?;
         self.consume_to_eol();
 
-        let body = self.parse_body(&[BodyEnd::Wend])?;
+        // PBWin accepts WHILE ... LOOP as an alias of WHILE ... WEND (batch25
+        // 0795/0802 use `While ... Loop`).
+        let body = self.parse_body(&[BodyEnd::Wend, BodyEnd::Loop])?;
 
-        if self.peek() == &Token::Wend {
+        if self.peek() == &Token::Wend || self.peek() == &Token::Loop {
             self.advance();
             self.consume_to_eol();
         }
@@ -21906,7 +22181,34 @@ impl Parser {
                     // pseudo-object read form used by Calendar.bas.  The dot
                     // spelling is a member selector, not a variable named
                     // SIZE, so OPTION EXPLICIT must not see it.
-                    if name.eq_ignore_ascii_case("GRAPHIC")
+                    // XPRINT(TEXT.SIZE.X, msg$) / XPRINT(TEXT.SIZE.Y, msg$)
+                    // — the function form of XPRINT TEXT SIZE (batch25 1410),
+                    // same pseudo-object spelling as GRAPHIC(TEXT.SIZE.X, ..).
+                    if name.eq_ignore_ascii_case("XPRINT")
+                        && matches!(self.peek(), Token::Identifier(k)
+                                    if k.eq_ignore_ascii_case("TEXT"))
+                        && matches!(self.peek_at(1), Some(Token::Dot))
+                        && matches!(self.peek_at(2), Some(Token::Identifier(k))
+                                    if k.eq_ignore_ascii_case("SIZE"))
+                        && matches!(self.peek_at(3), Some(Token::Dot))
+                        && matches!(self.peek_at(4), Some(Token::Identifier(k))
+                                    if k.eq_ignore_ascii_case("X") || k.eq_ignore_ascii_case("Y"))
+                        && matches!(self.peek_at(5), Some(Token::Comma))
+                    {
+                        self.advance(); // TEXT
+                        self.advance(); // .
+                        self.advance(); // SIZE
+                        self.advance(); // .
+                        let axis = match self.peek() {
+                            Token::Identifier(k) => k.to_uppercase(),
+                            _ => "X".to_string(),
+                        };
+                        self.advance(); // X / Y
+                        self.expect(&Token::Comma)?;
+                        let text = self.parse_expression()?;
+                        self.expect(&Token::RParen)?;
+                        Expr::FunctionCall(format!("XPRINT_TEXT_SIZE_{}", axis), vec![text])
+                    } else if name.eq_ignore_ascii_case("GRAPHIC")
                         && matches!(self.peek(), Token::Identifier(k)
                                     if k.eq_ignore_ascii_case("TEXT"))
                         && matches!(self.peek_at(1), Some(Token::Dot))

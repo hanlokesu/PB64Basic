@@ -50,6 +50,12 @@ typedef uint32_t DWORD;  /* Win32 DWORD is 32-bit on every supported target. */
 #ifdef _WIN32
 __declspec(dllimport) void* __stdcall GetProcessHeap(void);
 __declspec(dllimport) int __stdcall HeapValidate(void*, unsigned long, const void*);
+__declspec(dllimport) void* __stdcall VirtualAlloc(void*, size_t, unsigned long, unsigned long);
+#ifndef MEM_COMMIT
+#define MEM_COMMIT 0x1000u
+#define MEM_RESERVE 0x2000u
+#define PAGE_READWRITE 0x04u
+#endif
 #else
 #define __declspec(x)
 #define __stdcall
@@ -14443,11 +14449,30 @@ static int pb_graphic_icon_bilinear(void* hdc, int dx, int dy, int dw, int dh,
         if (cbuf && mbuf && mdc && GetDIBits(mdc, ii.hbmColor, 0, (unsigned int)sh,
                                              cbuf, bi, 0)) {
             int has_alpha = 0, use_mask = 0;
+            int mask_stride = ((sw + 31) / 32) * 4;
             for (i = 0; i < sw * sh; i++)
                 if (cbuf[(size_t)i * 4 + 3]) { has_alpha = 1; break; }
-            if (!has_alpha && ii.hbmMask &&
-                GetDIBits(mdc, ii.hbmMask, 0, (unsigned int)sh, mbuf, bi, 0))
-                use_mask = 1;
+            if (!has_alpha && ii.hbmMask) {
+                /* Classic .ico resources carry a 1-bpp AND mask with no alpha
+                   channel in hbmColor (Gary Beene 0436's up/down/below.ico).
+                   The old code asked GetDIBits to convert that 1-bpp mask into
+                   the colour DIB's 32-bpp layout; GetDIBits rejects the format
+                   mismatch, use_mask stayed 0, every alpha byte was 0, and the
+                   icon rendered as an invisible blank bitmap.  Read the mask
+                   in its native 1-bpp top-down layout and expand bits. */
+                unsigned char mbi[40];
+                int j;
+                for (j = 0; j < 40; j++) mbi[j] = 0;
+                mbi[0] = 40;
+                mbi[4] = (unsigned char)(sw & 255); mbi[5] = (unsigned char)((sw >> 8) & 255);
+                mbi[6] = (unsigned char)((sw >> 16) & 255); mbi[7] = (unsigned char)((sw >> 24) & 255);
+                { int nh = -sh;
+                  mbi[8] = (unsigned char)(nh & 255); mbi[9] = (unsigned char)((nh >> 8) & 255);
+                  mbi[10] = (unsigned char)((nh >> 16) & 255); mbi[11] = (unsigned char)((nh >> 24) & 255); }
+                mbi[12] = 1; mbi[14] = 1;
+                if (GetDIBits(mdc, ii.hbmMask, 0, (unsigned int)sh, mbuf, mbi, 0))
+                    use_mask = 1;
+            }
             int den_x = dw > 1 ? dw - 1 : 1;
             int den_y = dh > 1 ? dh - 1 : 1;
             for (int y = 0; y < dh; y++) {
@@ -14472,10 +14497,13 @@ static int pb_graphic_icon_bilinear(void* hdc, int dx, int dy, int dw, int dh,
                     }
                     int a = ch[3];
                     if (use_mask) {
-                        int m00 = mbuf[((size_t)y0 * sw + x0) * 4];
-                        int m01 = mbuf[((size_t)y0 * sw + x1s) * 4];
-                        int m10 = mbuf[((size_t)y1 * sw + x0) * 4];
-                        int m11 = mbuf[((size_t)y1 * sw + x1s) * 4];
+#define PB_MASK_BIT(yy, xx) \
+    (((mbuf[(size_t)(yy) * (size_t)mask_stride + ((xx) >> 3)] >> (7 - ((xx) & 7))) & 1) ? 255 : 0)
+                        int m00 = PB_MASK_BIT(y0, x0);
+                        int m01 = PB_MASK_BIT(y0, x1s);
+                        int m10 = PB_MASK_BIT(y1, x0);
+                        int m11 = PB_MASK_BIT(y1, x1s);
+#undef PB_MASK_BIT
                         int mt = (m00 * (256 - fx) + m01 * fx + 128) >> 8;
                         int mb = (m10 * (256 - fx) + m11 * fx + 128) >> 8;
                         int mm = (mt * (256 - fy) + mb * fy + 128) >> 8;
@@ -14732,6 +14760,17 @@ int pb_graphic_stretch(long long hb, int id, int x1, int y1, int x2, int y2,
                 sdc = cache_dc;
             }
         }
+    } else if (g_gr_bmp_dc && g_gr_bmp_dc_bmp == src_bmp) {
+        /* The source bitmap is the retained GRAPHIC GET DC target.  It is
+           still selected into g_gr_bmp_dc, so selecting it into a fresh DC
+           fails (a bitmap can be selected into only one DC at a time) and
+           GRAPHIC STRETCH silently painted nothing (batch25 0936 loaded a
+           bitmap through GDI+, switched to a GRAPHIC control and stretched
+           the bitmap into it).  Blit straight from the retained DC. */
+        sdc = g_gr_bmp_dc;
+    } else if (g_gr_dc && g_gr_bmp == src_bmp) {
+        /* Still attached: the bitmap is already selected into g_gr_dc. */
+        sdc = g_gr_dc;
     } else {
         sdc = CreateCompatibleDC(g_gr_dc);
         if (!sdc) return 0;
@@ -17073,6 +17112,23 @@ int pb_xprint_print_str(char* s) {
     }
     return 1;
 }
+/* XPRINT PRINT TAB(n): advance to print column n (1-based) using the current
+   font's "W" cell width, the same cell metric XPRINT CELL SIZE reports
+   (batch25 1416).  Never moves backwards. */
+int pb_xprint_tab(int n) {
+    if (!g_xp_dc) return 0;
+    int sz[2] = {0, 0};
+    if (!GetTextExtentPoint32A(g_xp_dc, "W", 1, (void*)sz) || sz[0] <= 0) return 0;
+    if (n < 1) n = 1;
+    long target = (long)(n - 1) * (long)sz[0];
+    if (target > g_xp_pos_x) g_xp_pos_x = target;
+    return 1;
+}
+/* XPRINT PRINT SPC(n): emit n spaces through the normal print path. */
+int pb_xprint_spc(int n) {
+    while (n-- > 0) pb_xprint_print_str(" ");
+    return 1;
+}
 /* Bare `XPRINT` / `XPRINT PRINT` with no arguments (batch 21): move POS to
    the left margin of the next line.  The line height comes from the current
    font metrics; a missing DC is a silent no-op like the other XPRINT calls. */
@@ -17529,6 +17585,12 @@ __declspec(dllimport) int __stdcall UpdateWindow(void* hWnd);
 __declspec(dllimport) long long __stdcall DefWindowProcA(void* hWnd, unsigned int Msg, unsigned long long wParam, unsigned long long lParam);
 #else
 __declspec(dllimport) long long __stdcall DefWindowProcA(void* hWnd, unsigned int Msg, unsigned int wParam, unsigned int lParam);
+#endif
+__declspec(dllimport) int __stdcall IsWindowUnicode(void* hWnd);
+#ifdef _WIN64
+__declspec(dllimport) long long __stdcall DefWindowProcW(void* hWnd, unsigned int Msg, unsigned long long wParam, unsigned long long lParam);
+#else
+__declspec(dllimport) long __stdcall DefWindowProcW(void* hWnd, unsigned int Msg, unsigned int wParam, unsigned int lParam);
 #endif
 __declspec(dllimport) int __stdcall GetMessageA(void* lpMsg, void* hWnd, unsigned int wMsgFilterMin, unsigned int wMsgFilterMax);
 __declspec(dllimport) int __stdcall TranslateMessage(const void* lpMsg);
@@ -18912,7 +18974,93 @@ void* pb_obj_new(long long size) {
     // (size 0 layout): allocate at least one byte so the pointer is never
     // NULL (batch 264 -- ISOBJECT must see a real object).
     if (size < 1) size = 1;
+#if defined(_WIN64)
+    // PBWin headers store object pointers in 32-bit DWORD fields (for
+    // example CWindow_CREATEPARAMS.pWindow, which OBJPTR(ME) fills and
+    // CWindow_GetObjectFromCreateStruct reads back).  x64 calloc returns
+    // addresses above 4 GB, so that round trip truncated the pointer and
+    // crashed.  Allocate CLASS instances below 4 GB so DWORD holds the full
+    // address; the pages come zero-filled from VirtualAlloc and live for the
+    // process lifetime like calloc before.
+    {
+        static unsigned long long cursor = 0x40000000ULL;
+        size_t need = (size_t)((size + 0xFFF) & ~0xFFFLL);
+        for (int pass = 0; pass < 2; ++pass) {
+            unsigned long long limit = pass == 0 ? 0xFFFF0000ULL : cursor;
+            while (cursor + need <= limit) {
+                void* p = VirtualAlloc((void*)(size_t)cursor, need,
+                                       MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+                if (p) {
+                    unsigned long long got = (unsigned long long)(size_t)p;
+                    cursor = got + ((need + 0xFFFF) & ~0xFFFFULL);
+                    return p;
+                }
+                cursor += 0x10000ULL;
+            }
+            cursor = 0x10000ULL;
+        }
+        return NULL;
+    }
+#else
     return calloc(1, (size_t)size);
+#endif
+}
+
+/* ---- COM sink/handler objects for `CLASS ... AS EVENT|AS COMMON` ----------
+ * Layout: { void* vtbl; long long refcount; }.  The vtable itself is emitted
+ * by codegen (ensure_com_class); these helpers implement the IUnknown rows
+ * shared by every synthesized vtable and the IDispatch boilerplate rows. */
+void* pb_com_sink_new(void* vtbl, long long size) {
+    typedef struct { void* vtbl; long long refcount; } PB_COM_SINK_HDR;
+    PB_COM_SINK_HDR* p;
+    if (size < (long long)sizeof(PB_COM_SINK_HDR)) size = (long long)sizeof(PB_COM_SINK_HDR);
+    p = (PB_COM_SINK_HDR*)pb_obj_new(size);
+    if (!p) return NULL;
+    p->vtbl = vtbl;
+    p->refcount = 1;
+    return (void*)p;
+}
+
+long pb_com_sink_addref(void* self) {
+    typedef struct { void* vtbl; long long refcount; } PB_COM_SINK_HDR;
+    PB_COM_SINK_HDR* p = (PB_COM_SINK_HDR*)self;
+    if (!p) return 0;
+    p->refcount += 1;
+    return (long)p->refcount;
+}
+
+long pb_com_sink_release(void* self) {
+    typedef struct { void* vtbl; long long refcount; } PB_COM_SINK_HDR;
+    PB_COM_SINK_HDR* p = (PB_COM_SINK_HDR*)self;
+    if (!p) return 0;
+    if (p->refcount > 0) p->refcount -= 1;
+    return (long)p->refcount;
+}
+
+long pb_com_sink_qi(void* self, const void* riid, void** ppv) {
+    (void)riid;
+    if (!ppv) return (long)0x80004003L; /* E_POINTER */
+    *ppv = self;
+    if (self) pb_com_sink_addref(self);
+    return 0; /* S_OK */
+}
+
+long pb_com_sink_gettypeinfocount(void* self, int* pctinfo) {
+    (void)self;
+    if (pctinfo) *pctinfo = 0;
+    return 0;
+}
+
+long pb_com_sink_gettypeinfo(void* self, int iTInfo, long lcid, void** ppTInfo) {
+    (void)self; (void)iTInfo; (void)lcid;
+    if (ppTInfo) *ppTInfo = NULL;
+    return (long)0x80004001L; /* E_NOTIMPL */
+}
+
+long pb_com_sink_getidsofnames(void* self, const void* riid, void** rgszNames,
+                               int cNames, long lcid, void* rgDispId) {
+    (void)self; (void)riid; (void)rgszNames; (void)cNames; (void)lcid; (void)rgDispId;
+    return (long)0x80004001L; /* E_NOTIMPL */
 }
 
 /* ---- batch271/284: NEWCOM / GETCOM / ANYCOM ? real COM instantiation ------
@@ -19376,7 +19524,16 @@ void* pb_com_new(int mode, const char* progid, const char* clsid, const char* li
             if (hr != 0 || !obj) obj = NULL;
             else obj = pb_com_qi_idispatch(obj);
         } else if (hr != 0) {
-            obj = NULL;
+            /* Non-dispatch COM classes (DirectShow FilterGraph and other
+             * interface-only servers) reject IID_IDispatch.  Fall back to
+             * IID_IUnknown so the caller can QueryInterface the declared
+             * interface (pIGraphBuilder = NewCom ClsId $CLSID_FilterGraph). */
+            static const PB_GUID iid_unknown = {
+                0x00000000, 0x0000, 0x0000,
+                {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}
+            };
+            hr = CoCreateInstance(&cg, NULL, 0x7 /*CLSCTX_ALL*/, &iid_unknown, &obj);
+            if (hr != 0) obj = NULL;
         }
     }
     /* batch271 measured: PBWin's OBJRESULT stays 0 both on NEWCOM success AND
@@ -19805,16 +19962,125 @@ static void pb_com_coerce_result(PB_VARIANT* v, int rtype, void* slot) {
     }
 }
 
+/* ---- IUnknown vtable helpers that also tolerate PowerBASIC CLASS objects --
+ * A PB64 CLASS instance starts with the integer class-id header written at
+ * instantiation (CLASS interface model, batch 305), while a real COM object
+ * starts with a vtable pointer.  PBWin CLASS instances answer QueryInterface/
+ * AddRef/Release through their hidden class vtable; the fork's CLASS layout
+ * has no such vtable, so on a PB class pointer AddRef/Release are no-ops and
+ * QueryInterface answers S_OK only for IID_IUnknown (E_NOINTERFACE else).
+ * 1295 CWINDOW_GETOBJECTFROMCREATESTRUCT calls pWindow.AddRef where pWindow
+ * holds OBJPTR(ME) of a CWindow instance. */
+static int pb_unk_is_pbclass(void* p) {
+    return (uintptr_t)(*(void**)p) < (uintptr_t)0x10000;
+}
+
+long pb_unk_addref(void* p) {
+    if (!p) return 0;
+    if (pb_unk_is_pbclass(p)) return 1;
+    {
+        typedef unsigned long (__stdcall *PB_UNK_ADDREF_FN)(void*);
+        PB_UNK_ADDREF_FN f = (PB_UNK_ADDREF_FN)((*(void***)p))[1];
+        return (long)f(p);
+    }
+}
+
+long pb_unk_release(void* p) {
+    if (!p) return 0;
+    if (pb_unk_is_pbclass(p)) return 1;
+    {
+        typedef unsigned long (__stdcall *PB_UNK_RELEASE_FN)(void*);
+        PB_UNK_RELEASE_FN f = (PB_UNK_RELEASE_FN)((*(void***)p))[2];
+        return (long)f(p);
+    }
+}
+
+long pb_unk_queryinterface(void* p, const void* riid, void** ppv) {
+    if (!ppv) return (long)0x80004003L;          /* E_POINTER */
+    *ppv = NULL;
+    if (!p) return (long)0x80004003L;            /* E_POINTER */
+    if (pb_unk_is_pbclass(p)) {
+        static const unsigned char iid_unknown[16] = {
+            0,0,0,0, 0,0, 0,0, 0xC0,0, 0,0,0,0,0,0x46
+        };
+        if (riid && memcmp(riid, iid_unknown, 16) == 0) {
+            *ppv = p;
+            return 0;                            /* S_OK */
+        }
+        return (long)0x80004002L;                /* E_NOINTERFACE */
+    }
+    {
+        typedef long (__stdcall *PB_UNK_QI_FN)(void*, const void*, void**);
+        PB_UNK_QI_FN f = (PB_UNK_QI_FN)((*(void***)p))[0];
+        return f(p, riid, ppv);
+    }
+}
+
+/* Return the declared parameter count for dispid via the object's ITypeInfo
+   (0 on failure).  COM servers such as IWebBrowser2::Navigate2 require a
+   DISPPARAMS entry for every optional parameter (missing ones as VT_ERROR /
+   DISP_E_PARAMNOTFOUND); calling Invoke with only the supplied arguments
+   returns E_INVALIDARG (0x80070057). */
+static int pb_com_disp_param_count(void* disp, long dispid) {
+    PB_IDISPATCH* d = (PB_IDISPATCH*)disp;
+    unsigned int ticount = 0;
+    void* ti = NULL;
+    int result = 0;
+    if (!d || !d->lpVtbl || !d->lpVtbl->GetTypeInfoCount || !d->lpVtbl->GetTypeInfo) return 0;
+    {
+        long hr0 = d->lpVtbl->GetTypeInfoCount(d, &ticount);
+        if (hr0 != 0 || ticount == 0) return 0;
+    }
+    {
+        long hr1 = d->lpVtbl->GetTypeInfo(d, 0, 0x400, &ti);
+        if (hr1 != 0 || !ti) return 0;
+    }
+    {
+        void** vt = *(void***)ti;
+        typedef long (__stdcall *PB_TI_GETTYPEATTR)(void*, void**);
+        typedef long (__stdcall *PB_TI_GETFUNCDESC)(void*, unsigned int, void**);
+        typedef void (__stdcall *PB_TI_RELEASEFUNC)(void*, void*);
+        typedef void (__stdcall *PB_TI_RELEASETYPEATTR)(void*, void*);
+        typedef unsigned long (__stdcall *PB_TI_RELEASE)(void*);
+        void* pta = NULL;
+        if (vt && vt[3] && ((PB_TI_GETTYPEATTR)vt[3])(ti, &pta) == 0 && pta) {
+            unsigned short cFuncs = 0;
+            unsigned int idx;
+            memcpy(&cFuncs, (const char*)pta + 48, 2); /* TYPEATTR.cFuncs */
+                        for (idx = 0; idx < cFuncs; idx++) {
+                void* pfd = NULL;
+                if (((PB_TI_GETFUNCDESC)vt[5])(ti, idx, &pfd) == 0 && pfd) {
+                    long memid = 0;
+                    memcpy(&memid, (const char*)pfd, 4); /* FUNCDESC.memid */
+                                        if (memid == dispid) {
+                        short cParams = 0;
+                        memcpy(&cParams, (const char*)pfd + 36, 2); /* FUNCDESC.cParams */
+                        if (cParams > 0 && cParams <= 32) result = (int)cParams;
+                        if (vt[20]) ((PB_TI_RELEASEFUNC)vt[20])(ti, pfd); /* ReleaseFuncDesc */
+                        break;
+                    }
+                    if (vt[20]) ((PB_TI_RELEASEFUNC)vt[20])(ti, pfd);
+                }
+            }
+            if (vt[19]) ((PB_TI_RELEASETYPEATTR)vt[19])(ti, pta); /* ReleaseTypeAttr */
+        }
+        if (vt && vt[2]) ((PB_TI_RELEASE)vt[2])(ti); /* Release */
+    }
+    return result;
+}
+
 long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptypes,
                    int nargs, void* presult, int rtype, int wflags) {
     PB_IDISPATCH* d = (PB_IDISPATCH*)disp;
     PB_VARIANT* vargs = NULL;
+    wchar_t** vowned = NULL;
     PB_VARIANT vresult;
     wchar_t wname[512];
     long dispid = 0;
     long hr;
     unsigned int argerr = 0;
     int i;
+    int call_nargs;
 
     /* Built-in PowerTime object: no vtable, direct member dispatch. */
     if (d && ((PB_POWERTIME*)d)->magic == PB_PT_MAGIC) {
@@ -19830,6 +20096,12 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
         return pb_com_hresult;
     }
     if (!d) {
+        pb_com_hresult = (long)0x80004003L; /* E_POINTER */
+        return pb_com_hresult;
+    }
+    /* Defensive: a PB class/object pointer without a COM vtable must return
+       E_POINTER instead of dereferencing a NULL lpVtbl. */
+    if (!d->lpVtbl) {
         pb_com_hresult = (long)0x80004003L; /* E_POINTER */
         return pb_com_hresult;
     }
@@ -19851,14 +20123,24 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
     } else {
         dispid = 0; /* DISPID_VALUE */
     }
-    if (nargs > 0) {
-        vargs = (PB_VARIANT*)calloc((size_t)nargs, sizeof(PB_VARIANT));
+    call_nargs = nargs;
+    if (mname && mname[0]) {
+        int need = pb_com_disp_param_count(disp, dispid);
+        if (need > call_nargs) call_nargs = need;
+    }
+    if (call_nargs > 0) {
+        vargs = (PB_VARIANT*)calloc((size_t)call_nargs, sizeof(PB_VARIANT));
         if (!vargs) {
             pb_com_hresult = (long)0x8007000EL; /* E_OUTOFMEMORY */
             return pb_com_hresult;
         }
+        vowned = (wchar_t**)calloc((size_t)call_nargs, sizeof(wchar_t*));
+        for (i = 0; i < call_nargs - nargs; i++) {
+            vargs[i].vt = 10; /* VT_ERROR */
+            vargs[i].v.lVal = (long)0x80020004L; /* DISP_E_PARAMNOTFOUND */
+        }
         for (i = 0; i < nargs; i++) {
-            PB_VARIANT* v = &vargs[nargs - 1 - i]; /* DISPPARAMS is last-to-first */
+            PB_VARIANT* v = &vargs[call_nargs - 1 - i]; /* DISPPARAMS is last-to-first */
             v->vt = pb_com_vt_for(ptypes[i]);
             switch (ptypes[i]) {
                 case 0: v->v.lVal = *(long*)pargs[i]; break;
@@ -19890,7 +20172,30 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
                 case 7: v->v.llVal = *(long long*)pargs[i]; break;
                 case 8: v->v.cyVal = *(long long*)pargs[i]; break;
                 case 9: v->v.boolVal = (*(long*)pargs[i]) ? -1 : 0; break;
-                case 10: *v = *(PB_VARIANT*)pargs[i]; break;
+                case 10: {
+                    /* PB Variant stores VT_BSTR payloads as ANSI PB strings
+                       (4-byte byte-length prefix + narrow bytes), but a COM
+                       callee (e.g. IWebBrowser2::Navigate2(VARIANT* URL))
+                       expects a real UTF-16 BSTR.  Convert ANSI VT_BSTR to a
+                       true SysAllocString BSTR; leave already-UTF-16 payloads
+                       (from WSTRING sources) untouched. */
+                    *v = *(PB_VARIANT*)pargs[i];
+                    if (v->vt == 8 && v->v.pVal) {
+                        const unsigned char* pb = (const unsigned char*)v->v.pVal;
+                        int blen = pb_str_len((const char*)pb);
+                        int is_wide = (blen >= 4) && pb[1] == 0 && pb[3] == 0;
+                        if (!is_wide) {
+                            int nw = MultiByteToWideChar(0, 0, (const char*)pb, blen, NULL, 0);
+                            wchar_t* wb = SysAllocStringLen(NULL, nw > 0 ? nw : 0);
+                            if (wb) {
+                                if (nw > 0) MultiByteToWideChar(0, 0, (const char*)pb, blen, (short*)wb, nw);
+                                v->v.pVal = wb;
+                                vowned[i] = wb;
+                            }
+                        }
+                    }
+                    break;
+                }
                 default: v->vt = 0; break;
             }
         }
@@ -19900,7 +20205,7 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
         PB_DISPPARAMS dp;
         dp.rgvarg = vargs;
         dp.rgdispidNamedArgs = NULL;
-        dp.cArgs = (unsigned int)nargs;
+        dp.cArgs = (unsigned int)call_nargs;
         dp.cNamedArgs = 0;
         hr = d->lpVtbl->Invoke(d, dispid, &PB_IID_NULL, 0x400,
                                (unsigned short)wflags, &dp, &vresult, NULL, &argerr);
@@ -19909,10 +20214,16 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
     if (hr == 0 && presult) {
         pb_com_coerce_result(&vresult, rtype, presult);
     }
+    if (vowned) {
+        for (i = 0; i < call_nargs; i++) {
+            if (vowned[i]) SysFreeString((char*)vowned[i]);
+        }
+        free(vowned);
+    }
     if (vargs) {
         for (i = 0; i < nargs; i++) {
-            if (ptypes[i] == 2 && vargs[nargs - 1 - i].v.pVal) {
-                SysFreeString((char*)vargs[nargs - 1 - i].v.pVal);
+            if (ptypes[i] == 2 && vargs[call_nargs - 1 - i].v.pVal) {
+                SysFreeString((char*)vargs[call_nargs - 1 - i].v.pVal);
             }
             /* ptypes[i] == 12 (WSTRING) passes the slot pointer as-is ?
                it belongs to the PB variable, never freed here. */
@@ -21296,17 +21607,27 @@ __declspec(dllimport) void* __stdcall SetActiveWindow(void* hWnd);
 intptr_t __stdcall pb_defwindowproc(void* hWnd, unsigned int Msg,
                                      uintptr_t wParam,
                                      uintptr_t lParam) {
-    if (Msg == 0x0083 && !wParam
-        && !(GetWindowLongA(hWnd, -16) & 0x00040000L)) { /* fixed-frame only */
-        long* r = (long*)lParam;
-        int menuh = 0;
-        if (GetMenu(hWnd)) menuh = GetSystemMetrics(15);
-        r[0] += 3;
-        r[1] += 26 + menuh;
-        r[2] -= 3;
-        r[3] -= 3;
-        return 0;
+    if (Msg == 0x0083 && !wParam) {
+        long st = GetWindowLongA(hWnd, -16);
+        /* Fixed-frame top-level windows only.  Child windows (WS_CHILD) such
+           as the OC_WIN32 OLE container must keep their full client area;
+           otherwise a 600x350 child got a fake 3/46/3 frame. */
+        if (!(st & (0x00040000L | 0x40000000L))) {
+            long* r = (long*)lParam;
+            int menuh = 0;
+            if (GetMenu(hWnd)) menuh = GetSystemMetrics(15);
+            r[0] += 3;
+            r[1] += 26 + menuh;
+            r[2] -= 3;
+            r[3] -= 3;
+            return 0;
+        }
     }
+    /* Unicode windows must go through DefWindowProcW: DefWindowProcA reads
+       CREATESTRUCT.lpszName as LPSTR, truncating a UTF-16 title at the
+       first NUL byte (CWindow title "AddWebBrowser Template" became "A"). */
+    if (IsWindowUnicode(hWnd))
+        return DefWindowProcW(hWnd, Msg, wParam, lParam);
     return DefWindowProcA(hWnd, Msg, wParam, lParam);
 }
 

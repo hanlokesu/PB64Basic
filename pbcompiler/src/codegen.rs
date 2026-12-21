@@ -1466,6 +1466,15 @@ struct Compiler {
     // `CLASS Name GUID$("...") AS COM` classes in a DLL build.  Codegen
     // emits PBWin-compatible DllRegisterServer/DllUnregisterServer exports.
     com_classes: Vec<(String, String)>,
+    /// Top-level COM INTERFACE declarations (name -> decl) used for
+    /// early-bound vtable dispatch on interface-typed variables (1295).
+    iface_decls: HashMap<String, InterfaceDecl>,
+    /// `CLASS ... AS EVENT|AS COMMON` interface metadata keyed by normalized class name.
+    com_class_defs: HashMap<String, (u8, Vec<ComClassIface>)>,
+    /// COM vtable global symbol emitted for each such class.
+    com_class_vtbls: HashMap<String, String>,
+    /// Classes whose COM wrappers/vtables were already emitted.
+    com_class_emitted: HashSet<String>,
     com_progid: Option<String>,
 
     // THREADED vars already declared (global to every Sub/Function, so a
@@ -1859,6 +1868,10 @@ impl Compiler {
             global_at_slots: HashSet::new(),
             call_arg_array_names: HashSet::new(),
             com_classes: Vec::new(),
+            iface_decls: HashMap::new(),
+            com_class_defs: HashMap::new(),
+            com_class_vtbls: HashMap::new(),
+            com_class_emitted: HashSet::new(),
             com_progid: None,
             threaded_declared: std::collections::HashSet::new(),
             register_vars: std::collections::HashSet::new(),
@@ -2179,6 +2192,20 @@ impl Compiler {
             return true;
         }
         let normalized = normalize_name(name);
+        // `ppvObj` / `ppv` / `ppvUnk` (COM out-pointer parameters and locals,
+        // OLECON.INC OC_IUnknown_QueryInterface BYREF ppvObj AS DWORD): the
+        // Hungarian ppv prefix is pointer-to-pointer, pointer-sized on x64.
+        // The raw `p` + uppercase rule above misses the lowercase second `p`.
+        if normalized.starts_with("PPV") {
+            return true;
+        }
+        // `LOCAL psi AS DWORD` (OLECON.INC OC_CreateObject 3766) receives the
+        // IPersistStreamInit out-pointer from IUnknown_QueryInterface.  The
+        // classic `psi` spelling is an interface pointer; a 4-byte slot
+        // truncated it and Ptr2Obj handed a bogus vtable to InitNew.
+        if normalized == "PSI" {
+            return true;
+        }
         // MACROTEMP identifiers get a four-digit expansion suffix
         // (`pProc0001`).  Strip it before the conventional-prefix checks; the
         // suffix otherwise hid the `PROC`/`pX` spelling and left the macro's
@@ -2245,6 +2272,17 @@ impl Compiler {
     /// headers must occupy 8 bytes in a Win64 structure.  Field-name based
     /// detection is used because the include files deliberately erase the
     /// pointer distinction (see WNDCLASSEX below).
+    /// Source spelling of a TYPE member for the x64 pointer heuristics.
+    /// `TypeField.name` is uppercased by the lexer; `raw_name` preserves the
+    /// programmer's case so the `p` + uppercase rule can fire.
+    fn raw_field_name(f: &TypeField) -> &str {
+        if f.raw_name.is_empty() {
+            &f.name
+        } else {
+            &f.raw_name
+        }
+    }
+
     fn is_win64_pointer_field_name(name: &str) -> bool {
         let n = normalize_name(name);
         const EXACT: &[&str] = &[
@@ -2297,6 +2335,20 @@ impl Compiler {
             "PPARRAY",
             "PVARVAL",
             "BYREF",
+            // OLECON.INC OC_IDispatchEventsVtbl spells its 7 vtable slots
+            // WITHOUT the p prefix (`QueryInterface AS DWORD`, `Invoke AS
+            // DWORD`, ...).  Same x64 rule: a COM vtable slot holds an 8-byte
+            // CODEPTR() function pointer (1295 event sink).
+            "QUERYINTERFACE",
+            "ADDREF",
+            "RELEASE",
+            "GETTYPEINFOCOUNT",
+            "GETTYPEINFO",
+            "GETIDSOFNAMES",
+            "INVOKE",
+            // OC_IDispatchEventsVtbl spells the back-pointer `pthis` (all
+            // lowercase): it is an 8-byte object pointer on x64 too.
+            "PTHIS",
         ];
         if EXACT.contains(&n.as_str()) {
             return true;
@@ -2311,6 +2363,17 @@ impl Compiler {
         if (lower.starts_with("m_p") && lower.len() > 3)
             || (lower.starts_with("m_lp") && lower.len() > 4)
         {
+            return true;
+        }
+        // COM fake-vtable structs in OLECON.INC spell their slots
+        // `pQueryInterface`, `pAddRef`, `pRelease`, ... AS DWORD (32-bit
+        // PBWin).  On x64 a COM vtable slot is an 8-byte function pointer:
+        // storing CODEPTR() truncated it to 32 bits, so the first AddRef
+        // through the fake vtable (Ptr2Obj -> pUnk.AddRef) jumped to garbage
+        // and crashed in ieframe/nowhere (1295).  Same `p` + uppercase rule
+        // that is_win64_handle_var_name uses for locals.
+        let rb = name.as_bytes();
+        if rb.len() >= 2 && rb[0] == b'p' && rb[1].is_ascii_uppercase() {
             return true;
         }
         // A callback member is a function pointer even when the 32-bit header
@@ -2390,7 +2453,7 @@ impl Compiler {
             }
         }
         fn field_needs(f: &TypeField) -> bool {
-            needs(&f.pb_type, &f.name)
+            needs(&f.pb_type, Compiler::raw_field_name(f))
         }
         for f in &td.fields {
             if field_needs(f) {
@@ -6390,6 +6453,11 @@ impl Compiler {
             .declare_function("pb_xprint_get_attach", &IrType::I32, &[IrType::Ptr], false);
         self.module
             .declare_function("pb_xprint_print_str", &IrType::I32, &[IrType::Ptr], false);
+        // XPRINT PRINT TAB(n) / SPC(n) positional items (batch25 1416).
+        self.module
+            .declare_function("pb_xprint_tab", &IrType::I32, &[IrType::I32], false);
+        self.module
+            .declare_function("pb_xprint_spc", &IrType::I32, &[IrType::I32], false);
         self.module.declare_function(
             "pb_xprint_arc",
             &IrType::I32,
@@ -7250,6 +7318,18 @@ impl Compiler {
             ],
             false,
         );
+        // x64 tolerant IUnknown trio: accept a PowerBASIC CLASS instance
+        // (integer class-id header, no vtable) as well as a real COM object.
+        self.module.declare_function(
+            "pb_unk_queryinterface",
+            &IrType::I32,
+            &[IrType::Ptr, IrType::Ptr, IrType::Ptr],
+            false,
+        );
+        self.module
+            .declare_function("pb_unk_addref", &IrType::I32, &[IrType::Ptr], false);
+        self.module
+            .declare_function("pb_unk_release", &IrType::I32, &[IrType::Ptr], false);
         // OOP event bus (batch 222): per-class handler table + subscribe bus
         self.module
             .declare_function("pb_events_new_table", &IrType::Ptr, &[], false);
@@ -9266,8 +9346,19 @@ impl Compiler {
             }
         }
 
+        for id in &program.interfaces {
+            self.iface_decls
+                .entry(id.name.clone())
+                .or_insert_with(|| id.clone());
+        }
         for item in &program.items {
             if let TopLevel::TypeDecl(td) = item {
+                if td.com_kind != 0 {
+                    self.com_class_defs.insert(
+                        normalize_name(&td.name),
+                        (td.com_kind, td.com_ifaces.clone()),
+                    );
+                }
                 if td.com {
                     if let Some(guid) = &td.guid {
                         let progid = self.com_progid.clone().unwrap_or_else(|| td.name.clone());
@@ -10058,7 +10149,7 @@ impl Compiler {
                 // 32-bit headers but hold 8-byte pointers on x64.
                 let elem_ir = if !self.module.is_32bit()
                     && matches!(field.pb_type, PbType::Long | PbType::Dword)
-                    && Self::is_win64_pointer_field_name(&field_name)
+                    && Self::is_win64_pointer_field_name(Self::raw_field_name(field))
                 {
                     IrType::I64
                 } else {
@@ -10350,14 +10441,7 @@ impl Compiler {
                     ir_types.push(ir_type.clone());
                     for m in &sub.fields {
                         let mn = normalize_name(&m.name);
-                        let m_ir = if !self.module.is_32bit()
-                            && matches!(m.pb_type, PbType::Long | PbType::Dword)
-                            && Self::is_win64_pointer_field_name(&mn)
-                        {
-                            IrType::I64
-                        } else {
-                            m.ir_type.clone()
-                        };
+                        let m_ir = m.ir_type.clone();
                         field_map.insert(mn.clone(), fields.len());
                         fields.push(FieldInfo {
                             name: mn,
@@ -10376,14 +10460,7 @@ impl Compiler {
                     // declaration order.
                     for m in &sub.fields {
                         let mn = normalize_name(&m.name);
-                        let m_ir = if !self.module.is_32bit()
-                            && matches!(m.pb_type, PbType::Long | PbType::Dword)
-                            && Self::is_win64_pointer_field_name(&mn)
-                        {
-                            IrType::I64
-                        } else {
-                            m.ir_type.clone()
-                        };
+                        let m_ir = m.ir_type.clone();
                         let m_fixed = matches!(
                             m.pb_type,
                             PbType::FixedString(_) | PbType::AsciiZ(_) | PbType::FixedWString(_, _)
@@ -10414,7 +10491,7 @@ impl Compiler {
                 // comctl32's CBEM_INSERTITEM handler.
                 let win64_ptr_field = !self.module.is_32bit()
                     && matches!(field.pb_type, PbType::Long | PbType::Dword)
-                    && Self::is_win64_pointer_field_name(&field_name);
+                    && Self::is_win64_pointer_field_name(Self::raw_field_name(field));
                 // An inline UDT field needs its layout before it can be sized.
                 // PBWin/PBCC reject a forward reference with Error 524; fail
                 // loudly instead of emitting a zero-sized or pointer field.
@@ -11205,6 +11282,9 @@ impl Compiler {
     /// `lpX`, `lplpX`) so those parameters can stay 64-bit on x64.
     fn declare_param_name_is_pointer(name: &str) -> bool {
         let bytes = name.as_bytes();
+        if name.len() >= 3 && name.as_bytes()[..3].eq_ignore_ascii_case(b"ppv") {
+            return true;
+        }
         if name.len() >= 2
             && bytes[0].eq_ignore_ascii_case(&b'l')
             && bytes[1].eq_ignore_ascii_case(&b'p')
@@ -12387,6 +12467,220 @@ impl Compiler {
         None
     }
 
+    fn find_proc_info(&self, name: &str) -> Option<(String, FuncInfo)> {
+        let key = normalize_name(name);
+        if let Some(f) = self.subs.get(&key) {
+            return Some((key, f.clone()));
+        }
+        if let Some(f) = self.functions.get(&key) {
+            return Some((key, f.clone()));
+        }
+        if let Some((k, f)) = self.subs.iter().find(|(k, _)| k.eq_ignore_ascii_case(&key)) {
+            return Some((k.clone(), f.clone()));
+        }
+        if let Some((k, f)) = self
+            .functions
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(&key))
+        {
+            return Some((k.clone(), f.clone()));
+        }
+        None
+    }
+
+    /// Synthesize the COM vtable / dispatch wrappers for a `CLASS ... AS EVENT`
+    /// or `CLASS ... AS COMMON` declaration and return the vtable global symbol
+    /// (including the leading `@`).
+    fn ensure_com_class(&mut self, class_name: &str, kind: u8, ifaces: &[ComClassIface]) -> String {
+        let cname = normalize_name(class_name);
+        if let Some(v) = self.com_class_vtbls.get(&cname) {
+            return v.clone();
+        }
+        let p = IrType::Ptr;
+        let i32t = IrType::I32;
+        let i64t = IrType::I64;
+        self.module
+            .declare_function("pb_com_sink_new", &p, &[p.clone(), i64t.clone()], false);
+        self.module.declare_function(
+            "pb_com_sink_qi",
+            &i32t,
+            &[p.clone(), p.clone(), p.clone()],
+            false,
+        );
+        self.module
+            .declare_function("pb_com_sink_addref", &i32t, std::slice::from_ref(&p), false);
+        self.module.declare_function(
+            "pb_com_sink_release",
+            &i32t,
+            std::slice::from_ref(&p),
+            false,
+        );
+        self.module.declare_function(
+            "pb_com_sink_gettypeinfocount",
+            &i32t,
+            &[p.clone(), p.clone()],
+            false,
+        );
+        self.module.declare_function(
+            "pb_com_sink_gettypeinfo",
+            &i32t,
+            &[p.clone(), i32t.clone(), i32t.clone(), p.clone()],
+            false,
+        );
+        self.module.declare_function(
+            "pb_com_sink_getidsofnames",
+            &i32t,
+            &[
+                p.clone(),
+                p.clone(),
+                p.clone(),
+                i32t.clone(),
+                i32t.clone(),
+                p.clone(),
+            ],
+            false,
+        );
+
+        let chosen = ifaces
+            .iter()
+            .find(|i| (kind == 1) == i.is_event)
+            .or_else(|| ifaces.first());
+        let vtbl_name = format!("{}_COM_VTBL", cname);
+        let mut elems: Vec<String> = vec![
+            "ptr @pb_com_sink_qi".to_string(),
+            "ptr @pb_com_sink_addref".to_string(),
+            "ptr @pb_com_sink_release".to_string(),
+        ];
+        if let Some(iface) = chosen {
+            if iface.is_event {
+                elems.push("ptr @pb_com_sink_gettypeinfocount".to_string());
+                elems.push("ptr @pb_com_sink_gettypeinfo".to_string());
+                elems.push("ptr @pb_com_sink_getidsofnames".to_string());
+                let invoke_name = format!("{}_COM_INVOKE", cname);
+                let params = vec![
+                    ("THIS".to_string(), p.clone()),
+                    ("DISPID".to_string(), i32t.clone()),
+                    ("RIID".to_string(), p.clone()),
+                    ("LCID".to_string(), i32t.clone()),
+                    ("WFLAGS".to_string(), i32t.clone()),
+                    ("PDP".to_string(), p.clone()),
+                    ("PVAR".to_string(), p.clone()),
+                    ("PEX".to_string(), p.clone()),
+                    ("PUARG".to_string(), p.clone()),
+                ];
+                let mut fb = self
+                    .module
+                    .create_function_builder(&invoke_name, &i32t, &params);
+                for (mi, m) in iface.methods.iter().enumerate() {
+                    let Some(dispid) = m.dispid else {
+                        continue;
+                    };
+                    let Some((key, f)) = self.find_proc_info(&m.func_name) else {
+                        continue;
+                    };
+                    self.note_reference(&key, &f);
+                    let then_lbl = format!("disp{}", mi);
+                    let next_lbl = format!("next{}", mi);
+                    let cond = fb.icmp(
+                        "eq",
+                        &Val::new("%DISPID", i32t.clone()),
+                        &fb.const_i32(dispid),
+                    );
+                    fb.condbr(&cond, &then_lbl, &next_lbl);
+                    fb.label(&then_lbl);
+                    let mut args: Vec<Val> = Vec::new();
+                    if !f.params.is_empty() {
+                        args.push(Val::new("%THIS", f.params[0].ir_type.clone()));
+                        let n_decl = f.params.len() - 1;
+                        let dp = Val::new("%PDP", p.clone());
+                        let rgvarg = if n_decl > 0 {
+                            Some(fb.load(&IrType::Ptr, &dp))
+                        } else {
+                            None
+                        };
+                        for (j, pi) in f.params.iter().skip(1).enumerate() {
+                            let base = if let Some(rg) = &rgvarg {
+                                let idx = n_decl - 1 - j;
+                                fb.gep_byte(rg, &fb.const_i32((idx * 24) as i32))
+                            } else {
+                                dp.clone()
+                            };
+                            let v = if !pi.is_byval {
+                                base.clone()
+                            } else {
+                                let vp = fb.gep_byte(&base, &fb.const_i32(8));
+                                match &pi.ir_type {
+                                    IrType::Ptr => fb.load(&IrType::Ptr, &vp),
+                                    IrType::I32 => fb.load(&IrType::I32, &vp),
+                                    IrType::I64 => fb.load(&IrType::I64, &vp),
+                                    IrType::I16 => fb.load(&IrType::I16, &vp),
+                                    IrType::I8 => fb.load(&IrType::I8, &vp),
+                                    IrType::Double => fb.load(&IrType::Double, &vp),
+                                    IrType::Float => fb.load(&IrType::Float, &vp),
+                                    _ => base.clone(),
+                                }
+                            };
+                            args.push(v);
+                        }
+                    }
+                    if matches!(f.ret_type, IrType::Void) {
+                        fb.call_void(&f.ir_name, &args);
+                    } else {
+                        let _ = fb.call(&f.ret_type, &f.ir_name, &args);
+                    }
+                    fb.ret(&fb.const_i32(0));
+                    fb.label(&next_lbl);
+                }
+                fb.ret(&fb.const_i32(0x80020003u32 as i32));
+                let body = fb.finish();
+                self.module.add_function_body(body);
+                elems.push(format!("ptr @{}", invoke_name));
+            } else {
+                for (mi, m) in iface.methods.iter().enumerate() {
+                    if let Some((key, f)) = self.find_proc_info(&m.func_name) {
+                        self.note_reference(&key, &f);
+                        let thunk_name = format!("{}_COM_VT_{}", cname, mi);
+                        let params: Vec<(String, IrType)> = f
+                            .params
+                            .iter()
+                            .enumerate()
+                            .map(|(i, pi)| (format!("A{}", i), pi.ir_type.clone()))
+                            .collect();
+                        let mut fb =
+                            self.module
+                                .create_function_builder(&thunk_name, &f.ret_type, &params);
+                        let args: Vec<Val> = params
+                            .iter()
+                            .map(|(n, t)| Val::new(format!("%{}", n), t.clone()))
+                            .collect();
+                        if matches!(f.ret_type, IrType::Void) {
+                            fb.call_void(&f.ir_name, &args);
+                            fb.ret_void();
+                        } else {
+                            let r = fb.call(&f.ret_type, &f.ir_name, &args);
+                            fb.ret(&r);
+                        }
+                        let body = fb.finish();
+                        self.module.add_function_body(body);
+                        elems.push(format!("ptr @{}", thunk_name));
+                    } else {
+                        // Keep the vtable slot index aligned even if the body
+                        // could not be resolved.
+                        elems.push("ptr null".to_string());
+                    }
+                }
+            }
+        }
+        let slots = elems.len();
+        let ty = IrType::Array(slots, Box::new(IrType::Ptr));
+        let init = format!("[{}]", elems.join(", "));
+        self.module.add_global(&vtbl_name, &ty, &init);
+        let sym = format!("@{}", vtbl_name);
+        self.com_class_vtbls.insert(cname.clone(), sym.clone());
+        self.com_class_emitted.insert(cname);
+        sym
+    }
+
     /// Record a reference from reachable code.  Local procedures are queued
     /// for body compilation; external DECLAREs are emitted on first use.
     fn note_reference(&mut self, name: &str, info: &FuncInfo) {
@@ -12895,13 +13189,42 @@ impl Compiler {
                     PbType::FixedString(n) | PbType::AsciiZ(n) => {
                         IrType::Array(*n, Box::new(IrType::I8))
                     }
+                    // `BYREF ppvObj AS DWORD` in the 32-bit headers is a COM
+                    // out-pointer: on x64 the target slot must be 8 bytes or
+                    // the returned interface pointer is truncated to 32 bits
+                    // (OLECON.INC line 1205 dereferenced the truncated value).
+                    PbType::Dword | PbType::Long
+                        if !self.module.is_32bit() && Self::is_win64_handle_var_name(&p.name) =>
+                    {
+                        IrType::I64
+                    }
                     _ => Self::ir_type_for(&p.pb_type),
+                };
+                // A widened COM out-pointer parameter must also *record* the
+                // QUAD shape, otherwise `ppvObj = <interface ptr>` still emits
+                // an i32 store into the 8-byte slot and the upper half is lost
+                // (1295 OLECON 1205 @@pIServiceProvider.cRef on garbage).
+                // Restrict the QUAD re-typing to the COM `ppv*` out-pointer
+                // family.  Widening every handle-ish BYREF DWORD parameter
+                // broke GDI+ gallery samples (0369/0370 exited with the
+                // dialog result instead of showing the window), because their
+                // BYREF DWORD handles are plain 4-byte slots on the caller
+                // side.  `ppvObj` is the only shape that must be 8 bytes
+                // end-to-end (OLECON.INC 1205).
+                let byref_pb = if !self.module.is_32bit()
+                    && byref_ir == IrType::I64
+                    && matches!(p.pb_type, PbType::Dword | PbType::Long)
+                    && normalize_name(&p.name).starts_with("PPV")
+                {
+                    PbType::Quad
+                } else {
+                    p.pb_type.clone()
                 };
                 self.symbols.insert_local(
                     p.name.clone(),
                     format!("%{}", p.name),
                     byref_ir,
-                    p.pb_type.clone(),
+                    byref_pb,
                 );
             }
         }
@@ -14551,6 +14874,19 @@ impl Compiler {
                 if let Some(info) = self.symbols.lookup(&normalize_name(name)) {
                     matches!(info.pb_type, PbType::WString | PbType::FixedWString(_, _))
                 } else {
+                    /* Inside a METHOD a bare INSTANCE field name means
+                    this.<name>.  Without this fallback a WSTRINGZ*260 field
+                    (CWindow.m_szClassName / m_szDefaultFontName) was taken for
+                    an ANSI string: compile_expr already returned a wide BSTR
+                    from pb_fixedw_to_bstr and the BYVAL WSTRING argument path
+                    then ran pb_ansi_to_wide on it, truncating "Segoe UI" to
+                    "S" (1295). */
+                    if let Some(m) = self.implicit_this_member(&normalize_name(name)) {
+                        return matches!(
+                            self.expr_pb_type(&m),
+                            Some(PbType::WString) | Some(PbType::FixedWString(_, _))
+                        );
+                    }
                     /* A zero-argument FUNCTION called without parentheses
                     reaches codegen as Expr::Variable (0010: `GetSymbols`).
                     Check the registered return type before falling back to a
@@ -14866,7 +15202,7 @@ impl Compiler {
                             base,
                             name,
                             args,
-                            0,
+                            1,
                             Some(10),
                         )?)
                     }
@@ -14971,6 +15307,28 @@ impl Compiler {
                 return Ok(());
             }
         }
+        // x64: 32-bit PB code sets WNDCLASSEX.cbWndExtra = 4 to hold a DWORD
+        // pointer (OC container etc.). On x64 SetWindowLongPtr needs 8 bytes
+        // at offset 0; with cbWndExtra == 4 the store fails silently and
+        // GetWindowLongPtr returns 0 (1295 WM_SIZE crash at @pData.m_bInPlaceActive).
+        // Round cbWndExtra up to a multiple of the pointer size on 64-bit.
+        if !self.module.is_32bit() {
+            if let Expr::TypeMember(_, mname) = &assign.target {
+                if normalize_name(mname) == "CBWNDEXTRA" {
+                    let raw = self.compile_expr(fb, &assign.value)?;
+                    let iv = self.to_i64(fb, &raw);
+                    let bumped = fb.add(&iv, &fb.const_i64(7));
+                    let rounded = fb.and(&bumped, &fb.const_i64(!7i64));
+                    if let Ok((ptr, target_pb)) = self.compile_lvalue_ptr(fb, &assign.target) {
+                        let target_ir = Self::ir_type_for(&target_pb);
+                        let rv = Val::new(rounded.name, IrType::I64);
+                        let conv = self.convert_value(fb, &rv, &target_ir, &target_pb);
+                        fb.store(&conv, &ptr);
+                        return Ok(());
+                    }
+                }
+            }
+        }
         let value = self.compile_expr(fb, &assign.value)?;
         match &assign.target {
             Expr::Variable(orig_name) => {
@@ -14998,6 +15356,54 @@ impl Compiler {
                     let ptr_name = info.ptr_name.clone();
                     let target_ir = info.ir_type.clone();
                     let target_pb = info.pb_type.clone();
+                    // Interface-to-interface assignment (`pIVideoWindow =
+                    // pIGraphBuilder`) performs QueryInterface on PBWin.  A
+                    // raw pointer copy leaves a differently-typed DirectShow
+                    // interface in the slot, so a later late-bound call reads
+                    // the wrong vtable slot and crashes (0792/0793/...,
+                    // batch25).  QueryInterface when the destination interface
+                    // declares its IID; on failure leave the slot empty.
+                    if let PbType::Interface(dst_iface) = &target_pb {
+                        let src_from_iface = match self.expr_pb_type(&assign.value) {
+                            Some(PbType::Interface(src_iface)) => {
+                                normalize_name(dst_iface) != normalize_name(&src_iface)
+                            }
+                            _ => matches!(assign.value, Expr::ComNew { .. }),
+                        };
+                        if src_from_iface {
+                            {
+                                let iid_txt = self
+                                    .iface_decls
+                                    .get(&normalize_name(dst_iface))
+                                    .and_then(|d| d.iid.clone());
+                                if let Some(iid_txt) = iid_txt {
+                                    let src_obj = if value.ty == IrType::Ptr {
+                                        value.clone()
+                                    } else {
+                                        let iv = self.to_i64(fb, &value);
+                                        fb.inttoptr(&iv)
+                                    };
+                                    let (sname, _) = self.module.add_string_constant(&iid_txt);
+                                    let txt_val = Val::new(sname, IrType::Ptr);
+                                    let riid = fb.call(
+                                        &IrType::Ptr,
+                                        "pb_guid_fromtxt",
+                                        std::slice::from_ref(&txt_val),
+                                    );
+                                    let out = fb.alloca(&IrType::Ptr);
+                                    fb.call(
+                                        &IrType::I32,
+                                        "pb_unk_queryinterface",
+                                        &[src_obj, riid, out.clone()],
+                                    );
+                                    let qobj = fb.load(&IrType::Ptr, &out);
+                                    let slot = Val::new(ptr_name, IrType::Ptr);
+                                    fb.store(&qobj, &slot);
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
                     // Whole-UDT assignment (`temp = @p[5]`): copy the source
                     // struct bytes into the destination slot.  Without this
                     // the generic path stored the source ADDRESS into the
@@ -15370,6 +15776,48 @@ impl Compiler {
                 // which broke pointer-based constructors such as
                 // `@p = wLo : @p[1] = wHi`.
                 let (ptr, target_pb) = self.compile_lvalue_ptr(fb, &assign.target)?;
+                // x64 PBWin COM idiom (Windows.inc Ptr2Obj):
+                //   LOCAL pv AS DWORD PTR
+                //   pv = VARPTR(pUnk) : @pv = pObj
+                // pUnk is an 8-byte object variable; pObj is a DWORD parameter
+                // widened to i64 (is_win64_handle_var_name).  Storing only the
+                // low DWORD left the upper half zero and the next AddRef jumped
+                // through a truncated interface pointer (1295 0xC0000005).
+                // When the alias target is a pointer variable and the value is
+                // already pointer-wide, store the full pointer.
+                if !self.module.is_32bit()
+                    && matches!(target_pb, PbType::Dword | PbType::Long)
+                    && matches!(value.ty, IrType::Ptr | IrType::I64)
+                    // Only an object/pointer-valued operand is the x64
+                    // Ptr2Obj idiom.  A plain integer result such as
+                    // `@PixelPtr = Bgr(NewColor)` (0436) must stay a 32-bit
+                    // store; storing i64 overwrote the next pixel too.
+                    && matches!(
+                        &assign.value,
+                        Expr::Variable(_) | Expr::TypeMember(_, _) | Expr::Deref(_)
+                    )
+                    && matches!(
+                        &assign.target,
+                        Expr::Deref(inner)
+                            if matches!(
+                                inner.as_ref(),
+                                Expr::Variable(v)
+                                    if self
+                                        .symbols
+                                        .lookup(&normalize_name(v))
+                                        .map(|i| matches!(i.pb_type, PbType::Pointer(_)))
+                                        .unwrap_or(false)
+                            )
+                    )
+                {
+                    let qv = if value.ty == IrType::Ptr {
+                        fb.ptrtoint_native(&value, false)
+                    } else {
+                        value
+                    };
+                    fb.store(&qv, &ptr);
+                    return Ok(());
+                }
                 let target_ir = Self::ir_type_for(&target_pb);
                 let converted = self.convert_value(fb, &value, &target_ir, &target_pb);
                 fb.store(&converted, &ptr);
@@ -15891,20 +16339,21 @@ impl Compiler {
             }
             Expr::Deref(inner) => {
                 // `@ptr` on a TYPE pointer (batch306): the pointed-to struct's
-                // type.  Only the simple variable/parameter form is resolved
-                // here (WinSock2.inc FD_CLR's `@fdset.fd_count` etc); deeper
-                // deref chains fall back to None and the caller reports.
-                if let Expr::Variable(name) = inner.as_ref() {
-                    let info = self.symbols.lookup(&normalize_name(name))?;
-                    match &info.pb_type {
-                        PbType::Pointer(inner_ty) => match inner_ty.as_ref() {
-                            PbType::UserDefined(t) => Some(normalize_name(t)),
-                            _ => None,
-                        },
+                // type.  Resolve through expr_pb_type so nested chains such as
+                // OLECON's `@@pCookie.pVtblAddr` (pointer-to-pointer fake
+                // vtable) also see the struct shape: without it the field
+                // read fell back to ir_type_for(DWORD) = i32 and truncated the
+                // 64-bit pVtblAddr passed to HeapFree at OLECON line 3020.
+                let inner_ty = self.expr_pb_type(inner)?;
+                match inner_ty {
+                    PbType::Pointer(pointee) => match pointee.as_ref() {
+                        PbType::UserDefined(t) => Some(normalize_name(t)),
+                        PbType::Interface(t) => Some(normalize_name(t)),
                         _ => None,
-                    }
-                } else {
-                    None
+                    },
+                    PbType::UserDefined(t) => Some(normalize_name(&t)),
+                    PbType::Interface(t) => Some(normalize_name(&t)),
+                    _ => None,
                 }
             }
             // `s(i).field` where s() is an array of a user TYPE: the array
@@ -16000,6 +16449,223 @@ impl Compiler {
         }
     }
 
+    /// Vtable slot of a builtin COM interface method (IUnknown / IDispatch).
+    fn com_early_slot(iface: &str, method: &str) -> Option<usize> {
+        match normalize_name(method).as_str() {
+            "QUERYINTERFACE" => Some(0),
+            "ADDREF" => Some(1),
+            "RELEASE" => Some(2),
+            "GETTYPEINFOCOUNT" if iface == "IDISPATCH" => Some(3),
+            "GETTYPEINFO" if iface == "IDISPATCH" => Some(4),
+            "GETIDSOFNAMES" if iface == "IDISPATCH" => Some(5),
+            "INVOKE" if iface == "IDISPATCH" => Some(6),
+            _ => None,
+        }
+    }
+
+    /// Slot count of a declared COM interface (IUnknown contributes 3 slots).
+    fn iface_vtable_len(&self, iface: &str) -> Option<usize> {
+        if iface == "IUNKNOWN" {
+            return Some(3);
+        }
+        let d = self.iface_decls.get(iface)?;
+        if d.idbind {
+            return None;
+        }
+        let base = match d.parent.as_deref() {
+            None | Some("") => 3,
+            Some(p) => self.iface_vtable_len(p)?,
+        };
+        Some(base + d.methods.len())
+    }
+
+    /// Early-bound vtable slot + signature of METHOD on a COM interface that
+    /// the headers declare with INTERFACE ... END INTERFACE (INHERIT chain).
+    fn iface_decl_method(&self, iface: &str, method: &str) -> Option<(usize, &InterfaceMethod)> {
+        if iface == "IUNKNOWN" || iface == "IDISPATCH" {
+            return None;
+        }
+        let d = self.iface_decls.get(iface)?;
+        if d.idbind {
+            return None;
+        }
+        let base = match d.parent.as_deref() {
+            None | Some("") => 3,
+            Some(p) => self.iface_vtable_len(p)?,
+        };
+        let mn = normalize_name(method);
+        for (i, m) in d.methods.iter().enumerate() {
+            if m.name == mn {
+                return Some((base + i, m));
+            }
+        }
+        None
+    }
+
+    /// Early-bound COM vtable call for `AS IUNKNOWN` / `AS IDISPATCH` variables.
+    ///
+    /// PBWin resolves methods on an interface-typed variable at compile time
+    /// (vtable slot call), not through IDispatch.  The generic late-bound path
+    /// (pb_com_invoke) reads GetIDsOfNames (slot 5) / Invoke (slot 6) from the
+    /// object's vtable, which does not exist on a raw IUnknown: the OC fake
+    /// vtables in OLECON.INC (OC_IOLECLIENTSITE, ...) only have the 3 IUnknown
+    /// slots, and Windows.inc Ptr2Obj calls `pUnk.AddRef` on the freshly built
+    /// IUnknown BEFORE handing it back (1295 crashed inside ieframe / AddRef).
+    /// Returns Ok(None) when the interface/method/arity is not covered so the
+    /// caller falls back to the late-bound path.
+    fn compile_com_early_call(
+        &mut self,
+        fb: &mut FunctionBuilder,
+        base: &Expr,
+        name: &str,
+        args: &[Expr],
+    ) -> PbResult<Option<Val>> {
+        let iface = match self.expr_pb_type(base) {
+            Some(PbType::Interface(t)) => normalize_name(&t),
+            _ => return Ok(None),
+        };
+        // true = pointer/address argument, false = integer value.
+        let sig_vec: Vec<bool>;
+        let mut ret_ptr = false;
+        let slot = if let Some(s) = Self::com_early_slot(&iface, name) {
+            sig_vec = match s {
+                0 => vec![true, true],                     // QueryInterface(riid, ppv)
+                1 | 2 => vec![],                           // AddRef / Release
+                3 => vec![true],                           // GetTypeInfoCount(pctinfo)
+                4 => vec![false, false, true],             // GetTypeInfo(iTInfo, lcid, ppTInfo)
+                5 => vec![true, true, false, false, true], // GetIDsOfNames
+                6 => vec![false, true, false, false, true, true, true, true], // Invoke
+                _ => return Ok(None),
+            };
+            s
+        } else if let Some((s, mdecl)) = self.iface_decl_method(&iface, name) {
+            // COM interface declared by an INTERFACE ... END INTERFACE block
+            // in the headers (INHERIT chain = vtable base): early-bound slot
+            // call (1295 pIPersistStreamInit.InitNew on ieframe).
+            if args.len() > mdecl.params.len() {
+                return Ok(None);
+            }
+            let mut v = Vec::with_capacity(args.len());
+            for p in mdecl.params.iter().take(args.len()) {
+                // BYREF (the default) and AS ANY pass an address; BYVAL
+                // scalars/pointers pass the value itself.  A WSTRINGZ / WSTRING
+                // variable already stores a pointer to the UTF-16 payload, so
+                // `BYREF x AS WSTRINGZ` (LPCWSTR in the IDL) must pass that
+                // pointer value, not the address of the slot holding it.
+                let wide_str = matches!(p.pb_type, PbType::WString | PbType::FixedWString(_, _));
+                v.push((!p.is_byval || p.is_any) && !wide_str);
+            }
+            sig_vec = v;
+            ret_ptr = matches!(
+                mdecl.return_type,
+                Some(PbType::Interface(_))
+                    | Some(PbType::Pointer(_))
+                    | Some(PbType::String)
+                    | Some(PbType::WString)
+                    | Some(PbType::FixedString(_))
+                    | Some(PbType::FixedWString(_, _))
+                    | Some(PbType::AsciiZ(_))
+            );
+            s
+        } else {
+            return Ok(None);
+        };
+        let sig: &[bool] = sig_vec.as_slice();
+        let obj = self.compile_expr(fb, base)?;
+        let obj_ptr = if obj.ty == IrType::Ptr {
+            obj
+        } else {
+            let iv = self.to_i64(fb, &obj);
+            fb.inttoptr(&iv)
+        };
+        // x64: route the IUnknown trio through runtime helpers that accept a
+        // PowerBASIC CLASS instance (header = integer class id, no vtable) as
+        // well as a real COM object (1295: CWindow pWindow.AddRef).
+        if !self.module.is_32bit() && slot <= 2 {
+            let mut cargs: Vec<Val> = vec![obj_ptr.clone()];
+            for (a, is_ptr) in args.iter().zip(sig.iter()) {
+                let v = if *is_ptr {
+                    match self.compile_lvalue_ptr(fb, a) {
+                        Ok((p, _)) => p,
+                        Err(_) => {
+                            let v = self.compile_expr(fb, a)?;
+                            if v.ty == IrType::Ptr {
+                                v
+                            } else {
+                                let iv = self.to_i64(fb, &v);
+                                fb.inttoptr(&iv)
+                            }
+                        }
+                    }
+                } else {
+                    let v = self.compile_expr(fb, a)?;
+                    if v.ty == IrType::Ptr {
+                        v
+                    } else {
+                        let iv = self.to_i64(fb, &v);
+                        fb.inttoptr(&iv)
+                    }
+                };
+                cargs.push(v);
+            }
+            let fname = ["pb_unk_queryinterface", "pb_unk_addref", "pb_unk_release"][slot];
+            let r = fb.call(&IrType::I32, fname, &cargs);
+            return Ok(Some(r));
+        }
+        let vptr = fb.load(&IrType::Ptr, &obj_ptr);
+        let width = self.pointer_width() as i64;
+        let off = fb.const_i32((slot as i64 * width) as i32);
+        let slot_addr = fb.gep_byte(&vptr, &off);
+        let fnptr = fb.load(&IrType::Ptr, &slot_addr);
+        let mut call_args: Vec<Val> = Vec::with_capacity(1 + args.len());
+        let this_arg = if self.module.is_32bit() {
+            fb.ptrtoint(&obj_ptr)
+        } else {
+            fb.ptrtoint64(&obj_ptr)
+        };
+        call_args.push(this_arg);
+        for (a, is_ptr) in args.iter().zip(sig.iter()) {
+            let v = if *is_ptr {
+                match self.compile_lvalue_ptr(fb, a) {
+                    Ok((p, _)) => p,
+                    Err(_) => {
+                        let v = self.compile_expr(fb, a)?;
+                        if v.ty == IrType::Ptr {
+                            v
+                        } else {
+                            let iv = self.to_i64(fb, &v);
+                            fb.inttoptr(&iv)
+                        }
+                    }
+                }
+            } else {
+                let v = self.compile_expr(fb, a)?;
+                if v.ty == IrType::Ptr {
+                    v
+                } else {
+                    let iv = self.to_i64(fb, &v);
+                    fb.inttoptr(&iv)
+                }
+            };
+            call_args.push(v);
+        }
+        if self.module.is_32bit() {
+            Ok(Some(fb.call_indirect_stdcall(
+                &IrType::I32,
+                &fnptr,
+                &call_args,
+            )))
+        } else {
+            let raw = fb.call_indirect(&IrType::I64, &fnptr, &call_args);
+            if ret_ptr {
+                let out = fb.inttoptr(&raw);
+                Ok(Some(out))
+            } else {
+                Ok(Some(self.to_i32(fb, &raw)))
+            }
+        }
+    }
+
     /// Late-bound IDispatch call for a COM interface typed variable with no
     /// locally compiled implementation.  PBWin's PowerArray/PowerTime/
     /// PowerCollection samples pass `LOCAL o AS IPowerX` and then use
@@ -16012,12 +16678,12 @@ impl Compiler {
         name: &str,
         args: &[Expr],
     ) -> PbResult<Val> {
-        self.compile_com_late_invoke_typed(fb, base, name, args, 0, None)
+        self.compile_com_late_invoke_typed(fb, base, name, args, 1, None)
     }
 
     /// A late-bound property get (DISPATCH_PROPERTYGET).  A bare member read
     /// such as `pXmlElement.Text` is a property, not a method; invoking it with
-    /// DISPATCH_METHOD (0) returns DISP_E_MEMBERNOTFOUND from MSXML.
+    /// DISPATCH_METHOD (1) returns DISP_E_MEMBERNOTFOUND from MSXML.
     fn compile_com_late_get(
         &mut self,
         fb: &mut FunctionBuilder,
@@ -16037,7 +16703,7 @@ impl Compiler {
         name: &str,
         args: &[Expr],
     ) -> PbResult<Val> {
-        self.compile_com_late_invoke_typed(fb, base, name, args, 0, Some(11))
+        self.compile_com_late_invoke_typed(fb, base, name, args, 1, Some(11))
     }
 
     fn compile_com_late_set(
@@ -19438,6 +20104,24 @@ impl Compiler {
             }
             "XPRINT_PRINT" => {
                 for arg in &call.args {
+                    // XPRINT PRINT TAB(n) / SPC(n): positional print items, not
+                    // ordinary expressions (batch25 1416; mirrors the PRINT
+                    // statement's TAB/SPC handling).
+                    if let Expr::FunctionCall(fname, fargs) = arg {
+                        let fu = fname.to_uppercase();
+                        if fu == "TAB" && fargs.len() == 1 {
+                            let v = self.compile_expr(fb, &fargs[0])?;
+                            let n32 = self.to_i32(fb, &v);
+                            fb.call_void("pb_xprint_tab", &[n32]);
+                            continue;
+                        }
+                        if fu == "SPC" && fargs.len() == 1 {
+                            let v = self.compile_expr(fb, &fargs[0])?;
+                            let n32 = self.to_i32(fb, &v);
+                            fb.call_void("pb_xprint_spc", &[n32]);
+                            continue;
+                        }
+                    }
                     let v = self.compile_expr(fb, arg)?;
                     fb.call_void("pb_xprint_print_str", &[v]);
                 }
@@ -30981,6 +31665,105 @@ impl Compiler {
             }
             "CALL DWORD" | "CALL DWORD TO" => {
                 if let Some(arg) = call.args.first() {
+                    // x64: route COM IUnknown slot 0..2 dynamic calls through the
+                    // runtime helpers so PowerBASIC CLASS instances (integer class-id
+                    // header, no vtable) work like real COM objects. 1295 OC_Unadvise
+                    // releases the event-sink CLASS instance via IUnknown_Release.
+                    if !self.module.is_32bit() {
+                        let mut unk_slot: Option<usize> = None;
+                        let mut using_args: Option<Vec<Expr>> = None;
+                        let mut proto_name = String::new();
+                        let pf: Option<(&str, &Vec<Expr>)> = match arg {
+                            Expr::Deref(inner) => match inner.as_ref() {
+                                Expr::FunctionCall(pn, pa) => Some((pn.as_str(), pa)),
+                                _ => None,
+                            },
+                            Expr::FunctionCall(pn, pa) => Some((pn.as_str(), pa)),
+                            _ => None,
+                        };
+                        if let Some((pn, pargs)) = pf {
+                            if pn.eq_ignore_ascii_case("PEEKPTR") && pargs.len() == 2 {
+                                let this_is_ptr_var = matches!(
+                                    &pargs[0],
+                                    Expr::Deref(vi)
+                                        if matches!(vi.as_ref(), Expr::Variable(v)
+                                            if self.symbols.lookup(&normalize_name(v))
+                                                .map(|i| matches!(i.pb_type, PbType::Pointer(_)))
+                                                .unwrap_or(false))
+                                );
+                                if this_is_ptr_var {
+                                    if let Ok(sl) = self.eval_const_expr(&pargs[1]) {
+                                        if (0..=2).contains(&sl) {
+                                            if let Some(Expr::FunctionCall(pn2, iargs)) =
+                                                call.args.get(1)
+                                            {
+                                                let want = if sl == 0 { 3 } else { 1 };
+                                                if iargs.len() == want {
+                                                    proto_name = normalize_name(pn2);
+                                                    using_args = Some(iargs.clone());
+                                                    unk_slot = Some(sl as usize);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if let (Some(slot), Some(iargs)) = (unk_slot, using_args) {
+                            let has_result = name == "CALL DWORD TO";
+                            let mut callee_args: Vec<Val> = Vec::new();
+                            let mut callee_temps: Vec<Val> = Vec::new();
+                            if let Some(info) = self.functions.get(&proto_name).cloned() {
+                                let vals = self.compile_call_args(fb, &iargs, &info)?;
+                                callee_args.extend(vals.vals);
+                                callee_temps.extend(vals.temps);
+                            } else {
+                                for inner in &iargs {
+                                    let v = self.compile_expr(fb, inner)?;
+                                    callee_args.push(v);
+                                }
+                            }
+                            let mut ptr_args: Vec<Val> = Vec::with_capacity(callee_args.len());
+                            for a in &callee_args {
+                                let p = if a.ty == IrType::Ptr {
+                                    a.clone()
+                                } else {
+                                    let iv = self.to_i64(fb, a);
+                                    fb.inttoptr(&iv)
+                                };
+                                ptr_args.push(p);
+                            }
+                            let fname =
+                                ["pb_unk_queryinterface", "pb_unk_addref", "pb_unk_release"][slot];
+                            let need = if slot == 0 { 3 } else { 1 };
+                            if ptr_args.len() >= need {
+                                let rc = fb.call(&IrType::I32, fname, &ptr_args[..need]);
+                                for temp in &callee_temps {
+                                    fb.call_void(
+                                        "pb_static_array_desc_free",
+                                        std::slice::from_ref(temp),
+                                    );
+                                }
+                                if has_result && call.args.len() >= 2 {
+                                    if let Some((ptr, ir, pb)) =
+                                        self.lvalue_ptr(fb, &call.args[call.args.len() - 1])
+                                    {
+                                        if ir.is_int() || ir.is_float() {
+                                            let conv = self.convert_value(fb, &rc, &ir, &pb);
+                                            fb.store(&conv, &ptr);
+                                        }
+                                    }
+                                }
+                                return Ok(());
+                            }
+                            for temp in &callee_temps {
+                                fb.call_void(
+                                    "pb_static_array_desc_free",
+                                    std::slice::from_ref(temp),
+                                );
+                            }
+                        }
+                    }
                     let target = self.compile_expr(fb, arg)?;
                     // IMPORT ADDR stores a truncated 32-bit address in a PB DWORD;
                     // zero-extend so the upper half is clean before inttoptr.
@@ -31218,12 +32001,17 @@ impl Compiler {
                                 None => {
                                     let rest: Vec<Expr> =
                                         call.args.iter().skip(1).cloned().collect();
-                                    let _ =
-                                        self.compile_com_late_call(fb, receiver, method, &rest)?;
+                                    if self
+                                        .compile_com_early_call(fb, receiver, method, &rest)?
+                                        .is_none()
+                                    {
+                                        let _ = self
+                                            .compile_com_late_call(fb, receiver, method, &rest)?;
+                                    }
                                     return Ok(());
                                 }
                             };
-                            let qualified = format!("{}_{}", first, method);
+                            let qualified = format!("{}_{}", first, normalize_name(method));
                             self.reject_thread_method_call(&first, method, call.line)?;
                             let info = self
                                 .functions
@@ -33996,6 +34784,60 @@ impl Compiler {
                 }
                 let ptr_name = self.ensure_variable_ptr(fb, &name, orig_name)?;
                 let ptr = Val::new(ptr_name, IrType::Ptr);
+                // Typed pointer arithmetic (batch25 0436): `Incr PixelPtr` on
+                // `PixelPtr AS LONG PTR` advances by 4 bytes (sizeof the
+                // pointee), not by 1, and the old i32 load/store truncated the
+                // 64-bit pointer slot.  Load the native pointer width, add
+                // amount * pointee_size, and store the full pointer back.
+                let ptr_pb = self.symbols.lookup(&name).map(|i| i.pb_type.clone());
+                if let Some(PbType::Pointer(inner)) = ptr_pb {
+                    let is32 = self.module.is_32bit();
+                    let mut step = if is32 {
+                        Self::pb_scalar_size(&inner, true) as i64
+                    } else {
+                        Self::pb_scalar_size(&inner, false) as i64
+                    };
+                    if let PbType::UserDefined(t) = inner.as_ref() {
+                        if let Some(layout) = self.type_layouts.get(&normalize_name(t)) {
+                            step = layout.size as i64;
+                        }
+                    }
+                    if step <= 0 {
+                        step = 1;
+                    }
+                    let cur = fb.load(&IrType::Ptr, &ptr);
+                    let cur_i = fb.ptrtoint_native(&cur, is32);
+                    let amount = if let Some(ref amt) = stmt.amount {
+                        let v = self.compile_expr(fb, amt)?;
+                        if is32 {
+                            self.to_i32(fb, &v)
+                        } else {
+                            self.to_i64(fb, &v)
+                        }
+                    } else if is32 {
+                        fb.const_i32(step as i32)
+                    } else {
+                        fb.const_i64(step)
+                    };
+                    let amount = if stmt.amount.is_some() && step != 1 {
+                        let step_v = if is32 {
+                            fb.const_i32(step as i32)
+                        } else {
+                            fb.const_i64(step)
+                        };
+                        fb.mul(&amount, &step_v)
+                    } else {
+                        amount
+                    };
+                    let result = if is_incr {
+                        fb.add(&cur_i, &amount)
+                    } else {
+                        fb.sub(&cur_i, &amount)
+                    };
+                    let newp = fb.inttoptr(&result);
+                    fb.store(&newp, &ptr);
+                    return Ok(());
+                }
                 let current = fb.load(&IrType::I32, &ptr);
                 let amount = if let Some(ref amt) = stmt.amount {
                     let v = self.compile_expr(fb, amt)?;
@@ -34858,7 +35700,14 @@ impl Compiler {
                     || orig_name.eq_ignore_ascii_case("MYBASE"))
                     && self.symbols.lookup(&normalize_name("this")).is_some()
                 {
-                    return self.compile_expr(fb, &Expr::Variable("this".to_string()));
+                    // The receiver is a plain object pointer (THIS is `ptr`).
+                    // Loading `this` as a value used to emit `load %CLASS, ptr
+                    // %THIS` (an aggregate value) which broke OBJPTR(ME) in
+                    // CWindow.CreateWindow; as an expression ME behaves as the
+                    // receiver address, same as compile_lvalue_ptr returns.
+                    let (ptr, _pb) =
+                        self.compile_lvalue_ptr(fb, &Expr::Variable("this".to_string()))?;
+                    return Ok(ptr);
                 }
                 // System variables that are actually function calls
                 match name.as_str() {
@@ -35340,6 +36189,22 @@ impl Compiler {
                     };
                     return Ok(fb.load(&IrType::Float, &slot));
                 }
+                if raw_upper == "XPRINT_TEXT_SIZE_X" || raw_upper == "XPRINT_TEXT_SIZE_Y" {
+                    // XPRINT(TEXT.SIZE.X, msg$) / XPRINT(TEXT.SIZE.Y, msg$):
+                    // pixel extent of msg$ in the current XPRINT font (batch25
+                    // 1410/1411).  pb_xprint_text_size writes both axes as
+                    // 32-bit long through pointers.
+                    let sp = self.compile_str_payload(fb, &args[0])?;
+                    let w_slot = fb.alloca(&IrType::I32);
+                    let h_slot = fb.alloca(&IrType::I32);
+                    fb.call_void("pb_xprint_text_size", &[sp, w_slot.clone(), h_slot.clone()]);
+                    let slot = if raw_upper == "XPRINT_TEXT_SIZE_X" {
+                        w_slot
+                    } else {
+                        h_slot
+                    };
+                    return Ok(fb.load(&IrType::I32, &slot));
+                }
                 // VERSION$() is the string function.  normalize_name strips the
                 // trailing $, so an unsuffixed VERSION() call would otherwise
                 // land on the same builtin and return a BSTR pointer with no
@@ -35768,6 +36633,24 @@ impl Compiler {
                 ));
                 let sz_reg = fb.next_reg();
                 fb.raw_line(&format!("  {} = ptrtoint ptr {} to i64", sz_reg, gep_reg));
+                // `CLASS ... AS EVENT|AS COMMON` objects are real COM objects:
+                // their first word is a vtable pointer (not the PB class-id
+                // header) so Advise/SetUIHandler callbacks can reach the PB
+                // methods synthesized by ensure_com_class.
+                if let Some((ckind, ifaces)) =
+                    self.com_class_defs.get(&normalize_name(&name)).cloned()
+                {
+                    let vtbl = self.ensure_com_class(&name, ckind, &ifaces);
+                    let obj = fb.call(
+                        &IrType::Ptr,
+                        "pb_com_sink_new",
+                        &[
+                            Val::new(vtbl, IrType::Ptr),
+                            Val::new(sz_reg.clone(), IrType::I64),
+                        ],
+                    );
+                    return Ok(obj);
+                }
                 let obj = fb.call(&IrType::Ptr, "pb_obj_new", &[Val::new(sz_reg, IrType::I64)]);
                 // Write the class id into the hidden object header (offset 0,
                 // batch 305).  Interface call sites read it to dispatch the
@@ -35963,6 +36846,11 @@ impl Compiler {
                             );
                         }
                     }
+                    // Builtin COM interfaces (IUnknown / IDispatch): early-bound
+                    // vtable slot call (1295: pUnk.AddRef in Ptr2Obj / OC container).
+                    if let Some(v) = self.compile_com_early_call(fb, base, name, args)? {
+                        return Ok(v);
+                    }
                     // No local CLASS implements this interface: it is an
                     // externally registered COM server (PowerArray, PowerTime,
                     // PowerCollection, ...).  Dispatch late-bound by name.
@@ -36089,6 +36977,13 @@ impl Compiler {
                                 );
                             }
                         }
+                    }
+                    // Declared COM interface (INTERFACE ... END INTERFACE in
+                    // the headers): parenthesless method call `p.InitNew`
+                    // resolves to its vtable slot before falling back to
+                    // IDispatch late binding (1295 OLECON line 3925).
+                    if let Some(v) = self.compile_com_early_call(fb, base_expr, member, &[])? {
+                        return Ok(v);
                     }
                     // No local property getter: COM late-bound property read
                     // (PowerCollection `.Count`, PowerTime `.Day`).
@@ -42465,6 +43360,12 @@ impl Compiler {
                 let d = self.compile_expr(fb, &args[1])?;
                 let di = self.to_i32(fb, &d);
                 fb.call(&IrType::Ptr, "pb_str_dbl_d", &[f64_val, di])
+            } else if matches!(self.expr_pb_type(&args[0]), Some(PbType::Single)) {
+                // SINGLE variable/field/element carries ~7 significant digits
+                // (PBWin STR$(single) renders 7-digit %g); the widened f64
+                // residue showed up as "85.1500015258" vs "85.15" (1632).
+                let seven = fb.const_i32(7);
+                fb.call(&IrType::Ptr, "pb_str_dbl_d", &[f64_val, seven])
             } else if let Expr::FloatLit(_, src, _) = &args[0] {
                 // SINGLE-precision literal: PBWin renders seven significant
                 // digits ("STR$(1e20)" -> " 1E+20", "STR$(0.1)" -> " .1").
@@ -42545,6 +43446,12 @@ impl Compiler {
         if matches!(self.expr_pb_type(expr), Some(PbType::Dword)) {
             let v = self.to_i32(fb, val);
             return fb.call(&IrType::Ptr, "pb_str_u32", &[v]);
+        }
+        if matches!(self.expr_pb_type(expr), Some(PbType::Single)) {
+            // SINGLE operand: render with 7 significant digits like PBWin.
+            let f = self.to_f64(fb, val);
+            let seven = fb.const_i32(7);
+            return fb.call(&IrType::Ptr, "pb_str_dbl_d", &[f, seven]);
         }
         if val.ty == IrType::Double {
             if let Expr::FloatLit(_, src, _) = expr {

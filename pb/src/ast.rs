@@ -84,6 +84,30 @@ impl PbType {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub items: Vec<TopLevel>,
+    /// Top-level COM INTERFACE declarations parsed from the headers.
+    pub interfaces: Vec<InterfaceDecl>,
+}
+
+/// A top-level `INTERFACE Name [IDBIND|DIRECT] ... END INTERFACE` block.
+/// The headers describe real COM vtables here (METHOD order = slot order,
+/// INHERIT = base interface); codegen uses it for early-bound vtable calls
+/// on interface-typed variables whose methods have no local implementation.
+#[derive(Debug, Clone)]
+pub struct InterfaceDecl {
+    pub name: String,           // uppercase
+    pub parent: Option<String>, // uppercase INHERIT target
+    pub idbind: bool,           // INTERFACE IDBIND: dispinterface, keep late-bound
+    pub iid: Option<String>,    // IID text after the interface name (for implicit QI)
+    pub methods: Vec<InterfaceMethod>,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct InterfaceMethod {
+    pub name: String, // uppercase
+    pub params: Vec<Param>,
+    pub return_type: Option<PbType>,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -210,6 +234,24 @@ pub struct ConstDecl {
 }
 
 #[derive(Debug, Clone)]
+pub struct ComClassMethod {
+    /// Lowered `<Class>_<Method>` function name as produced by parse_method_decl.
+    pub func_name: String,
+    /// Optional COM dispatch id from `METHOD Name <dispid> (...)`.
+    pub dispid: Option<i32>,
+}
+
+/// An INTERFACE block declared inside a `CLASS ... AS EVENT|AS COMMON` body.
+/// The parser records the methods in declaration (vtable) order so codegen can
+/// synthesize COM vtables for PB class objects used as COM sinks/handlers.
+#[derive(Debug, Clone)]
+pub struct ComClassIface {
+    pub name: String,
+    pub is_event: bool,
+    pub methods: Vec<ComClassMethod>,
+}
+
+#[derive(Debug, Clone)]
 pub struct TypeDecl {
     pub name: String,
     pub fields: Vec<TypeField>,
@@ -252,6 +294,10 @@ pub struct TypeDecl {
     /// is kept so codegen can emit those exports.
     pub com: bool,
     pub guid: Option<String>,
+    /// 0 = normal class, 1 = `CLASS ... AS EVENT`, 2 = `CLASS ... AS COMMON`.
+    pub com_kind: u8,
+    /// INTERFACE blocks declared inside an AS EVENT / AS COMMON class.
+    pub com_ifaces: Vec<ComClassIface>,
 }
 
 #[derive(Debug, Clone)]
@@ -275,6 +321,10 @@ pub struct EnumItem {
 #[derive(Debug, Clone)]
 pub struct TypeField {
     pub name: String,
+    /// Source spelling of the member (the lexer uppercases `name`).  Keeded
+    /// by the x64 pointer-field heuristics that match `p` + uppercase
+    /// (pWindow / pQueryInterface / pVtblAddr); empty for nested embeds.
+    pub raw_name: String,
     pub pb_type: PbType,
     /// CHW "Structures within structures" (TYPE/END TYPE block, batch 278):
     /// a bare nested structure name on its own line embeds that TYPE/UNION.
