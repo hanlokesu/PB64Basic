@@ -14931,7 +14931,7 @@ int pb_graphic_save(char* fname) {
     int h = bm[8] | (bm[9] << 8) | (bm[10] << 16) | (bm[11] << 24);
     if (w <= 0 || h <= 0) return 0;
     if (w > 100000 || h > 100000) return 0;
-    int bpp = 32;
+    int bpp = 24; /* PBWin GRAPHIC SAVE writes a 24-bit BI_RGB bitmap */
     int row = ((w * bpp + 31) / 32) * 4;
     int size = row * h;
     unsigned char* bits = (unsigned char*)malloc(size);
@@ -14947,6 +14947,9 @@ int pb_graphic_save(char* fname) {
     if (!GetDIBits(g_gr_dc, g_gr_bmp, 0, (unsigned int)h, (void*)bits, (void*)bi, 0)) {
         free(bits); return 0;
     }
+    /* PBWin GRAPHIC SAVE leaves biSizeImage = 0 for BI_RGB; GetDIBits
+       filled it in.  Matching PBWin makes the saved file byte-identical. */
+    bi[20] = 0; bi[21] = 0; bi[22] = 0; bi[23] = 0;
     FILE* f = fopen(fname, "wb");
     if (!f) { free(bits); return 0; }
     int bfSize = 14 + 40 + size;
@@ -15110,6 +15113,47 @@ int pb_graphic_set_bits(char* src) {
     bi[12] = 1; bi[14] = 32;
     bi[20] = (unsigned char)(size & 255); bi[21] = (unsigned char)((size >> 8) & 255);
     bi[22] = (unsigned char)((size >> 16) & 255); bi[23] = (unsigned char)((size >> 24) & 255);
+    /* PBWin's GRAPHIC SET BITS rewrites the bitmap that is attached right now,
+       so a handle the caller kept from GRAPHIC BITMAP NEW ... To hBMP stays
+       valid afterwards.  The old code always built a new DIB section and
+       pb_graphic_replace_bitmap() DELETED the old bitmap, so Gary Beene 0436
+       passed a dead handle to CreateIconIndirect (hbmColor = hBMPXOR) and got
+       a NULL icon back: the toolbar showed captions with no images.  When the
+       current target is a same-sized, top-down 32-bpp DIB section memory
+       bitmap, write the payload into it in place; control buffers and any
+       other bitmap shape keep the replace path. */
+    if (g_gr_bmp && g_gr_bmp_dc && g_gr_dc == g_gr_bmp_dc && g_gr_bmp_dc_old) {
+        int cw = 0, ch = 0;
+        if (gr_bmp_dim(g_gr_bmp, &cw, &ch) && cw == w && ch == ah) {
+            unsigned char ds[128];
+            memset(ds, 0, sizeof(ds));
+            int got = GetObjectA(g_gr_bmp, (int)sizeof(ds), (void*)ds);
+            /* BITMAP is pointer-aligned: bmBits sits at 24 on x64, 16 on x86,
+               and DIBSECTION puts dsBmih right after it. */
+            size_t bmp_sz = (sizeof(void*) == 8) ? 32u : 24u;
+            void* dbits = 0;
+            memcpy(&dbits, ds + bmp_sz - sizeof(void*), sizeof(void*));
+            if (got >= (int)(bmp_sz + 40) && dbits) {
+                int dbits_n = (int)((unsigned int)ds[bmp_sz + 14] | ((unsigned int)ds[bmp_sz + 15] << 8));
+                /* GetObject reports dsBmih.biHeight as an unsigned magnitude
+                   even for top-down DIB sections (probed: a -16 DIB section
+                   comes back +16), so the orientation cannot be read from it.
+                   SetDIBits takes its row order from bi2, so it lands rows
+                   correctly whatever the target's storage order is. */
+                if (dbits_n == 32) {
+                    unsigned char bi2[40];
+                    int nh = -ah;
+                    memcpy(bi2, bi, 40);
+                    bi2[8] = (unsigned char)(nh & 255); bi2[9] = (unsigned char)((nh >> 8) & 255);
+                    bi2[10] = (unsigned char)((nh >> 16) & 255); bi2[11] = (unsigned char)((nh >> 24) & 255);
+                    SelectObject(g_gr_dc, g_gr_bmp_dc_old);
+                    int wrote = SetDIBits(g_gr_dc, g_gr_bmp, 0, (unsigned int)ah, src + 8, (void*)bi2, 0);
+                    SelectObject(g_gr_dc, g_gr_bmp);
+                    if (wrote) { pb_gw_touch(); return 1; }
+                }
+            }
+        }
+    }
     void* bits = NULL;
     void* nb = CreateDIBSection(g_gr_dc, (void*)bi, 0, &bits, NULL, 0);
     if (!nb) return 0;
@@ -15490,15 +15534,28 @@ int pb_graphic_get_canvas_size(int* w, int* h) {
     /* GRAPHIC SET VIRTUAL defines the logical canvas; PBWin reports that
        virtual size from GRAPHIC(Canvas.X/Y), not the control client size.
        1540 sets a 400x400 virtual canvas over a 200x200 control and reads
-       Canvas to decide its 20-pixel margin. */
-    if (g_gr_virtual_w > 0 && g_gr_virtual_h > 0) {
-        *w = (int)g_gr_virtual_w;
-        *h = (int)g_gr_virtual_h;
-        return 1;
-    }
+       Canvas to decide its 20-pixel margin.
+       PBWin never shrinks the reported canvas below the control's client
+       size: 0370 sets a 1400x350 virtual canvas on a 1400x1000 control and
+       GRAPHIC GET CANVAS still returns 1400x1000 (a smaller virtual size
+       only limits scrolling).  Return max(virtual, client) per axis. */
     void* t = g_gr_dc_win;
     if (!t) t = g_gr_ctl_hwnd;
     if (!t) t = g_gr_last_ctl;
+    if (g_gr_virtual_w > 0 && g_gr_virtual_h > 0) {
+        int cw = 0, ch = 0;
+        if (t && IsWindow(t)) {
+            unsigned char rc[16];
+            for (int i = 0; i < 16; i++) rc[i] = 0;
+            if (GetClientRect(t, (void*)rc)) {
+                cw = (int)(*(unsigned long*)(void*)(rc + 8));
+                ch = (int)(*(unsigned long*)(void*)(rc + 12));
+            }
+        }
+        *w = (int)g_gr_virtual_w > cw ? (int)g_gr_virtual_w : cw;
+        *h = (int)g_gr_virtual_h > ch ? (int)g_gr_virtual_h : ch;
+        return 1;
+    }
     if (t && IsWindow(t)) {
         unsigned char rc[16];
         for (int i = 0; i < 16; i++) rc[i] = 0;
@@ -19010,15 +19067,19 @@ void* pb_obj_new(long long size) {
  * Layout: { void* vtbl; long long refcount; }.  The vtable itself is emitted
  * by codegen (ensure_com_class); these helpers implement the IUnknown rows
  * shared by every synthesized vtable and the IDispatch boilerplate rows. */
-void* pb_com_sink_new(void* vtbl, long long size) {
-    typedef struct { void* vtbl; long long refcount; } PB_COM_SINK_HDR;
-    PB_COM_SINK_HDR* p;
-    if (size < (long long)sizeof(PB_COM_SINK_HDR)) size = (long long)sizeof(PB_COM_SINK_HDR);
-    p = (PB_COM_SINK_HDR*)pb_obj_new(size);
+typedef struct { void* vtbl; long long refcount; const char* iid; } PB_COM_SINK_HDR3;
+void* pb_com_sink_new_iid(void* vtbl, long long size, const char* iid) {
+    PB_COM_SINK_HDR3* p;
+    if (size < (long long)sizeof(PB_COM_SINK_HDR3)) size = (long long)sizeof(PB_COM_SINK_HDR3);
+    p = (PB_COM_SINK_HDR3*)pb_obj_new(size);
     if (!p) return NULL;
     p->vtbl = vtbl;
     p->refcount = 1;
+    p->iid = iid;
     return (void*)p;
+}
+void* pb_com_sink_new(void* vtbl, long long size) {
+    return pb_com_sink_new_iid(vtbl, size, NULL);
 }
 
 long pb_com_sink_addref(void* self) {
@@ -19105,6 +19166,93 @@ void pb_com_init(void) {
         CoInitializeEx(NULL, 0x2 /*COINIT_APARTMENTTHREADED*/);
         pb_com_inited = 1;
     }
+}
+
+/* ---- PB EVENTS FROM source CALL sink: real COM connection points --------
+   The class-wide event bus above only handles EVENT SOURCE/RAISEEVENT inside
+   PB.  PBWin's `EVENTS FROM pDisp CALL pEvtObj` (as used by OLECON.INC's
+   OC_Advise -> CWindow.AddWebBrowserControl) connects a COM source's
+   IConnectionPoint to an AS EVENT class object.  The compiler stores the
+   event interface IID in the synthesized sink header. */
+static const PB_GUID PB_IID_ICONNECTIONPOINTCONTAINER =
+    {0xB196B284, 0xBAB4, 0x101A, {0xB6, 0x9C, 0x00, 0xAA, 0x00, 0x34, 0x1D, 0x07}};
+typedef struct {
+    void* disp;
+    void* sink;
+    void* cp;
+    unsigned long cookie;
+} PB_COM_EV_CONN;
+static PB_COM_EV_CONN g_pb_com_ev[32];
+static int g_pb_com_ev_count = 0;
+
+int pb_com_advise_events(void* disp, void* sink) {
+    typedef long (__stdcall* PB_QI_FN)(void*, const PB_GUID*, void**);
+    typedef unsigned long (__stdcall* PB_REL_FN)(void*);
+    typedef long (__stdcall* PB_FINDCP_FN)(void*, const PB_GUID*, void**);
+    typedef long (__stdcall* PB_ADVISE_FN)(void*, void*, unsigned long*);
+    PB_COM_SINK_HDR3* h;
+    PB_GUID iid;
+    void* cpc = NULL;
+    void* cp = NULL;
+    unsigned long cookie = 0;
+    unsigned short wbuf[128];
+    const char* txt;
+    int n = 0;
+    long hr;
+    if (!disp || !sink) return 0;
+    h = (PB_COM_SINK_HDR3*)sink;
+    txt = h->iid;
+    if (!txt) return 0;
+    while (txt[n] && n < 127) { wbuf[n] = (unsigned short)(unsigned char)txt[n]; n++; }
+    wbuf[n] = 0;
+    if (CLSIDFromString((const wchar_t*)wbuf, &iid) != 0) return 0;
+    hr = ((PB_QI_FN)((void***)disp)[0][0])(disp, &PB_IID_ICONNECTIONPOINTCONTAINER, &cpc);
+    if (hr != 0 || !cpc) return 0;
+    hr = ((PB_FINDCP_FN)((void***)cpc)[0][4])(cpc, &iid, &cp);
+    ((PB_REL_FN)((void***)cpc)[0][2])(cpc);
+    if (hr != 0 || !cp) return 0;
+    hr = ((PB_ADVISE_FN)((void***)cp)[0][5])(cp, sink, &cookie);
+    if (hr != 0) {
+        ((PB_REL_FN)((void***)cp)[0][2])(cp);
+        return 0;
+    }
+    /* Replace any prior connection for the same sink. */
+    for (int i = 0; i < g_pb_com_ev_count; i++) {
+        if (g_pb_com_ev[i].sink == sink) {
+            typedef long (__stdcall* PB_UNADV_FN)(void*, unsigned long);
+            ((PB_UNADV_FN)((void***)g_pb_com_ev[i].cp)[0][6])(g_pb_com_ev[i].cp, g_pb_com_ev[i].cookie);
+            ((PB_REL_FN)((void***)g_pb_com_ev[i].cp)[0][2])(g_pb_com_ev[i].cp);
+            g_pb_com_ev[i] = g_pb_com_ev[g_pb_com_ev_count - 1];
+            g_pb_com_ev_count--;
+            break;
+        }
+    }
+    if (g_pb_com_ev_count < 32) {
+        PB_COM_EV_CONN* e = &g_pb_com_ev[g_pb_com_ev_count++];
+        e->disp = disp; e->sink = sink; e->cp = cp; e->cookie = cookie;
+    } else {
+        ((PB_REL_FN)((void***)cp)[0][2])(cp);
+        return 0;
+    }
+    return 1;
+}
+
+int pb_com_unadvise_events(void* obj) {
+    typedef long (__stdcall* PB_UNADV_FN)(void*, unsigned long);
+    typedef unsigned long (__stdcall* PB_REL_FN)(void*);
+    int i;
+    if (!obj) return 0;
+    for (i = 0; i < g_pb_com_ev_count; i++) {
+        if (g_pb_com_ev[i].sink == obj || g_pb_com_ev[i].disp == obj) {
+            PB_COM_EV_CONN* e = &g_pb_com_ev[i];
+            ((PB_UNADV_FN)((void***)e->cp)[0][6])(e->cp, e->cookie);
+            ((PB_REL_FN)((void***)e->cp)[0][2])(e->cp);
+            *e = g_pb_com_ev[g_pb_com_ev_count - 1];
+            g_pb_com_ev_count--;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* OBJACTIVE(progid$) - CHW OBJACTIVE_function.htm: TRUE (-1) if an EXE-based
@@ -21901,9 +22049,21 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
         if (GetClassNameA(hWnd, mmcls, (int)sizeof(mmcls)) > 0
             && strcmp(mmcls, "PBWIN_DLG_CLASS") == 0) {
             (void)DefWindowProcA(hWnd, Msg, wParam, lParam);
-            /* MINMAXINFO: 5 POINTs; ptMinTrackSize is the 4th (indices 6/7). */
+            /* MINMAXINFO: 5 POINTs; ptMinTrackSize is the 4th (indices 6/7),
+               ptMaxTrackSize the 5th (8/9).  PBWin dialogs are created by the
+               dialog manager, which does not clamp a fixed dialog to
+               SM_CXMAXTRACK/SM_CYMAXTRACK: 1658 asks for a 1920x1080 PIXELS
+               dialog (%WS_SysMenu|%DS_Center) and PBWin realises 1926x1109
+               (client 1920x1080) even though this display's SM_CYMAXTRACK is
+               1100.  A registered class left to DefWindowProc is clamped to
+               1100 (client 1071).  Lift the max-track clamp for fixed-frame
+               dialogs; resizable dialogs keep the normal tracking limits. */
             ((long*)lParam)[6] = 0;
             ((long*)lParam)[7] = 0;
+            if (!(GetWindowLongA(hWnd, -16) & 0x00040000L /* WS_THICKFRAME */)) {
+                ((long*)lParam)[8] = 32767;
+                ((long*)lParam)[9] = 32767;
+            }
             return 0;
         }
     }

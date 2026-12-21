@@ -1234,11 +1234,23 @@ impl Parser {
                                 _ => {}
                             }
                         }
+                        let mut iface_iid: Option<String> = None;
+                        for k in 0..16usize {
+                            match self.peek_at(k) {
+                                Some(Token::Eol) | Some(Token::Eof) | None => break,
+                                Some(Token::StringLiteral(s)) => {
+                                    iface_iid = Some(s.clone());
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
                         if !iface_name.is_empty() {
                             current_iface_idx = Some(com_ifaces.len());
                             com_ifaces.push(ComClassIface {
                                 name: iface_name,
                                 is_event: iface_is_event,
+                                iid: iface_iid,
                                 methods: Vec::new(),
                             });
                         }
@@ -16296,10 +16308,22 @@ impl Parser {
                     self.advance(); // EVENTS
                     self.advance(); // FROM / END
                     let obj = self.parse_expression()?;
+                    let mut ev_args = vec![obj];
+                    // EVENTS FROM source CALL eventObject — PBWin connects a
+                    // COM source's connection point to the event class object.
+                    if ev_kind == "EVENTS_FROM"
+                        && (matches!(self.peek(), Token::Call)
+                            || matches!(self.peek(), Token::Identifier(k)
+                                if k.eq_ignore_ascii_case("CALL")))
+                    {
+                        self.advance(); // CALL
+                        let evt = self.parse_expression()?;
+                        ev_args.push(evt);
+                    }
                     self.consume_to_eol();
                     return Ok(Statement::Call(CallStmt {
                         name: ev_kind.to_string(),
-                        args: vec![obj],
+                        args: ev_args,
                         line,
                     }));
                 }

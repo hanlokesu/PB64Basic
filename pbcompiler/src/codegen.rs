@@ -2179,6 +2179,31 @@ impl Compiler {
     /// handle spelling and widen the storage.  Only DWORD/LONG scalars are
     /// affected; byte/word arithmetic and user types keep their source width.
     fn is_win64_handle_var_name(name: &str) -> bool {
+        Self::is_win64_handle_var_name_strong(name) || Self::is_win64_h_segment_name(name)
+    }
+
+    /// Conventional handle spelling by an `h`-prefixed word segment
+    /// (`HNEW`, `hDlg`, `h_solo`).  Kept separate because `hNew`, `hSolo`,
+    /// `hCont`, `hCell` are also common height-in-pixels LONG variables in
+    /// graphics code (batch25 0369/0370); a LONG declaration with only this
+    /// spelling must stay 32-bit like PBWin.
+    fn is_win64_h_segment_name(name: &str) -> bool {
+        let normalized = normalize_name(name);
+        let n = normalized.trim_end_matches(|c: char| c.is_ascii_digit());
+        const EXCLUDE: &[&str] = &["HEIGHT", "HOUR", "HALF", "HUE", "HAND"];
+        for seg in n.split('_') {
+            if seg.len() < 2 {
+                continue;
+            }
+            let b = seg.as_bytes();
+            if b[0] == b'H' && b[1].is_ascii_uppercase() && !EXCLUDE.contains(&seg) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn is_win64_handle_var_name_strong(name: &str) -> bool {
         // Classic PBWin COM/DDT code stores raw interface pointers in DWORD
         // locals with the camel-case `pXxx` spelling (pUnknown, pCPC, pCP,
         // pDispatch, ...).  On x64 a DWORD slot truncates the pointer and the
@@ -2212,7 +2237,6 @@ impl Compiler {
         // GetProcAddress result in a 32-bit slot, so `CALL DWORD pProc`
         // jumped through the low half of the address (Erol's PBForms sample).
         let n = normalized.trim_end_matches(|c: char| c.is_ascii_digit());
-        const EXCLUDE: &[&str] = &["HEIGHT", "HOUR", "HALF", "HUE", "HAND"];
         // Function/procedure pointers are also pointer-sized.  PBWin samples
         // conventionally use dwProc/lpProc/pfn... for GetProcAddress results.
         if n.ends_with("PROC") || n.ends_with("PFN") || n.ends_with("FNPTR") {
@@ -2244,22 +2268,14 @@ impl Compiler {
         if n.ends_with("START") || n.ends_with("BASE") || n.ends_with("OFFSET") {
             return true;
         }
-        for seg in n.split('_') {
-            if seg.len() < 2 {
-                continue;
-            }
-            let b = seg.as_bytes();
-            if b[0] == b'H' && b[1].is_ascii_uppercase() && !EXCLUDE.contains(&seg) {
-                return true;
-            }
-        }
         false
     }
 
     fn effective_var_type(&self, name: &str, pb: &PbType) -> (IrType, PbType) {
         if !self.module.is_32bit()
             && matches!(pb, PbType::Dword | PbType::Long)
-            && (Self::is_win64_handle_var_name(name)
+            && ((matches!(pb, PbType::Dword) && Self::is_win64_h_segment_name(name))
+                || Self::is_win64_handle_var_name_strong(name)
                 || self.current_pointer_locals.contains(&normalize_name(name)))
         {
             (IrType::I64, PbType::Quad)
@@ -12502,6 +12518,12 @@ impl Compiler {
         self.module
             .declare_function("pb_com_sink_new", &p, &[p.clone(), i64t.clone()], false);
         self.module.declare_function(
+            "pb_com_sink_new_iid",
+            &p,
+            &[p.clone(), i64t.clone(), p.clone()],
+            false,
+        );
+        self.module.declare_function(
             "pb_com_sink_qi",
             &i32t,
             &[p.clone(), p.clone(), p.clone()],
@@ -13193,8 +13215,20 @@ impl Compiler {
                     // out-pointer: on x64 the target slot must be 8 bytes or
                     // the returned interface pointer is truncated to 32 bits
                     // (OLECON.INC line 1205 dereferenced the truncated value).
-                    PbType::Dword | PbType::Long
+                    PbType::Dword
                         if !self.module.is_32bit() && Self::is_win64_handle_var_name(&p.name) =>
+                    {
+                        IrType::I64
+                    }
+                    // Explicit `AS LONG` is a 4-byte slot on the caller side;
+                    // only pointer-shaped names (p*/PPV/etc.) widen.  The
+                    // H+segment heuristic is for DWORD handles and must not
+                    // widen LONG params like `hCont`: the caller passes a
+                    // 4-byte Long, so loading 8 bytes reads adjacent garbage
+                    // (0369/0370 GalleryDisplaySolo overflow at line 174).
+                    PbType::Long
+                        if !self.module.is_32bit()
+                            && Self::is_win64_handle_var_name_strong(&p.name) =>
                     {
                         IrType::I64
                     }
@@ -15103,7 +15137,7 @@ impl Compiler {
                         Some(self.compile_com_late_object_call(fb, base, name, args)?)
                     }
                     Expr::TypeMember(base, name) if self.receiver_is_interface(base) => {
-                        Some(self.compile_com_late_object_call(fb, base, name, &[])?)
+                        Some(self.compile_com_late_object_get(fb, base, name)?)
                     }
                     _ => None,
                 };
@@ -15637,7 +15671,19 @@ impl Compiler {
                         // read a corrupted BSTR header (batch281 RIGHT$ crash).
                         // Copy the UTF-16 payload into a standalone buffer.
                         let src = if self.expr_is_wstring(&assign.value) {
-                            value
+                            if self.expr_is_raw_wide_ptr(&assign.value) {
+                                // batch25 1468: `@pszValue` on a WSTRINGZ PTR is
+                                // a raw NUL-terminated UTF-16 C string (no BSTR
+                                // length prefix).  pb_str_len on it read 4 bytes
+                                // before the buffer -> bogus length -> AV.
+                                fb.call(
+                                    &IrType::Ptr,
+                                    "pb_wcstr_to_bstr",
+                                    std::slice::from_ref(&value),
+                                )
+                            } else {
+                                value
+                            }
                         } else {
                             fb.call(
                                 &IrType::Ptr,
@@ -16035,14 +16081,17 @@ impl Compiler {
                 let (field_ptr, field_pb) = self.compile_lvalue_ptr(fb, &assign.target)?; // FixedString TYPE fields: buffer is inline [N x i8] 鈫?use strncpy,
                                                                                           // never store a pointer into the buffer.
                 if let PbType::FixedString(n) = &field_pb {
-                    let src = self.compile_expr(fb, &assign.value)?;
+                    // batch25 1463: the RHS was already compiled once at the top
+                    // of compile_assign (`value`); compiling it AGAIN here made
+                    // side-effectful values (Rnd) run twice.  Reuse `value`.
+                    let src = value;
                     let size = fb.const_i32(*n as i32);
                     // Copy by BSTR byte length and pad with spaces: strncpy
                     // stops at an embedded NUL and zero-fills the rest, which
                     // does not match PBWin fixed-string assignment.
                     fb.call_void("pb_type_set_str", &[field_ptr, src, size]);
                 } else if let PbType::AsciiZ(n) = &field_pb {
-                    let src = self.compile_expr(fb, &assign.value)?;
+                    let src = value;
                     let size = fb.const_i64(*n as i64);
                     fb.call_void("pb_copy_bstr_to_asciiz", &[field_ptr, src, size]);
                 } else if let PbType::FixedWString(n, zterm) = &field_pb {
@@ -16704,6 +16753,19 @@ impl Compiler {
         args: &[Expr],
     ) -> PbResult<Val> {
         self.compile_com_late_invoke_typed(fb, base, name, args, 1, Some(11))
+    }
+
+    /// A bare (no-parentheses) COM member read whose result is stored into an
+    /// interface variable, e.g. `pIHTMLDocument2 = pIWebBrowser2.Document`.
+    /// This is a property get; using DISPATCH_METHOD (1) makes IWebBrowser2's
+    /// get_Document return DISP_E_MEMBERNOTFOUND (1295 DocumentComplete).
+    fn compile_com_late_object_get(
+        &mut self,
+        fb: &mut FunctionBuilder,
+        base: &Expr,
+        name: &str,
+    ) -> PbResult<Val> {
+        self.compile_com_late_invoke_typed(fb, base, name, &[], 2, Some(11))
     }
 
     fn compile_com_late_set(
@@ -20784,6 +20846,56 @@ impl Compiler {
             }
             "EVENTS_FROM" | "EVENTS_END" => {
                 if let Some(obj) = call.args.first() {
+                    // EVENTS FROM source CALL eventObject — real COM
+                    // connection-point advise.  PB's internal class-wide event
+                    // bus below is only for EVENT SOURCE/RAISEEVENT; COM event
+                    // sinks (CWindow.AddWebBrowserControl -> OC_Advise) need
+                    // IConnectionPoint::Advise with the sink's event IID.
+                    if name == "EVENTS_FROM" && call.args.len() > 1 {
+                        self.module.declare_function(
+                            "pb_com_advise_events",
+                            &IrType::I32,
+                            &[IrType::Ptr.clone(), IrType::Ptr.clone()],
+                            false,
+                        );
+                        let dv = self.compile_expr(fb, obj)?;
+                        let sv = self.compile_expr(fb, &call.args[1])?;
+                        let dp = if dv.ty == IrType::Ptr {
+                            dv
+                        } else {
+                            let v64 = self.convert_value(fb, &dv, &IrType::I64, &PbType::Quad);
+                            fb.inttoptr(&v64)
+                        };
+                        let sp = if sv.ty == IrType::Ptr {
+                            sv
+                        } else {
+                            let v64 = self.convert_value(fb, &sv, &IrType::I64, &PbType::Quad);
+                            fb.inttoptr(&v64)
+                        };
+                        fb.call(&IrType::I32, "pb_com_advise_events", &[dp, sp]);
+                        return Ok(());
+                    }
+                    if name == "EVENTS_END" && self.struct_type_of_expr(obj).is_none() {
+                        self.module.declare_function(
+                            "pb_com_unadvise_events",
+                            &IrType::I32,
+                            std::slice::from_ref(&IrType::Ptr),
+                            false,
+                        );
+                        if let Ok(ev) = self.compile_expr(fb, obj) {
+                            let ep = if ev.ty == IrType::Ptr {
+                                Some(ev)
+                            } else if matches!(ev.ty, IrType::I32 | IrType::I64) {
+                                let v64 = self.convert_value(fb, &ev, &IrType::I64, &PbType::Quad);
+                                Some(fb.inttoptr(&v64))
+                            } else {
+                                None
+                            };
+                            if let Some(ep) = ep {
+                                fb.call(&IrType::I32, "pb_com_unadvise_events", &[ep]);
+                            }
+                        }
+                    }
                     if let Some(class) = self.struct_type_of_expr(obj) {
                         let (obj_ptr, _, _) = self.lvalue_ptr(fb, obj).ok_or_else(|| {
                             pb::error::PbError::parser(
@@ -20832,7 +20944,7 @@ impl Compiler {
                         } else {
                             fb.call_void("pb_events_detach", &[obj_ptr]);
                         }
-                    } else {
+                    } else if call.args.len() <= 1 {
                         return Err(pb::error::PbError::parser(
                             format!(
                                 "`{}` requires an object variable of a CLASS type on line {}",
@@ -22282,6 +22394,15 @@ impl Compiler {
             "GRAPHIC_SAVE" => {
                 // args: BmpName$
                 let fname = self.compile_expr(fb, &call.args[0])?;
+                // Under %Unicode=1 a WSTRING / FixedWString filename is a
+                // UTF-16 pointer; pb_graphic_save takes an ANSI path and
+                // fopen() would stop at the first zero byte ("rooftop.bmp"
+                // became the file "r", batch25 1199).
+                let fname = if self.expr_is_wstring(&call.args[0]) {
+                    fb.call(&IrType::Ptr, "pb_wcstr_to_ansi", &[fname])
+                } else {
+                    fname
+                };
                 fb.call_void("pb_graphic_save", &[fname]);
             }
             "GRAPHIC_BOX" | "GRAPHIC_ELLIPSE" => {
@@ -32360,7 +32481,24 @@ impl Compiler {
                                 }
                             }
                             let val = self.compile_expr(fb, inner_arg)?;
-                            compiled.push(val);
+                            // An ANSI string literal/expression passed to a
+                            // WSTRINGZ*N (FixedWString) parameter must be
+                            // widened: 1199 `AnytoBMP "rooftop.jpg", "rooftop.bmp"`
+                            // passes ANSI BSTR payloads to WStringZ*260 params, so
+                            // GdipLoadImageFromFile received UTF-16 garbage and
+                            // GRAPHIC SAVE never wrote anything (batch25).
+                            let need_wide = matches!(param.pb_type, PbType::FixedWString(_, _))
+                                && !self.expr_is_wstring(inner_arg);
+                            if need_wide {
+                                let wide = fb.call(
+                                    &IrType::Ptr,
+                                    "pb_ansi_to_wide",
+                                    std::slice::from_ref(&val),
+                                );
+                                compiled.push(wide);
+                            } else {
+                                compiled.push(val);
+                            }
                         }
                     }
                     continue;
@@ -36641,14 +36779,32 @@ impl Compiler {
                     self.com_class_defs.get(&normalize_name(&name)).cloned()
                 {
                     let vtbl = self.ensure_com_class(&name, ckind, &ifaces);
-                    let obj = fb.call(
-                        &IrType::Ptr,
-                        "pb_com_sink_new",
-                        &[
-                            Val::new(vtbl, IrType::Ptr),
-                            Val::new(sz_reg.clone(), IrType::I64),
-                        ],
-                    );
+                    let iid = ifaces
+                        .iter()
+                        .find(|i| (ckind == 1) == i.is_event)
+                        .or_else(|| ifaces.first())
+                        .and_then(|i| i.iid.clone());
+                    let obj = if let Some(iid_text) = iid {
+                        let (iid_const, _) = self.module.add_string_constant(&iid_text);
+                        fb.call(
+                            &IrType::Ptr,
+                            "pb_com_sink_new_iid",
+                            &[
+                                Val::new(vtbl, IrType::Ptr),
+                                Val::new(sz_reg.clone(), IrType::I64),
+                                Val::new(iid_const, IrType::Ptr),
+                            ],
+                        )
+                    } else {
+                        fb.call(
+                            &IrType::Ptr,
+                            "pb_com_sink_new",
+                            &[
+                                Val::new(vtbl, IrType::Ptr),
+                                Val::new(sz_reg.clone(), IrType::I64),
+                            ],
+                        )
+                    };
                     return Ok(obj);
                 }
                 let obj = fb.call(&IrType::Ptr, "pb_obj_new", &[Val::new(sz_reg, IrType::I64)]);
@@ -37179,6 +37335,21 @@ impl Compiler {
                 ))
             }
             Expr::BinaryOp(op, left, right) => {
+                // PBWin10 evaluates integer sub-expressions on either side of
+                // `/` in extended precision instead of wrapping them to LONG
+                // first: `x + (wCont - wNew) / 2` with wNew = -2147483648
+                // yields 1073742067 in PBWin10, while a checked i32 Sub
+                // raised Error 6 (batch25 0369/0370).  When an operand of `/`
+                // contains integer +,-,* arithmetic, walk that tree in f80.
+                if matches!(op, BinaryOp::Div)
+                    && (self.expr_has_int_arith(left) || self.expr_has_int_arith(right))
+                    && !self.expr_is_non_numeric_for_div(left)
+                    && !self.expr_is_non_numeric_for_div(right)
+                {
+                    let lf = self.compile_div_operand_f80(fb, left)?;
+                    let rf = self.compile_div_operand_f80(fb, right)?;
+                    return Ok(fb.fdiv(&lf, &rf));
+                }
                 let lhs = self.compile_expr(fb, left)?;
                 let rhs = self.compile_expr(fb, right)?;
                 // Numeric pointer arithmetic: `p += 8` on a `Long Pointer`
@@ -37331,6 +37502,101 @@ impl Compiler {
                 fb.or(&nl, &right)
             }
         }
+    }
+
+    /// True when the expression is an integer scalar (or an integer literal),
+    /// i.e. eligible for the extended-precision arithmetic context PBWin10
+    /// applies to operands of `/`.
+    fn expr_is_int_scalar(&self, expr: &Expr) -> bool {
+        matches!(expr, Expr::IntegerLit(_))
+            || matches!(
+                self.expr_pb_type(expr),
+                Some(
+                    PbType::Byte
+                        | PbType::Word
+                        | PbType::Dword
+                        | PbType::Long
+                        | PbType::Quad
+                        | PbType::Integer
+                )
+            )
+    }
+
+    /// True when the expression is definitely NOT an integer numeric operand
+    /// (string, wide string, pointer, floating point or Variant).
+    fn expr_is_non_numeric_for_div(&mut self, expr: &Expr) -> bool {
+        self.expr_is_wstring(expr)
+            || matches!(
+                self.expr_pb_type(expr),
+                Some(
+                    PbType::String
+                        | PbType::FixedString(_)
+                        | PbType::AsciiZ(_)
+                        | PbType::FixedWString(_, _)
+                        | PbType::Pointer(_)
+                        | PbType::Single
+                        | PbType::Double
+                        | PbType::Cur
+                        | PbType::CurX
+                        | PbType::Variant
+                )
+            )
+    }
+
+    /// True when the expression tree contains integer `+`, `-` or `*`
+    /// arithmetic whose operands are integer scalars.  Used to decide whether
+    /// a `/` operand needs PBWin10's extended-precision evaluation.
+    fn expr_has_int_arith(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::BinaryOp(op, l, r) => {
+                if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
+                    && self.expr_is_int_scalar(l)
+                    && self.expr_is_int_scalar(r)
+                {
+                    return true;
+                }
+                self.expr_has_int_arith(l) || self.expr_has_int_arith(r)
+            }
+            Expr::UnaryOp(_, x) | Expr::Negate(x) | Expr::Deref(x) => self.expr_has_int_arith(x),
+            Expr::FunctionCall(_, args) | Expr::ArrayAccess(_, args) => {
+                args.iter().any(|a| self.expr_has_int_arith(a))
+            }
+            Expr::TypeMember(base, _) => self.expr_has_int_arith(base),
+            _ => false,
+        }
+    }
+
+    /// Compile an operand of `/` in PBWin10's extended-precision context:
+    /// integer `+`/`-`/`*` nodes are evaluated as f80 without i32 overflow
+    /// traps or 32-bit wrapping.  Anything else falls back to the ordinary
+    /// expression compiler and is promoted to f80.
+    fn compile_div_operand_f80(&mut self, fb: &mut FunctionBuilder, expr: &Expr) -> PbResult<Val> {
+        if let Expr::BinaryOp(op, l, r) = expr {
+            if matches!(op, BinaryOp::Div) {
+                let lf = self.compile_div_operand_f80(fb, l)?;
+                let rf = self.compile_div_operand_f80(fb, r)?;
+                return Ok(fb.fdiv(&lf, &rf));
+            }
+            if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
+                && self.expr_is_int_scalar(l)
+                && self.expr_is_int_scalar(r)
+            {
+                let lf = self.compile_div_operand_f80(fb, l)?;
+                let rf = self.compile_div_operand_f80(fb, r)?;
+                return Ok(match op {
+                    BinaryOp::Add => fb.fadd(&lf, &rf),
+                    BinaryOp::Sub => fb.fsub(&lf, &rf),
+                    _ => fb.fmul(&lf, &rf),
+                });
+            }
+        }
+        let v = self.compile_expr(fb, expr)?;
+        if matches!(self.expr_pb_type(expr), Some(PbType::Dword))
+            && matches!(v.ty, IrType::I32 | IrType::I64)
+        {
+            return Ok(fb.uitofp(&v, &IrType::X86Fp80));
+        }
+        Ok(self.to_f80(fb, &v))
     }
 
     fn compile_binary_op(

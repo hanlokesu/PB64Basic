@@ -248,6 +248,9 @@ pub struct ComClassMethod {
 pub struct ComClassIface {
     pub name: String,
     pub is_event: bool,
+    /// Event interface IID written after the interface name in the source
+    /// (`INTERFACE Name $IID_... AS EVENT`, preprocessed to GUID$("{...}")).
+    pub iid: Option<String>,
     pub methods: Vec<ComClassMethod>,
 }
 
