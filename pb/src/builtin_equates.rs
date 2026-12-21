@@ -760,6 +760,21 @@ pub const PB_BUILTIN_EQUATES: &[(&str, i64)] = &[
     ("%TBSTYLE_EX_MIXEDBUTTONS", 0x8),
     ("%TBSTYLE_EX_HIDECLIPPEDBUTTONS", 0x10),
     ("%TBSTYLE_EX_DOUBLEBUFFER", 0x80),
+    /* Common-control style bits used in CONTROL ADD TOOLBAR / LISTVIEW /
+    STATUSBAR style expressions.  WINAPI III's CommCtrl.inc has these
+    commented out, and the compiler silently treated the unknown names as
+    0, so `%CCS_NoMoveY` produced a style-less toolbar (batch26 1635). */
+    ("%CCS_TOP", 0x1),
+    ("%CCS_NOMOVEY", 0x2),
+    ("%CCS_BOTTOM", 0x3),
+    ("%CCS_NORESIZE", 0x4),
+    ("%CCS_NOPARENTALIGN", 0x8),
+    ("%CCS_ADJUSTABLE", 0x20),
+    ("%CCS_NODIVIDER", 0x40),
+    ("%CCS_VERT", 0x80),
+    ("%CCS_LEFT", 0x81),
+    ("%CCS_RIGHT", 0x83),
+    ("%CCS_NOMOVEX", 0x82),
     ("%SB_SIMPLEID", 0xFF),
     ("%LVS_ICON", 0x0),
     ("%LVS_REPORT", 0x1),

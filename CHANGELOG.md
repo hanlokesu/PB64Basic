@@ -5,6 +5,16 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.302 (2026-12-21)
+
+Gary Beene corpus batch 26 finalization: all 50 outcomes are reviewed and accounted for - 43 pixel-identical screenshots, 1 near, 2 nondeterministic, 3 environment_diff and 1 windowless semantic equivalent; 0 diff, 0 size_mismatch, 0 no_pair, 0 unexplained.
+
+* **SHBrowseForFolder and BYREF handles.** A `ByRef hWnd As Dword` parameter is widened to an 8-byte handle slot inside the callee on x64; the caller now uses the same `byref_param_pointee_ir` width for expression temporaries, so the passed `hwndOwner` no longer contains stack garbage and the folder dialog opens (0885). `SHBrowseForFolder` returns a 64-bit PIDL, `lpIDList` is treated as a pointer, and embedded `UNION` fields in structures are aligned to their natural boundary (BROWSEINFO callback now lands at offset 40 on x64).
+* **Common-control styles.** Added 11 missing `%CCS_*` equates (`%CCS_TOP` through `%CCS_NOMOVEX`) that WINAPI III leaves commented out; unknown style names previously evaluated to 0, producing a style-less toolbar in sample 1635.
+* **GRAPHIC runtime.** `GRAPHIC COLOR` now keeps the active control's saved fore/back/overlap state in sync, and `GRAPHIC ATTACH` saves the old colours before releasing a control DC, so a colour set before bitmap work (1100 PowderBlue background) survives re-attach. `TOOLBAR SET IMAGELIST` and `IMAGELIST COUNT` accept a raw 64-bit HIMAGELIST returned by `CONTROL SEND` as a fallback. `GRAPHIC REDRAW` repaints through `InvalidateRect`/`UpdateWindow` (WM_PAINT) instead of direct BitBlt to the child window DC every timer tick, eliminating synthesized WM_NCHITTEST/WM_SETCURSOR/WM_MOUSEMOVE storms that made full-screen screensaver 1100 close itself.
+* **Batch 26 measurements.** Compile layer: PB64 x64 50/50, PB/Win 10 x64 50/50, PB64 i686 50/50. Run/semantic layer: 43 identical, 1 near (1635: 0.479% cosmetic toolbar 1px border shades plus 88 px PB/Win dialog resize grip), 2 nondeterministic (0391 listbox self-diff 31.150%/37.899%, cross 25.654%; 1100 screensaver self-diff 9.482%/9.443%, cross 9.479%), 3 environment_diff (0114 original sample UCode$ failure on PB/Win 10 itself; 1649 extra hidden MSCTFIME UI window giving 411 vs 410; 1653 live desktop child-window count 808 with 808/809/810/812 drift), 1 semantic_equivalent_no_window (1613 tray utility hidden dialog), 0 diff/size_mismatch/no_pair/unexplained.
+* **Tests and regression.** `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 10/10, fmt/clippy clean. Full `--compile-all`: x64 576/0, i686 576/0; `--all-headless`: 414 compiled / 410 ran ok / 0 failed / 4 no-exe. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.301 (2026-12-21)
 
 Installer upgrade refinement: overlay migration now uses the closest older sibling version and keeps the user's whole `WinExtra.inc` file as the base before adding definitions introduced by the new release.

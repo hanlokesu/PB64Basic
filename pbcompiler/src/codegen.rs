@@ -2224,6 +2224,13 @@ impl Compiler {
         if normalized.starts_with("PPV") {
             return true;
         }
+        // `lpIDList` is PB's traditional 32-bit spelling for an LPITEMIDLIST
+        // returned by SHBrowseForFolder.  On x64 the PIDL is a pointer, so a
+        // LONG slot would truncate it and SHGetPathFromIDList/CoTaskMemFree
+        // would receive a bogus address (batch26 0885).
+        if normalized == "LPIDLIST" {
+            return true;
+        }
         // `LOCAL psi AS DWORD` (OLECON.INC OC_CreateObject 3766) receives the
         // IPersistStreamInit out-pointer from IUnknown_QueryInterface.  The
         // classic `psi` spelling is an interface pointer; a 4-byte slot
@@ -10451,7 +10458,22 @@ impl Compiler {
                 if sub.is_union {
                     // Embedded UNION: one byte-array slot sized to the union;
                     // every member maps to that same index but keeps its real
-                    // byte offset (RECT's nTop must be +4, not +0).
+                    // byte offset (RECT's nTop must be +4, not +0).  The slot
+                    // itself is [N x i8] (alignment 1), so align the start
+                    // explicitly to the union's natural boundary: BROWSEINFO's
+                    // callback union must land at offset 40 on x64, not 36.
+                    let ualign = if struct_align == 0 {
+                        sub.align.max(1)
+                    } else {
+                        struct_align.max(1)
+                    };
+                    let urem = cur_offset % ualign;
+                    if urem != 0 {
+                        let upad = ualign - urem;
+                        ir_types.push(IrType::Array(upad as usize, Box::new(IrType::I8)));
+                        idx += 1;
+                        cur_offset += upad;
+                    }
                     let ir_type = IrType::Array(sub.size.max(1) as usize, Box::new(IrType::I8));
                     emit_pad(&mut ir_types, &mut idx, &mut cur_offset, &ir_type, false);
                     ir_types.push(ir_type.clone());
@@ -11346,6 +11368,9 @@ impl Compiler {
             "GETCAPTURE",
             "GETDESKTOPWINDOW",
             "GETCONSOLEWINDOW",
+            // ShlObj.inc declares SHBrowseForFolder AS DWORD (PIDLIST_ABSOLUTE
+            // comment); on x64 the returned PIDL is an 8-byte pointer.
+            "SHBROWSEFORFOLDER",
             "FINDWINDOW",
             "WINDOWFROMPOINT",
             "CHILDWINDOWFROMPOINT",
@@ -13142,6 +13167,28 @@ impl Compiler {
         Ok(())
     }
 
+    /// Storage width of the pointee for a BYREF parameter, as seen by the
+    /// callee's body.  Must match the caller's temporary slot width: a
+    /// `ByRef hWnd As Dword` parameter is widened to 64 bits inside the
+    /// callee (Win64 handle), so a literal/expression argument must also be
+    /// spilled into an 8-byte slot.  Otherwise the callee's `load i64` reads
+    /// past a 4-byte caller temp and the handle gets stack garbage (batch26
+    /// 0885: browse-for-folder received a bogus hwndOwner and returned 0).
+    fn byref_param_pointee_ir(&self, p: &ParamInfo) -> IrType {
+        match &p.pb_type {
+            PbType::FixedString(n) | PbType::AsciiZ(n) => IrType::Array(*n, Box::new(IrType::I8)),
+            PbType::Dword if !self.module.is_32bit() && Self::is_win64_handle_var_name(&p.name) => {
+                IrType::I64
+            }
+            PbType::Long
+                if !self.module.is_32bit() && Self::is_win64_handle_var_name_strong(&p.name) =>
+            {
+                IrType::I64
+            }
+            _ => Self::ir_type_for(&p.pb_type),
+        }
+    }
+
     fn bind_params(&mut self, fb: &mut FunctionBuilder, params: &[ParamInfo]) {
         for p in params {
             if p.is_array {
@@ -13207,33 +13254,7 @@ impl Compiler {
                 // inline [N x i8] buffers; typing the pointer as a BSTR slot
                 // made `BYREF a AS STRING*4` load the first four characters
                 // as an address and crash in ARRAY SORT CALL (batch268).
-                let byref_ir = match &p.pb_type {
-                    PbType::FixedString(n) | PbType::AsciiZ(n) => {
-                        IrType::Array(*n, Box::new(IrType::I8))
-                    }
-                    // `BYREF ppvObj AS DWORD` in the 32-bit headers is a COM
-                    // out-pointer: on x64 the target slot must be 8 bytes or
-                    // the returned interface pointer is truncated to 32 bits
-                    // (OLECON.INC line 1205 dereferenced the truncated value).
-                    PbType::Dword
-                        if !self.module.is_32bit() && Self::is_win64_handle_var_name(&p.name) =>
-                    {
-                        IrType::I64
-                    }
-                    // Explicit `AS LONG` is a 4-byte slot on the caller side;
-                    // only pointer-shaped names (p*/PPV/etc.) widen.  The
-                    // H+segment heuristic is for DWORD handles and must not
-                    // widen LONG params like `hCont`: the caller passes a
-                    // 4-byte Long, so loading 8 bytes reads adjacent garbage
-                    // (0369/0370 GalleryDisplaySolo overflow at line 174).
-                    PbType::Long
-                        if !self.module.is_32bit()
-                            && Self::is_win64_handle_var_name_strong(&p.name) =>
-                    {
-                        IrType::I64
-                    }
-                    _ => Self::ir_type_for(&p.pb_type),
-                };
+                let byref_ir = self.byref_param_pointee_ir(p);
                 // A widened COM out-pointer parameter must also *record* the
                 // QUAD shape, otherwise `ppvObj = <interface ptr>` still emits
                 // an i32 store into the 8-byte slot and the upper half is lost
@@ -32864,7 +32885,14 @@ impl Compiler {
                             // mantissa bytes as a Single (-3e-13 instead of
                             // 1.333; batch7 0943 collapsed the Graphic control
                             // to 0x0 because every computed size was 0).
-                            let target_ir = Self::ir_type_for(&param.pb_type);
+                            // Use the callee's BYREF pointee width, which may
+                            // be widened (Win64 handle parameters), not the raw
+                            // declared DWORD/LONG width.
+                            let target_ir = if func_info.is_external {
+                                Self::ir_type_for(&param.pb_type)
+                            } else {
+                                self.byref_param_pointee_ir(param)
+                            };
                             let val = if (target_ir.is_int() || target_ir.is_float())
                                 && val.ty != target_ir
                             {

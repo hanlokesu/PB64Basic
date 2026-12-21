@@ -23,6 +23,7 @@
    resolver is declared here because TOOLBAR SET IMAGELIST appears earlier in
    the file than the image-list implementation. */
 static void* pb_il_get(long long h);
+static void* pb_il_any(long long h);
 static long long pb_il_put(void* himl);
 static void* pb_font_slot_get(long long h);
 #include <stdlib.h>
@@ -16050,6 +16051,15 @@ int pb_graphic_color(unsigned long fore, unsigned long back) {
     if (b == -1) g_gr_back = g_gr_ctl_hwnd ? 0xF0F0F0 : 0xFFFFFF;
     else if (b == -2) g_gr_back = 0xFFFFFFFEu;   /* unpainted sentinel */
     else if (b != -3) g_gr_back = back;
+    /* Keep the current control's saved colours in sync.  GRAPHIC ATTACH to a
+       bitmap clears g_gr_ctl_hwnd, and the next re-attach restores c->fore/back;
+       without this update that stale default (0xF0F0F0) overwrote a colour set
+       before the bitmap work (batch26 1100: PowderBlue background came back as
+       dialog grey after the sprite bitmaps were created). */
+    if (g_gr_ctl_hwnd && g_gr_dc && g_gr_dc == g_gr_ctl_dc) {
+        PbGrCtlBuf* c = pb_gr_ctl_find(g_gr_ctl_hwnd);
+        if (c) { c->fore = g_gr_fore; c->back = g_gr_back; c->overlap = g_gr_overlap; }
+    }
     return 1;
 }
 
@@ -16636,6 +16646,10 @@ static void pb_graphic_release_current_dc(void) {
     g_gr_dc_win = 0;
 }
 int pb_graphic_attach(long long h) {
+    if (g_gr_ctl_hwnd && g_gr_dc && g_gr_dc == g_gr_ctl_dc) {
+        PbGrCtlBuf* oldc = pb_gr_ctl_find(g_gr_ctl_hwnd);
+        if (oldc) { oldc->fore = g_gr_fore; oldc->back = g_gr_back; oldc->overlap = g_gr_overlap; }
+    }
     pb_graphic_release_current_dc();
     /* Drop any retained bitmap DC that belongs to a different bitmap before
        the new target takes over. */
@@ -18019,7 +18033,7 @@ long long pb_toolbar_set_imagelist(void* hDlg, long long id, long long hLst,
                                    long long listtype) {
     void* h = pb_pb_hwnd(hDlg, id);
     unsigned int which;
-    void* himl = pb_il_get(hLst);
+    void* himl = pb_il_any(hLst);
     if (!h) return 0;
     if (listtype == 2) {
         which = 1;                  /* HOT */
@@ -20691,6 +20705,16 @@ static void* pb_il_get(long long h) {
     return g_pb_il[h - 1];
 }
 
+/* A control can hand back a raw 64-bit HIMAGELIST through CONTROL SEND
+   (e.g. TB_GETIMAGELIST).  PB stores it in a LONG/DWORD that is widened to
+   i64 by the compiler, so it is neither a slot index nor truncated.  Accept
+   the raw handle as a fallback when it is not one of our slot values. */
+static void* pb_il_any(long long h) {
+    void* p = pb_il_get(h);
+    if (p) return p;
+    return h > 0 ? (void*)(intptr_t)h : 0;
+}
+
 static long long pb_il_put(void* himl) {
     if (!himl) return 0;
     for (int i = 0; i < PB_IL_MAX; i++) {
@@ -20766,7 +20790,7 @@ long long pb_imagelist_new(int width, int height, int depth, int initial, int is
     return slot;
 }
 int pb_imagelist_count(long long h) {
-    void* himl = pb_il_get(h);
+    void* himl = pb_il_any(h);
     return himl ? ImageList_GetImageCount(himl) : 0;
 }
 int pb_imagelist_kill(long long h) {
@@ -24375,14 +24399,13 @@ static int pb_graphic_win_rect(long* x, long* y) {
 int pb_graphic_redraw(void) {
     if (g_gr_ctl_hwnd && g_gr_ctl_dc && g_gr_ctl_bmp) {
         g_gr_bmp = g_gr_ctl_bmp;   /* GRAPHIC SAVE reads g_gr_bmp */
-        /* Blit the off-screen buffer straight onto the control; invalidating
-           it would make the STATIC paint its background over the drawing. */
-        void* dc = GetDC(g_gr_ctl_hwnd);
-        if (dc) {
-            pb_graphic_src_blit(dc, 0, 0, g_gr_ctl_w, g_gr_ctl_h, g_gr_ctl_dc,
-                   0, 0);
-            ReleaseDC(g_gr_ctl_hwnd, dc);
-        }
+        /* Repaint through WM_PAINT (the control's own proc blits the retained
+           buffer).  Direct BitBlt to the child window DC every timer tick made
+           Windows re-hit-test the stationary pointer and synthesize
+           WM_NCHITTEST/WM_SETCURSOR/WM_MOUSEMOVE each frame; 1100 counts
+           WM_SETCURSOR and closed the full-screen screensaver after ~0.5s. */
+        InvalidateRect(g_gr_ctl_hwnd, 0, 0);
+        UpdateWindow(g_gr_ctl_hwnd);
         return 1;
     }
     void* w = pb_graphic_win_target();
