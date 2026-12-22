@@ -16596,6 +16596,7 @@ impl Compiler {
         };
         // true = pointer/address argument, false = integer value.
         let sig_vec: Vec<bool>;
+        let mut typed_params: Option<Vec<(bool, PbType)>> = None;
         let mut ret_ptr = false;
         let slot = if let Some(s) = Self::com_early_slot(&iface, name) {
             sig_vec = match s {
@@ -16616,6 +16617,7 @@ impl Compiler {
                 return Ok(None);
             }
             let mut v = Vec::with_capacity(args.len());
+            let mut tv = Vec::with_capacity(args.len());
             for p in mdecl.params.iter().take(args.len()) {
                 // BYREF (the default) and AS ANY pass an address; BYVAL
                 // scalars/pointers pass the value itself.  A WSTRINGZ / WSTRING
@@ -16623,9 +16625,12 @@ impl Compiler {
                 // `BYREF x AS WSTRINGZ` (LPCWSTR in the IDL) must pass that
                 // pointer value, not the address of the slot holding it.
                 let wide_str = matches!(p.pb_type, PbType::WString | PbType::FixedWString(_, _));
-                v.push((!p.is_byval || p.is_any) && !wide_str);
+                let is_ptr = (!p.is_byval || p.is_any) && !wide_str;
+                v.push(is_ptr);
+                tv.push((is_ptr, p.pb_type.clone()));
             }
             sig_vec = v;
+            typed_params = Some(tv);
             ret_ptr = matches!(
                 mdecl.return_type,
                 Some(PbType::Interface(_))
@@ -16694,7 +16699,7 @@ impl Compiler {
             fb.ptrtoint64(&obj_ptr)
         };
         call_args.push(this_arg);
-        for (a, is_ptr) in args.iter().zip(sig.iter()) {
+        for (idx, (a, is_ptr)) in args.iter().zip(sig.iter()).enumerate() {
             let v = if *is_ptr {
                 match self.compile_lvalue_ptr(fb, a) {
                     Ok((p, _)) => p,
@@ -16707,6 +16712,30 @@ impl Compiler {
                             fb.inttoptr(&iv)
                         }
                     }
+                }
+            } else if let Some(specs) = typed_params.as_ref() {
+                // BYVAL COM parameter: compile it with its declared ABI type.
+                // Passing every argument through to_i64 truncated SINGLE
+                // (0.1 became 0) and built an i64/ptr for 32-bit integers;
+                // x64 expects an f32 in XMM and i686 expects a 4-byte stack
+                // slot.  Older callers only knew address-vs-value, which is
+                // not enough for numeric COM method signatures.
+                let pty = &specs[idx].1;
+                let target_ir = Self::ir_type_for(pty);
+                let src_pb = self.expr_pb_type(a);
+                let raw = self.compile_expr(fb, a)?;
+                if target_ir == IrType::Ptr {
+                    if raw.ty == IrType::Ptr {
+                        raw
+                    } else {
+                        let iv = self.to_i64(fb, &raw);
+                        fb.inttoptr(&iv)
+                    }
+                } else if target_ir.is_float() || raw.ty.is_float() || raw.ty.is_int() {
+                    self.convert_value_from(fb, &raw, &target_ir, pty, src_pb.as_ref())
+                } else {
+                    let iv = self.to_i64(fb, &raw);
+                    fb.inttoptr(&iv)
                 }
             } else {
                 let v = self.compile_expr(fb, a)?;

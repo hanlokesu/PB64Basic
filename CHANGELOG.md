@@ -5,6 +5,18 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.304 (2026-12-23)
+
+Gary Beene corpus batch 27: 50 fresh samples (none used in batches 1-26). Final: 42 identical, 5 environment_diff, 2 semantic_equivalent_no_window, 1 nondeterministic, 0 diff / 0 size_mismatch / 0 no_pair / 0 unexplained.
+
+* **COM BYVAL numeric arguments (1491).** Dynamic COM method calls passed every non-pointer argument through `to_i64`, so a SINGLE parameter arrived as an integer (0.1 became 0) and 32-bit integers were widened to an i64/pointer slot. `pb_com_invoke` now compiles BYVAL parameters with their declared PB type: x64 passes an f32 in XMM, i686 uses the 4-byte stack slot. 1491 Volume Control sets master volume 0.1 and both builds exit with code 10.
+* **Captionless WS_BORDER PIXELS dialogs (1633).** WS_BORDER (0x00800000) overlaps the WS_CAPTION mask (0x00C00000), so frame logic treated a border-only popup as captioned and cut a thin frame out of a 440x35 ruler (client 434x6 instead of 438x33). Caption detection now tests WS_DLGFRAME alone and keeps the historical thin frame only for DLU border dialogs. 1633 On-screen Ruler is 438x33 pixel-identical.
+* **GRAPHIC GET CLIENT on a memory bitmap (1101).** PB/Win reports the client area of the attached window; a standalone memory bitmap has none, so CLIENT is 0x0 while CANVAS still returns the bitmap size. PB64 returned the bitmap size, and `GRAPHIC RENDER` expanded a zero-size rectangle to the whole 48x48 image. A 0x0 render now draws the single 1x1 marker PB/Win paints, and standalone GRAPHIC WINDOWs still round-trip SET CLIENT/GET CLIENT through their buffer.
+* **Initial focus preservation (0570/0571/0579/0580).** A child control that calls SetFocus while it is created (MyLittleGrid) keeps that focus when the dialog is shown instead of being replaced by the first tab stop; the auto-assigned first tab stop is still eligible for tab-page descent.
+* **MLG.DLL samples.** 0570/0571/0579/0580 link MyLittleGrid's MLG.DLL, which is i386-only (PE machine 0x14C). The x64 build cannot load it, so these four are environment_diff by DLL bitness; the same sources built for i686-pc-windows-msvc match PB/Win 10 pixel-for-pixel (0.000%, max channel diff 0).
+* **Batch 27 measurements.** Compile layer: PB64 x64 50/50, PB/Win 10 x64 50/50, PB64 i686 50/50. Run/semantic layer: 42 identical, 5 environment_diff (four MLG.DLL bitness, plus 1096 screen capture copying the live desktop; same-binary self-diff 10.294%/10.273% exceeds the 1.628% cross-build difference), 2 semantic_equivalent_no_window (1105 tray utility, 1491 volume control exit code 10 on both), 1 nondeterministic (1101 clock-seeded Randomize marker layout, self-diff 0.027%). No unexplained item.
+* **Tests and regression.** `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 10/10, fmt/clippy clean. `examples/batch510_test.bas` checks CLIENT=0x0 / CANVAS=4x4 and exits 0. Full `--compile-all`: x64 579/0, i686 579/0; `--all-headless`: 417 compiled / 413 ran ok / 0 failed / 4 no-exe. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.303 (2026-12-22)
 
 Gary Beene corpus batch 26 follow-up: samples 1635 Placement II and 0114 Desktop Shortcut now capture pixel-identical screenshots; batch 26 stands at 46 identical, 2 nondeterministic, 1 environment_diff, 1 semantic_equivalent_no_window, 0 diff, 0 size_mismatch, 0 no_pair, 0 unexplained.

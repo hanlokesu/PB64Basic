@@ -14586,7 +14586,14 @@ int pb_graphic_render_common(char* name, int x1, int y1, int x2, int y2, int wan
             w++;
             h++;
         }
-        if (w <= 0 || h <= 0) {
+        if (w == 0 && h == 0) {
+            /* 1101 renders with a zero-size rectangle because PBWin10's
+               GRAPHIC GET CLIENT on a bitmap returns 0x0.  PBWin then draws
+               a single 1x1 marker pixel; the old fallback expanded this to
+               the full 48x48 bitmap and produced wide trailing bars. */
+            w = 1;
+            h = 1;
+        } else if (w <= 0 || h <= 0) {
             w = sw;
             h = sh;
         } else if (sw > 0 && sh > 0 && w == sw - 1 && h == sh - 1) {
@@ -16021,13 +16028,37 @@ int pb_graphic_get_client(long* w, long* h) {
             return 1;
         }
     }
-    if (!g_gr_bmp) return 0;
-    unsigned char bm[40];
-    for (int i = 0; i < 40; i++) bm[i] = 0;
-    if (!GetObjectA(g_gr_bmp, 40, (void*)bm)) return 0;
-    *w = bm[4] | (bm[5] << 8) | (bm[6] << 16) | (bm[7] << 24);
-    *h = bm[8] | (bm[9] << 8) | (bm[10] << 16) | (bm[11] << 24);
-    return 1;
+    if (g_gr_dc_win) {
+        long rc[4];
+        rc[0] = rc[1] = rc[2] = rc[3] = 0;
+        if (GetClientRect(g_gr_dc_win, (void*)rc)) {
+            *w = rc[2] - rc[0];
+            *h = rc[3] - rc[1];
+            return 1;
+        }
+    }
+    /* A standalone GRAPHIC WINDOW's drawing buffer *is* its client area, and
+       SET CLIENT resizes that buffer.  Report the buffer dimensions as before
+       (batch181_test round-trips SET CLIENT 200,120 through GET CLIENT). */
+    if (g_gr_bmp && pb_gw_index_by_dc(g_gr_dc, g_gr_bmp) >= 0) {
+        unsigned char bm[40];
+        for (int i = 0; i < 40; i++) bm[i] = 0;
+        if (!GetObjectA(g_gr_bmp, 40, (void*)bm)) return 0;
+        *w = bm[4] | (bm[5] << 8) | (bm[6] << 16) | (bm[7] << 24);
+        *h = bm[8] | (bm[9] << 8) | (bm[10] << 16) | (bm[11] << 24);
+        return 1;
+    }
+    /* GRAPHIC GET CLIENT asks for the client area of the attached window.
+       A memory bitmap has no window client: PBWin10 leaves the outputs at
+       0,0 here while GRAPHIC GET CANVAS reports the bitmap dimensions
+       (1101: imgX/imgY must stay 0 so its 48x48 resource images render as
+       the same 1-pixel marker as PBWin10). */
+    if (g_gr_bmp) {
+        *w = 0;
+        *h = 0;
+        return 1;
+    }
+    return 0;
 }
 static int pb_graphic_win_rect(long* x, long* y);   /* batch 181 */
 int pb_graphic_get_loc(long* x, long* y) {
@@ -22280,11 +22311,22 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
            (1554). */
         char cls[32];
         long nstyle = GetWindowLongA(hWnd, -16);
+        /* A captionless PIXELS dialog with only WS_BORDER (1633 Ruler):
+           WS_BORDER (0x00800000) is a subset of the WS_CAPTION mask
+           (0x00C00000), so the old mask test mistook it for a caption and
+           cut the 3px/26px thin frame from a 440x35 popup (client 434x6
+           instead of PBWin's 438x33).  The thin frame stays for captions,
+           DS_MODALFRAME and WS_SYSMENU (0645/1658), and for DLU WS_BORDER
+           dialogs that PBWin draws with that frame. */
+        int thin_frame = (nstyle & 0x00400000L) /* WS_DLGFRAME */
+                         || (nstyle & 0x00000080L) /* DS_MODALFRAME */
+                         || (nstyle & 0x00080000L); /* WS_SYSMENU */
         if (GetClassNameA(hWnd, cls, (int)sizeof(cls)) > 0
             && strcmp(cls, "PBWIN_DLG_CLASS") == 0
             && ((nstyle & 0x00040000L) /* WS_THICKFRAME */
-                || (!(nstyle & 0x00C00000L) /* no WS_CAPTION|WS_DLGFRAME */
-                    && !(nstyle & 0x00000080L) /* no DS_MODALFRAME */)))
+                || (!thin_frame
+                    && (!(nstyle & 0x00800000L) /* no WS_BORDER */
+                        || pb_dlg_info_is_pixels(hWnd)))))
             return DefWindowProcA(hWnd, Msg, wParam, lParam);
         long* r = (long*)lParam;   /* RECT: left, top, right, bottom */
         /* A dialog with a menu bar attached (MENU ATTACH / DIALOG SET MENU)
@@ -22903,9 +22945,14 @@ void* pb_window_new_dlg(const char* title, int x, int y, int w, int h,
        or the 16x39 caption frame.  Keep PBWin's DLU thin-frame quirk for
        captioned dialogs, but ask Windows for the real frame whenever the
        style has no caption at all. */
-    int no_caption = !(dwStyle & 0x00C00000u /* WS_CAPTION|WS_DLGFRAME */)
+    /* WS_BORDER (0x00800000) shares the WS_CAPTION mask (0x00C00000);
+       test WS_DLGFRAME alone so a captionless PIXELS WS_BORDER popup
+       (1633) asks Windows for its real 1px border instead of adding 6x29.
+       DLU WS_BORDER-only keeps the historical thin frame. */
+    int no_caption = !(dwStyle & 0x00400000u /* WS_DLGFRAME */)
                      && !(dwStyle & 0x00000080u /* DS_MODALFRAME */)
-                     && !(dwStyle & 0x00080000u /* WS_SYSMENU */);
+                     && !(dwStyle & 0x00080000u /* WS_SYSMENU */)
+                     && (units || !(dwStyle & 0x00800000u /* WS_BORDER */));
     if ((dwStyle & 0x00040000u /* WS_THICKFRAME */) || no_caption) {
         pb_rect_t rc;
         rc.left = 0; rc.top = 0; rc.right = cw; rc.bottom = ch;
@@ -24108,6 +24155,7 @@ int pb_msgbox_impl(void* text, void* title, unsigned int style) {
     return MessageBoxA(owner, (const char*)text, (const char*)title, style);
 }
 
+static void* g_pb_auto_initial_focus = 0;
 static void pb_dispatch_init(void* hDlg) {
     /* PBWin sends WM_INITDIALOG before the dialog becomes visible.  The
        hand-built dialog loop never did, so samples that draw in their
@@ -24141,6 +24189,7 @@ static void pb_dispatch_init(void* hDlg) {
        not the dialog class, so they have no default focus. */
     {
         void* focus = GetFocus();
+        g_pb_auto_initial_focus = 0;
         if (!focus || (focus != hDlg && GetParent(focus) != hDlg)) {
             /* A CONTROL SET FOCUS issued inside WM_INITDIALOG (0348's third
                ComboBox) must win over the automatic first-tab-stop choice.
@@ -24153,7 +24202,7 @@ static void pb_dispatch_init(void* hDlg) {
                 SetFocus(remembered);
             } else {
                 void* first = GetNextDlgTabItem(hDlg, 0, 0);
-                if (first) SetFocus(first);
+                if (first) { SetFocus(first); g_pb_auto_initial_focus = first; }
             }
         }
     }
@@ -24302,8 +24351,12 @@ int pb_show_modal_to(void* hDlg) {
                 }
             }
             if (target && (!cur || cur == hDlg || !pb_focus_is_explicit(cur))) {
-                SetFocus(target);
-                assigned = 1;
+                /* Preserve focus a custom control set itself during creation;
+                   assigned stays 0 so its text/selection is not reset. */
+                if (!(cur == target && cur != g_pb_auto_initial_focus)) {
+                    SetFocus(target);
+                    assigned = 1;
+                }
             } else if (!target && (!cur || cur == hDlg)) {
                 SetFocus(hDlg);
             }
@@ -25952,8 +26005,10 @@ void pb_dialog_show(void* hDlg, int cmd) {
     if (cmd == 5 && hDlg) {
         void* cur = GetFocus();
         void* target = pb_modal_initial_focus(hDlg);
-        if (target && (!cur || cur == hDlg || !pb_focus_is_explicit(cur)))
-            SetFocus(target);
+        if (target && (!cur || cur == hDlg || !pb_focus_is_explicit(cur))) {
+            if (!(cur == target && cur != g_pb_auto_initial_focus))
+                SetFocus(target);
+        }
         else if (!target && (!cur || cur == hDlg))
             SetFocus(hDlg);
         if (target) pb_lastfocus_set(hDlg, target);
@@ -28609,6 +28664,15 @@ static void* pb_modal_initial_focus(void* hDlg) {
     void* first;
     char cls[64];
     if (cur && cur != hDlg && pb_focus_is_explicit(cur)) return cur;
+    /* A child control may focus itself while initialising (MyLittleGrid calls
+       SetFocus during creation).  PBWin leaves that focus alone when the
+       dialog is shown; do not replace it with the first tab-stop (0570/0580
+       then keep their scrollbars).  Only the auto-assigned first-tab-stop is
+       eligible for the tab-page descent below. */
+    if (cur && cur != hDlg && cur != g_pb_auto_initial_focus &&
+        IsWindow(cur) && GetParent(cur) == hDlg &&
+        IsWindowVisible(cur) && IsWindowEnabled(cur))
+        return cur;
     {
         void* remembered = pb_lastfocus_get(hDlg);
         if (remembered && IsWindow(remembered) && pb_focus_is_explicit(remembered))
