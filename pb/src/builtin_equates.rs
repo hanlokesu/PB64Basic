@@ -775,6 +775,7 @@ pub const PB_BUILTIN_EQUATES: &[(&str, i64)] = &[
     ("%CCS_LEFT", 0x81),
     ("%CCS_RIGHT", 0x83),
     ("%CCS_NOMOVEX", 0x82),
+    ("%SBARS_SIZEGRIP", 0x100),
     ("%SB_SIMPLEID", 0xFF),
     ("%LVS_ICON", 0x0),
     ("%LVS_REPORT", 0x1),

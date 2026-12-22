@@ -16413,10 +16413,25 @@ int pb_graphic_copy(int x1, int y1, int x2, int y2, int x3, int y3) {
 }
 
 /* GRAPHIC LINE/BOX/ELLIPSE ? drawing on attached target (batch 53) */
+/* GDI fills the gaps of dashed/dotted pens with the DC background colour
+   while the background mode is OPAQUE.  The DC starts with white there and
+   only GRAPHIC PRINT previously pushed g_gr_back into SetBkColor, so dashed
+   outlines drawn before the first print (1635's clipped keepout rectangle)
+   had white gaps on a grey control instead of the control background. */
+static void pb_graphic_sync_bk(void) {
+    if (!g_gr_dc) return;
+    if ((int)g_gr_back == -2) {
+        SetBkMode(g_gr_dc, 1); /* TRANSPARENT */
+    } else {
+        SetBkMode(g_gr_dc, 2); /* OPAQUE */
+        SetBkColor(g_gr_dc, (unsigned long)(unsigned int)g_gr_back);
+    }
+}
 int pb_graphic_line(int x1, int y1, int x2, int y2, int color) {
     if (!g_gr_dc) return 0;
     if (color < 0) color = (int)g_gr_fore;   /* colour omitted */
     pb_gw_touch();
+    pb_graphic_sync_bk();
     void* pen = CreatePen(g_gr_style, g_gr_width, (unsigned long)(unsigned int)color);
     void* old = SelectObject(g_gr_dc, pen);
     MoveToEx(g_gr_dc, x1, y1, 0);
@@ -16451,6 +16466,7 @@ int pb_graphic_line_full(int x1, int y1, int x2, int y2, int color, int flags) {
 int pb_graphic_box(int x1, int y1, int x2, int y2, int color, int fillcolor, int fillstyle, int corner) {
     if (!g_gr_dc) return 0;
     pb_gw_touch();
+    pb_graphic_sync_bk();
     if (g_gr_overlap) { x2 += 1; y2 += 1; }
     void* pen = CreatePen(g_gr_style, g_gr_width, (unsigned long)(unsigned int)color);
     void* oldp = SelectObject(g_gr_dc, pen);
@@ -16494,6 +16510,7 @@ int pb_graphic_ellipse(int x1, int y1, int x2, int y2, int color, int fillcolor,
     (void)corner;
     if (!g_gr_dc) return 0;
     pb_gw_touch();
+    pb_graphic_sync_bk();
     if (g_gr_overlap) { x2 += 1; y2 += 1; }
     void* pen = CreatePen(g_gr_style, g_gr_width, (unsigned long)(unsigned int)color);
     void* oldp = SelectObject(g_gr_dc, pen);
@@ -17669,6 +17686,10 @@ __declspec(dllimport) unsigned long __stdcall DispatchMessageA(const void* lpMsg
 __declspec(dllimport) int __stdcall DestroyWindow(void* hWnd);
 __declspec(dllimport) void __stdcall PostQuitMessage(int nExitCode);
 __declspec(dllimport) int __stdcall IsDialogMessageA(void* hDlg, const void* lpMsg);
+typedef uintptr_t (__stdcall *pb_err_dlgproc_t)(void*, unsigned int, pb_wparam_t, pb_lparam_t);
+__declspec(dllimport) int __stdcall DialogBoxIndirectParamA(void* hInstance, const void* lpTemplate, void* hWndParent, pb_err_dlgproc_t lpDialogFunc, pb_lparam_t dwInitParam);
+__declspec(dllimport) int __stdcall EndDialog(void* hDlg, int nResult);
+__declspec(dllimport) void* __stdcall LoadIconA(void* hInstance, const char* lpIconName);
 
 #define PBM_SETPOS   0x0402
 #define PBM_SETRANGE32 0x0406
@@ -17948,7 +17969,11 @@ long long pb_toolbar_add_separator(void* hDlg, long long id, long long size,
     if (!h) return 0;
     pb_toolbar_init(h);
     memset(&tb, 0, sizeof(tb));
-    tb.iBitmap   = (int)size;
+    /* PBWin's Toolbar Add Separator width is exclusive of the one-pixel
+       separator divider: a width of 20 renders 19 px of gap (measured on
+       1635 Placement II), while comctl32's iBitmap adds the divider on top.
+       Subtract the divider so the toolbar layout matches PBWin pixel-for-pixel. */
+    tb.iBitmap   = (int)(size > 0 ? size - 1 : size);
     tb.idCommand = (int)cmd;
     tb.fsStyle   = (unsigned char)PB_TBSTYLE_SEP;
     tb.fsState   = (unsigned char)PB_TBSTATE_ENABLED;
@@ -20057,6 +20082,142 @@ static unsigned short pb_com_vt_for(int tc) {
     }
 }
 
+/* PBWin's untrapped-error dialog: #32770 modal dialog with a white message
+   area and the standard gray button band.  The geometry, control styles and
+   Segoe UI -11 font match the PBWin10 Error #99 dialog pixel for pixel. */
+#pragma pack(push, 1)
+typedef struct {
+    DWORD style;
+    DWORD exstyle;
+    unsigned short cdit;
+    short x, y, cx, cy;
+    unsigned short menu;
+    unsigned short cls;
+    unsigned short title[6];
+    unsigned short pts;
+    unsigned short face[9];
+} PB_ERR_DLGTEMPLATE;
+#pragma pack(pop)
+
+static void* g_err_white_brush = NULL;
+static void* g_err_gray_brush = NULL;
+static void* g_err_font = NULL;
+static int g_err_code = 99;
+static char g_err_name[64] = "Object error";
+
+static void pb_err_wcopy(unsigned short* dst, const char* src, int n) {
+    int i = 0;
+    for (; i < n - 1 && src[i]; i++) dst[i] = (unsigned short)(unsigned char)src[i];
+    dst[i] = 0;
+}
+
+static uintptr_t __stdcall pb_err_dlg_proc(void* hDlg, unsigned int msg,
+                                           pb_wparam_t wParam, pb_lparam_t lParam) {
+    (void)lParam;
+    switch (msg) {
+        case 0x0110: { /* WM_INITDIALOG */
+            pb_rect_t wr, cr;
+            int delta_w, delta_h;
+            void* hi = GetModuleHandleA(0);
+            void* ok;
+            void* ca;
+            void* ic;
+            void* tx;
+            char body[512];
+            GetWindowRect(hDlg, &wr);
+            GetClientRect(hDlg, &cr);
+            delta_w = (wr.right - wr.left) - cr.right;
+            delta_h = (wr.bottom - wr.top) - cr.bottom;
+            SetWindowPos(hDlg, 0, 0, 0, 329 + delta_w, 140 + delta_h,
+                         0x0002u | 0x0004u | 0x0010u); /* NOMOVE|NOZORDER|NOACTIVATE */
+            g_err_font = CreateFontA(-11, 0, 0, 0, 400, 0, 0, 0,
+                                     1 /* DEFAULT_CHARSET */, 0, 0, 0, 0, "Segoe UI");
+            ok = CreateWindowExA(4, "Button", "OK", 0x50030001u,
+                                 155, 107, 75, 23, hDlg, (void*)(uintptr_t)1, hi, 0);
+            ca = CreateWindowExA(4, "Button", "Cancel", 0x50010000u,
+                                 239, 107, 75, 23, hDlg, (void*)(uintptr_t)2, hi, 0);
+            ic = CreateWindowExA(4, "Static", "", 0x50020003u,
+                                 21, 23, 32, 32, hDlg, (void*)(uintptr_t)20, hi, 0);
+            snprintf(body, sizeof(body),
+                     "Untrapped Error #%d (%s)\r\nhas occurred following execution of %s  \r\n\r\nPress OK to continue, Cancel to terminate",
+                     g_err_code, g_err_name, pb_debug_current_func);
+            tx = CreateWindowExA(4, "Static", body, 0x50022080u,
+                                 62, 23, 237, 54, hDlg, (void*)(uintptr_t)65535, hi, 0);
+            if (g_err_font) {
+                SendMessageA(ok, 0x0030, (pb_wparam_t)(uintptr_t)g_err_font, 1);
+                SendMessageA(ca, 0x0030, (pb_wparam_t)(uintptr_t)g_err_font, 1);
+                SendMessageA(tx, 0x0030, (pb_wparam_t)(uintptr_t)g_err_font, 1);
+            }
+            SendMessageA(ic, 0x0170,
+                         (pb_wparam_t)(uintptr_t)LoadIconA(0, (const char*)(uintptr_t)32515), 0);
+            return 1;
+        }
+        case 0x0136: /* WM_CTLCOLORDLG */
+            return (uintptr_t)g_err_white_brush;
+        case 0x0138: { /* WM_CTLCOLORSTATIC */
+            void* dc = (void*)(uintptr_t)wParam;
+            SetBkColor(dc, 0x00FFFFFFu);
+            SetTextColor(dc, 0);
+            return (uintptr_t)g_err_white_brush;
+        }
+        case 0x0014: { /* WM_ERASEBKGND */
+            pb_rect_t rc;
+            pb_rect_t band;
+            void* dc = (void*)(uintptr_t)wParam;
+            GetClientRect(hDlg, &rc);
+            if (g_err_white_brush) FillRect(dc, &rc, g_err_white_brush);
+            band.left = 0; band.top = 98; band.right = 329; band.bottom = 140;
+            if (g_err_gray_brush) FillRect(dc, &band, g_err_gray_brush);
+            return 1;
+        }
+        case 0x0111: { /* WM_COMMAND */
+            unsigned int id = (unsigned int)(wParam & 0xFFFFu);
+            if (id == 1 || id == 2) {
+                EndDialog(hDlg, (int)id);
+                return 1;
+            }
+            break;
+        }
+        case 0x0010: /* WM_CLOSE */
+            EndDialog(hDlg, 2);
+            return 1;
+        default:
+            break;
+    }
+    return 0;
+}
+
+static int pb_untrapped_error_dialog(int code, const char* name) {
+    PB_ERR_DLGTEMPLATE d;
+    int result;
+    memset(&d, 0, sizeof(d));
+    d.style = 0x94c801c5u;
+    d.exstyle = 0x00010101u;
+    d.cdit = 0;
+    d.cx = 60;
+    d.cy = 12;
+    pb_err_wcopy(d.title, "Error", 6);
+    d.pts = 8;
+    pb_err_wcopy(d.face, "Segoe UI", 9);
+    g_err_code = code;
+    if (name && name[0]) {
+        int i = 0;
+        for (; i < 63 && name[i]; i++) g_err_name[i] = name[i];
+        g_err_name[i] = 0;
+    } else {
+        strcpy(g_err_name, "Object error");
+    }
+    g_err_white_brush = CreateSolidBrush(0x00FFFFFFu);
+    g_err_gray_brush = CreateSolidBrush(0x00F0F0F0u);
+    g_err_font = NULL;
+    result = DialogBoxIndirectParamA(GetModuleHandleA(0), (const void*)&d, 0,
+                                     pb_err_dlg_proc, 0);
+    if (g_err_font) { DeleteObject(g_err_font); g_err_font = NULL; }
+    if (g_err_white_brush) { DeleteObject(g_err_white_brush); g_err_white_brush = NULL; }
+    if (g_err_gray_brush) { DeleteObject(g_err_gray_brush); g_err_gray_brush = NULL; }
+    return result;
+}
+
 /* Convert the result VARIANT into the PB-typed result slot. */
 static void pb_com_coerce_result(PB_VARIANT* v, int rtype, void* slot) {
     switch (rtype) {
@@ -20231,6 +20392,16 @@ static int pb_com_disp_param_count(void* disp, long dispid) {
     return result;
 }
 
+static void pb_com_clear_result(int rtype, void* slot) {
+    PB_VARIANT empty;
+    long saved;
+    if (!slot) return;
+    memset(&empty, 0, sizeof(empty));
+    saved = pb_com_hresult;
+    pb_com_coerce_result(&empty, rtype, slot);
+    pb_com_hresult = saved;
+}
+
 long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptypes,
                    int nargs, void* presult, int rtype, int wflags) {
     PB_IDISPATCH* d = (PB_IDISPATCH*)disp;
@@ -20249,21 +20420,27 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
         int handled = pb_powertime_invoke((PB_POWERTIME*)d, mname, pargs, ptypes,
                                           nargs, presult, rtype, wflags);
         pb_com_hresult = handled ? 0 : (long)0x80020003L; /* DISP_E_MEMBERNOTFOUND */
+        if (!handled) pb_com_clear_result(rtype, presult);
         return pb_com_hresult;
     }
     if (d && ((PB_POWERCOLLECTION*)d)->magic == PB_PC_MAGIC) {
         int handled = pb_powercollection_invoke((PB_POWERCOLLECTION*)d, mname, pargs,
                                                 ptypes, nargs, presult, rtype);
         pb_com_hresult = handled ? 0 : (long)0x80020003L;
+        if (!handled) pb_com_clear_result(rtype, presult);
         return pb_com_hresult;
     }
     if (!d) {
+        pb_com_clear_result(rtype, presult);
+        if (pb_untrapped_error_dialog(99, "Object error") != 1) ExitProcess(255);
         pb_com_hresult = (long)0x80004003L; /* E_POINTER */
         return pb_com_hresult;
     }
     /* Defensive: a PB class/object pointer without a COM vtable must return
        E_POINTER instead of dereferencing a NULL lpVtbl. */
     if (!d->lpVtbl) {
+        pb_com_clear_result(rtype, presult);
+        if (pb_untrapped_error_dialog(99, "Object error") != 1) ExitProcess(255);
         pb_com_hresult = (long)0x80004003L; /* E_POINTER */
         return pb_com_hresult;
     }
@@ -20279,6 +20456,7 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
         hr = d->lpVtbl->GetIDsOfNames(d, &PB_IID_NULL, &pname, 1,
                                       0x400 /*LOCALE_USER_DEFAULT*/, &dispid);
         if (hr != 0) {
+            pb_com_clear_result(rtype, presult);
             pb_com_hresult = hr;
             return hr;
         }
@@ -20293,6 +20471,7 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
     if (call_nargs > 0) {
         vargs = (PB_VARIANT*)calloc((size_t)call_nargs, sizeof(PB_VARIANT));
         if (!vargs) {
+            pb_com_clear_result(rtype, presult);
             pb_com_hresult = (long)0x8007000EL; /* E_OUTOFMEMORY */
             return pb_com_hresult;
         }
@@ -20375,6 +20554,8 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
     pb_com_hresult = hr;
     if (hr == 0 && presult) {
         pb_com_coerce_result(&vresult, rtype, presult);
+    } else if (presult) {
+        pb_com_clear_result(rtype, presult);
     }
     if (vowned) {
         for (i = 0; i < call_nargs; i++) {

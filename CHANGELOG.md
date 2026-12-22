@@ -5,6 +5,15 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.303 (2026-12-22)
+
+Gary Beene corpus batch 26 follow-up: samples 1635 Placement II and 0114 Desktop Shortcut now capture pixel-identical screenshots; batch 26 stands at 46 identical, 2 nondeterministic, 1 environment_diff, 1 semantic_equivalent_no_window, 0 diff, 0 size_mismatch, 0 no_pair, 0 unexplained.
+
+* **Status bar, toolbar and dashed GRAPHIC outlines (1635).** `%SBARS_SIZEGRIP` (`&H0100`) is now a built-in equate so the status bar requests the resize grip. `TOOLBAR ADD SEPARATOR` subtracts the one-pixel divider from `iBitmap`, matching PB/Win's 19 px gap for width 20. `GRAPHIC LINE`/`BOX`/`ELLIPSE` synchronize the DC background mode and colour from `GRAPHIC COLOR` before drawing, so dashed keepout boxes fill their gaps with the control background instead of white. 1635 is pixel-identical (0.000%, max channel diff 0).
+* **COM failure handling and Untrapped Error #99 (0114).** When dynamic COM invocation fails or returns a null interface, the runtime clears the destination result slot instead of leaving stale data, so a later member call no longer dereferences a bogus pointer. A null interface invocation raises a PB/Win-style modal `Error` dialog (`#32770`, 329x140 client) reporting `Untrapped Error #99 (Object error)` with OK/Cancel; OK returns to the caller, Cancel or close exits 255. 0114 is pixel-identical (0.000%, max channel diff 0).
+* **Batch 26 measurements.** Compile layer: PB64 x64 50/50, PB/Win 10 x64 50/50, PB64 i686 50/50. Run/semantic layer: 46 identical, 2 nondeterministic (0391 listbox self-diff 18.952%/37.886%, cross 37.881%; 1100 screensaver self-diff 9.472%/9.447%, cross 9.440%), 1 environment_diff (1649 extra hidden MSCTFIME UI window; 404 vs 405 found this run), 1 semantic_equivalent_no_window (1613 tray utility hidden dialog), 0 diff/size_mismatch/no_pair/unexplained. 1653 matched pixel-for-pixel on the full run.
+* **Tests and regression.** `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 10/10, fmt/clippy clean. `examples/batch509_test.bas` checks `%SBARS_SIZEGRIP` and exits 0. Full `--compile-all`: x64 578/0, i686 578/0; `--all-headless`: 416 compiled / 412 ran ok / 0 failed / 4 no-exe. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.302 (2026-12-21)
 
 Gary Beene corpus batch 26 finalization: all 50 outcomes are reviewed and accounted for - 43 pixel-identical screenshots, 1 near, 2 nondeterministic, 3 environment_diff and 1 windowless semantic equivalent; 0 diff, 0 size_mismatch, 0 no_pair, 0 unexplained.
