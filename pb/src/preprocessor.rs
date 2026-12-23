@@ -1026,6 +1026,16 @@ impl Preprocessor {
                 continue;
             }
 
+            // #PBFORMS ... — PBForms code-generator bookkeeping lines
+            // (#PBForms BEGIN DIALOG ..., #PBForms END DIALOG, #PBForms BEGIN
+            // CLEANUP ...).  PBWin10 recognises them and emits no code; the
+            // PBForms add-in reads them back from the source.  Swallow the
+            // whole line so generated forms code compiles unchanged.
+            if upper_full.starts_with("#PBFORMS") {
+                i += 1;
+                continue;
+            }
+
             // DEBUG
             // #RESOURCE STRING, ResID, "text" [, LangID] — string-table entry.
             // ResID must be numeric; text is 1..127 chars, no embedded nul.

@@ -3662,6 +3662,8 @@ impl Compiler {
         self.module
             .declare_function("pb_exe_name", &IrType::Ptr, &[], false);
         self.module
+            .declare_function("pb_exe_namex", &IrType::Ptr, &[], false);
+        self.module
             .declare_function("srand", &IrType::Void, &[IrType::I32], false);
         self.module
             .declare_function("rand", &IrType::I32, &[], false);
@@ -9572,6 +9574,57 @@ impl Compiler {
                 },
             );
         }
+        // PBWin's compiler-built-in.inc defines the `DispParams` UDT used by
+        // IDispatch::Invoke (batch28 0015/0022 VideoCapX):
+        //   TYPE DispParams
+        //     VariantArgs AS VARIANT
+        //     NamedDispID AS VARIANT
+        //     CountArgs   AS DWORD
+        //     CountNamed  AS DWORD
+        //   END TYPE
+        if !self.type_layouts.contains_key("DISPPARAMS") {
+            let variant_ir = Self::ir_type_for(&PbType::Variant); // [24 x i8]
+            let ir_fields = vec![
+                variant_ir.clone(),
+                variant_ir.clone(),
+                IrType::I32,
+                IrType::I32,
+            ];
+            self.module
+                .define_packed_struct_type("DISPPARAMS", &ir_fields);
+            let mut fields = Vec::new();
+            let mut field_map = HashMap::new();
+            let specs: [(&str, PbType, IrType, u32); 4] = [
+                ("VariantArgs", PbType::Variant, variant_ir.clone(), 0),
+                ("NamedDispID", PbType::Variant, variant_ir, 24),
+                ("CountArgs", PbType::Dword, IrType::I32, 48),
+                ("CountNamed", PbType::Dword, IrType::I32, 52),
+            ];
+            for (name, pb_type, ir_type, offset) in specs {
+                let idx = fields.len();
+                field_map.insert(normalize_name(name), idx);
+                fields.push(FieldInfo {
+                    name: name.to_string(),
+                    pb_type,
+                    ir_type,
+                    dims: Vec::new(),
+                    gep_idx: idx,
+                    offset,
+                    bit: None,
+                });
+            }
+            self.type_layouts.insert(
+                "DISPPARAMS".to_string(),
+                TypeLayout {
+                    ir_name: "DISPPARAMS".to_string(),
+                    fields,
+                    field_map,
+                    is_union: false,
+                    size: 56,
+                    align: 4,
+                },
+            );
+        }
         // Bit-field layout errors (Error 534) collected during register_type.
         if !self.fatal_errors.is_empty() {
             return Err(PbError::generic(self.fatal_errors.join("\n")));
@@ -11861,6 +11914,8 @@ impl Compiler {
                 {
                     ret_type = IrType::I64;
                 }
+                self.function_return_pb_types
+                    .insert(name.clone(), ds.return_type.clone());
                 self.functions.insert(
                     name,
                     FuncInfo {
@@ -11985,6 +12040,8 @@ impl Compiler {
             {
                 ret_type = IrType::I64;
             }
+            self.function_return_pb_types
+                .insert(name.clone(), ds.return_type.clone());
             self.external_decls.insert(
                 ir_name.clone(),
                 ExternalDecl {
@@ -13690,14 +13747,20 @@ impl Compiler {
         }
     }
 
-    /// True when a procedure body contains a PB label immediately followed
-    /// by an ASM statement.  Such a label is folded into the inline-asm
-    /// block, so the procedure must stay out of line (see set_noinline).
+    /// True when a procedure body contains a PB label immediately before or
+    /// after an ASM statement.  Such a label can be folded into the inline-asm
+    /// block (a trailing label is pulled in when an asm line branches to it,
+    /// e.g. `! jz bail` ... `bail:`), so the procedure must stay out of line
+    /// (see set_noinline): otherwise the optimizer copies the asm text into
+    /// the caller and the assembler reports the label as already defined.
     fn has_asm_label(stmts: &[Statement]) -> bool {
         for i in 0..stmts.len() {
             match &stmts[i] {
                 Statement::Label(_) => {
-                    if i + 1 < stmts.len() && matches!(stmts[i + 1], Statement::Asm(_)) {
+                    let after_asm = i > 0 && matches!(stmts[i - 1], Statement::Asm(_));
+                    let before_asm =
+                        i + 1 < stmts.len() && matches!(stmts[i + 1], Statement::Asm(_));
+                    if after_asm || before_asm {
                         return true;
                     }
                 }
@@ -14739,21 +14802,34 @@ impl Compiler {
                 // being folded into a single invalid instruction.
                 for sub in line.split('\n') {
                     let toks = split_asm_tokens(sub);
+                    let comma_pos = toks.iter().position(|t| t == ",");
+                    // `mov dword ptr $m, ebx` after `mov ebx, <pointer>`: the
+                    // destination is a 32-bit slot, so the source must stay the
+                    // 32-bit register name.  Rewriting it to RBX yields the
+                    // invalid `mov dword ptr [rsp+N], rbx`.
+                    let narrow_dest = comma_pos.is_some_and(|c| {
+                        toks[..c]
+                            .iter()
+                            .any(|t| matches!(t.as_str(), "dword" | "word" | "byte"))
+                    });
                     let mut out: Vec<String> = Vec::with_capacity(toks.len());
-                    for tok in toks {
+                    for (ti, tok) in toks.iter().enumerate() {
+                        let is_narrow_src = narrow_dest && comma_pos.is_some_and(|c| ti > c);
                         if tok.starts_with('[') && tok.ends_with(']') && tok.len() >= 2 {
                             out.push(format!(
                                 "[{}]",
                                 x64_rewrite_addr_expr(&tok[1..tok.len() - 1])
                             ));
-                        } else if x64_pointer_regs.contains(&tok.to_ascii_lowercase()) {
-                            if let Some(alias) = x64_gpr_alias(&tok) {
+                        } else if x64_pointer_regs.contains(&tok.to_ascii_lowercase())
+                            && !is_narrow_src
+                        {
+                            if let Some(alias) = x64_gpr_alias(tok) {
                                 out.push(alias.to_string());
                             } else {
-                                out.push(tok);
+                                out.push(tok.clone());
                             }
                         } else {
-                            out.push(tok);
+                            out.push(tok.clone());
                         }
                     }
                     rebuilt.push(out.join(" "));
@@ -15207,6 +15283,33 @@ impl Compiler {
                         return Ok(());
                     }
                 }
+            }
+        }
+        // Same VT_EMPTY write for Variant *array elements* (`vPrm(3) = EMPTY`,
+        // batch28 0015/0022 VideoCapX): resolve the element slot with
+        // compile_lvalue_ptr, then clear vt and the union like `v = EMPTY`.
+        if matches!(assign.value, Expr::Empty) {
+            let is_variant_elem = match &assign.target {
+                Expr::ArrayAccess(arr_name, idxs) | Expr::FunctionCall(arr_name, idxs)
+                    if !idxs.is_empty() =>
+                {
+                    let an = normalize_name(arr_name);
+                    match self.symbols.lookup_array(&an) {
+                        Some(info) => matches!(info.pb_type, PbType::Variant),
+                        None => {
+                            matches!(self.expr_pb_type(&assign.target), Some(PbType::Variant))
+                        }
+                    }
+                }
+                _ => false,
+            };
+            if is_variant_elem {
+                let (ptr, _) = self.compile_lvalue_ptr(fb, &assign.target)?;
+                let vt_ptr = fb.gep_byte(&ptr, &fb.const_i32(0));
+                fb.store(&fb.const_i16(0), &vt_ptr);
+                let u_ptr = fb.gep_byte(&ptr, &fb.const_i32(8));
+                fb.store(&fb.const_i64(0), &u_ptr);
+                return Ok(());
             }
         }
         // PBWin `v = ERROR n` (batch 491): build the VT_ERROR Variant the
@@ -23238,6 +23341,20 @@ impl Compiler {
                         fb.const_i64(-1)
                     };
                     let var_expr = &call.args[call.args.len() - 1];
+                    // PBWin allows `PUT #f [, pos], Abs strExpr` — ABS of a string
+                    // yields the string unchanged (batch28 0113: `Put #1, ,Abs CurData$`).
+                    // Route it through the same string path as `PUT #f, pos, strvar`.
+                    if call.name == "PUT" {
+                        if let Expr::FunctionCall(fname, fargs) = var_expr {
+                            if fname.eq_ignore_ascii_case("ABS") && fargs.len() == 1 {
+                                let sv = self.compile_expr(fb, var_expr)?;
+                                if matches!(sv.ty, IrType::Ptr) {
+                                    fb.call_void("pb_put_str", &[filenum, pos_val, sv]);
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
                     let (ptr, _ir_ty, pb_type) = match self.lvalue_ptr(fb, var_expr) {
                         Some(lv) => lv,
                         None => {
@@ -33066,7 +33183,11 @@ impl Compiler {
         let var_ptr_name = self.ensure_variable_ptr(fb, &var_name, &for_stmt.var)?;
         let var_info = self.symbols.lookup(&var_name).cloned().unwrap();
         let (var_ir, var_pb) = self.effective_var_type(&var_name, &var_info.pb_type);
-        let wide = var_ir == IrType::I64;
+        // batch28 0802: a pointer loop variable (`p AS LONG PTR` /
+        // `FOR p = p TO p + n STEP 4`) must run the whole counter at 64-bit
+        // pointer width; the old 32-bit path truncated the bound to i32 and
+        // emitted an invalid `icmp sle ptr %r, i32 %r`.
+        let wide = var_ir == IrType::I64 || var_ir == IrType::Ptr;
 
         // Compute and store start using the loop variable's effective type.
         // Pointer-promoted LONG locals (batch24 1287: p = STRPTR(s)) must
@@ -33081,6 +33202,8 @@ impl Compiler {
         let start_conv = if wide {
             if start.ty.is_float() {
                 fb.fptosi_round(&start, &IrType::I64)
+            } else if start.ty == IrType::Ptr {
+                fb.ptrtoint64(&start)
             } else {
                 self.to_i64(fb, &start)
             }
@@ -33097,6 +33220,8 @@ impl Compiler {
         let end_conv = if wide {
             if end_val.ty.is_float() {
                 fb.fptosi_round(&end_val, &IrType::I64)
+            } else if end_val.ty == IrType::Ptr {
+                fb.ptrtoint64(&end_val)
             } else {
                 self.to_i64(fb, &end_val)
             }
@@ -33111,6 +33236,8 @@ impl Compiler {
             if wide {
                 if s.ty.is_float() {
                     fb.fptosi_round(&s, &IrType::I64)
+                } else if s.ty == IrType::Ptr {
+                    fb.ptrtoint64(&s)
                 } else {
                     self.to_i64(fb, &s)
                 }
@@ -33143,7 +33270,11 @@ impl Compiler {
         fb.label(&cond_label);
         let cur_val = self.compile_expr(fb, &Expr::Variable(for_stmt.var.clone()))?;
         let cur = if wide {
-            self.to_i64(fb, &cur_val)
+            if cur_val.ty == IrType::Ptr {
+                fb.ptrtoint64(&cur_val)
+            } else {
+                self.to_i64(fb, &cur_val)
+            }
         } else {
             self.to_i32(fb, &cur_val)
         };
@@ -33183,7 +33314,11 @@ impl Compiler {
         fb.label(&incr_label);
         let cur2_val = self.compile_expr(fb, &Expr::Variable(for_stmt.var.clone()))?;
         let cur2 = if wide {
-            self.to_i64(fb, &cur2_val)
+            if cur2_val.ty == IrType::Ptr {
+                fb.ptrtoint64(&cur2_val)
+            } else {
+                self.to_i64(fb, &cur2_val)
+            }
         } else {
             self.to_i32(fb, &cur2_val)
         };
@@ -33226,17 +33361,22 @@ impl Compiler {
             // collection protocol is a local CLASS extension, not measurable
             // against PBWin.)
             let iface = class.to_uppercase();
-            class = self
+            match self
                 .interface_impls
                 .get(&iface)
                 .and_then(|v| v.first())
                 .cloned()
-                .ok_or_else(|| {
-                    PbError::runtime(format!(
-                        "FOR EACH IN: no CLASS implements interface `{}`",
-                        iface
-                    ))
-                })?;
+            {
+                Some(c) => class = c,
+                None => {
+                    // batch 511 (0291 Simple Collection Example): no local CLASS
+                    // implements this interface — it is a built-in/external
+                    // automation collection (`Local Collect As IPowerCollection`).
+                    // Count/Item go through the same late-bound invoke used for
+                    // `Collect.Add "one", 5`.
+                    return self.compile_for_each_late_com(fb, fe, &var_ptr_name, &var_pb);
+                }
+            }
         }
 
         // COUNT — go through the dotted-call machinery so both a METHOD and a
@@ -33323,6 +33463,114 @@ impl Compiler {
         let var_ptr = Val::new(var_ptr_name.clone(), IrType::Ptr);
         let converted = self.convert_value(fb, &item_val, &var_ir, &var_pb);
         fb.store(&converted, &var_ptr);
+
+        self.loop_stack.push(LoopInfo {
+            continue_label: incr_label.clone(),
+            exit_label: exit_label.clone(),
+            is_for: true,
+        });
+        self.compile_body(fb, &fe.body)?;
+        self.loop_stack.pop();
+        if !fb.is_terminated() {
+            fb.br(&incr_label);
+        }
+
+        fb.label(&incr_label);
+        let idx2 = fb.load(&IrType::I32, &idx_ptr);
+        let nxt = fb.add(&idx2, &fb.const_i32(1));
+        fb.store(&nxt, &idx_ptr);
+        fb.br(&cond_label);
+
+        fb.label(&exit_label);
+        Ok(())
+    }
+
+    /// FOR EACH over an interface-typed automation collection with no local
+    /// CLASS implementer (batch 511, 0291 Simple Collection Example):
+    /// `Local Collect As IPowerCollection` holds the built-in PowerCollection
+    /// object.  Count and Item are called late-bound (name invoke, the same
+    /// path `Collect.Add "one", 5` takes); for the built-in PowerCollection,
+    /// Item(Index, Key, Value) reports the element through its VARIANT
+    /// out-parameter, so the loop variable receives that variant.
+    fn compile_for_each_late_com(
+        &mut self,
+        fb: &mut FunctionBuilder,
+        fe: &ForEachStmt,
+        var_ptr_name: &str,
+        var_pb: &PbType,
+    ) -> PbResult<()> {
+        let count_val = self.compile_com_late_call(fb, &fe.collection, "Count", &[])?;
+        let count_i32 = self.to_i32(fb, &count_val);
+
+        let idx_ptr = fb.alloca(&IrType::I32);
+        fb.store(&fb.const_i32(1), &idx_ptr);
+        let cnt_ptr = fb.alloca(&IrType::I32);
+        fb.store(&count_i32, &cnt_ptr);
+
+        let cond_label = fb.next_label("fe.cond");
+        let body_label = fb.next_label("fe.body");
+        let incr_label = fb.next_label("fe.incr");
+        let exit_label = fb.next_label("fe.exit");
+        fb.br(&cond_label);
+
+        fb.label(&cond_label);
+        let idx0 = fb.load(&IrType::I32, &idx_ptr);
+        let cnt = fb.load(&IrType::I32, &cnt_ptr);
+        let more = fb.icmp("sle", &idx0, &cnt);
+        fb.condbr(&more, &body_label, &exit_label);
+
+        fb.label(&body_label);
+        // Item(idx, KeyOut, ValueOut) — the index and out-pointers are runtime
+        // slots, not source Exprs, so the DISPPARAMS-shaped argument arrays are
+        // built here directly (compile_com_late_invoke_typed only takes Exprs).
+        let disp = self.compile_expr(fb, &fe.collection)?;
+        let idx = fb.load(&IrType::I32, &idx_ptr);
+        let arr_ty = IrType::Array(3, Box::new(IrType::Ptr));
+        let ty_ty = IrType::Array(3, Box::new(IrType::I32));
+        let arr_slot = fb.alloca(&arr_ty);
+        let ty_slot = fb.alloca(&ty_ty);
+        let idx_slot = fb.alloca(&IrType::I32);
+        fb.store(&idx, &idx_slot);
+        let key_slot = fb.alloca(&IrType::Ptr);
+        fb.store(&fb.const_null_ptr(), &key_slot);
+        let variant_ir = Self::ir_type_for(&PbType::Variant);
+        let var_ir = Self::ir_type_for(var_pb);
+        let var_ptr = Val::new(var_ptr_name.to_string(), IrType::Ptr);
+        let out_slot = if matches!(var_pb, PbType::Variant) {
+            var_ptr.clone()
+        } else {
+            fb.alloca(&variant_ir)
+        };
+        let slots: [(Val, i32); 3] = [(idx_slot, 0), (key_slot, 12), (out_slot.clone(), 10)];
+        for (i, (slot, tcode)) in slots.iter().enumerate() {
+            let ci = fb.const_i32(i as i32);
+            let p_slot = fb.gep_array(&arr_ty, &arr_slot, &ci);
+            fb.store(slot, &p_slot);
+            let t_slot = fb.gep_array(&ty_ty, &ty_slot, &ci);
+            fb.store(&fb.const_i32(*tcode), &t_slot);
+        }
+        let (mname, _) = self.module.add_string_constant("Item");
+        let result_ir = IrType::I32;
+        let result = fb.alloca(&result_ir);
+        fb.call(
+            &IrType::I32,
+            "pb_com_invoke",
+            &[
+                disp,
+                Val::new(mname, IrType::Ptr),
+                arr_slot,
+                ty_slot,
+                fb.const_i32(3),
+                result.clone(),
+                fb.const_i32(0),
+                fb.const_i32(1),
+            ],
+        );
+        if !matches!(var_pb, PbType::Variant) {
+            let raw = fb.load(&variant_ir, &out_slot);
+            let converted = self.convert_value(fb, &raw, &var_ir, var_pb);
+            fb.store(&converted, &var_ptr);
+        }
 
         self.loop_stack.push(LoopInfo {
             continue_label: incr_label.clone(),
@@ -37160,6 +37408,11 @@ impl Compiler {
                     if bn == "EXE" && (mn == "NAME" || mn == "FULL") {
                         return Ok(fb.call(&IrType::Ptr, "pb_exe_name", &[]));
                     }
+                    if bn == "EXE" && mn == "NAMEX" {
+                        // EXE.NAMEX$ = executable filename without extension
+                        // (batch28 0159: GetModuleHandle(EXE.Namex$)).
+                        return Ok(fb.call(&IrType::Ptr, "pb_exe_namex", &[]));
+                    }
                 }
                 // batch298: parenthesless property GET — `x = o.Prop` resolves
                 // to <Class>_<Prop>_Get when the member is not a struct field.
@@ -38713,10 +38966,19 @@ impl Compiler {
         let aw = a.ty.bit_width();
         let bw = b.ty.bit_width();
         let ext = |fb: &mut FunctionBuilder, v: &Val, ty: &IrType, pb: Option<&PbType>| -> Val {
-            // PB BYTE (I8) and WORD (I16) are unsigned — widen with zext.
-            // DWORD (also i32 at IR level) is unsigned too; without the PB
-            // type it would be indistinguishable from signed LONG.
-            if v.ty == IrType::I8 || v.ty == IrType::I16 || matches!(pb, Some(PbType::Dword)) {
+            // PB BYTE (I8), WORD (I16) and DWORD (I32 at IR level) are
+            // unsigned — widen with zext.  INTEGER is signed despite also
+            // being I16 at IR level; an inline external INTEGER call such as
+            // GetAsyncKeyState(...) < 0 must be sign-extended before compare
+            // (its -32768..-1 range includes the high-bit key state).
+            let unsigned = match pb {
+                Some(PbType::Byte) | Some(PbType::Word) | Some(PbType::Dword) => true,
+                Some(_) => false,
+                // Unknown PB type: preserve the historical I8/I16 zero
+                // extension so existing WORD/BYTE paths are unchanged.
+                None => v.ty == IrType::I8 || v.ty == IrType::I16,
+            };
+            if unsigned {
                 fb.zext(v, ty)
             } else {
                 fb.sext(v, ty)
@@ -38759,12 +39021,17 @@ impl Compiler {
         target_pb: &PbType,
         source_pb: Option<&PbType>,
     ) -> Val {
-        if matches!(source_pb, Some(PbType::Dword))
-            && val.ty == IrType::I32
-            && target_ir.is_int()
-            && target_ir.bit_width() > 32
-        {
-            return fb.zext(val, target_ir);
+        if val.ty.is_int() && target_ir.is_int() && val.ty.bit_width() < target_ir.bit_width() {
+            let unsigned = match source_pb {
+                Some(PbType::Byte) | Some(PbType::Word) | Some(PbType::Dword) => true,
+                Some(_) => false,
+                None => matches!(val.ty, IrType::I8 | IrType::I16),
+            };
+            return if unsigned {
+                fb.zext(val, target_ir)
+            } else {
+                fb.sext(val, target_ir)
+            };
         }
         self.convert_value(fb, val, target_ir, target_pb)
     }
@@ -40690,7 +40957,21 @@ impl Compiler {
         match expr {
             Expr::Variable(orig_name) => {
                 let name = normalize_name(orig_name);
-                let info = self.symbols.lookup(&name)?.clone();
+                let mut info = self.symbols.lookup(&name).cloned();
+                if info.is_none() && !self.option_explicit {
+                    // batch 511 (1479 Capture Sound): an undeclared suffixed variable
+                    // used as an output target (`DIALOG DOEVENTS TO Count&`,
+                    // `DIALOG GET SIZE hDlg TO x&, y&`, ...) is an implicit local that
+                    // PBWin declares on first use.  Reading the same `Count&` in
+                    // `LOOP WHILE Count&` auto-declared it in compile_expr, so the TO
+                    // target resolved to a DIFFERENT/missing slot and lvalue_ptr here
+                    // returned None -> the runtime was handed a NULL out-pointer and
+                    // Count& stayed 0 (loop exited immediately, modeless dialog lost).
+                    // Mirror compile_lvalue_ptr: auto-declare implicit locals here too.
+                    let _ = self.ensure_variable_ptr(fb, &name, orig_name);
+                    info = self.symbols.lookup(&name).cloned();
+                }
+                let info = info?;
                 Some((
                     Val::new(info.ptr_name.clone(), IrType::Ptr),
                     info.ir_type.clone(),
@@ -41179,7 +41460,13 @@ impl Compiler {
     }
 
     fn builtin_abs(&mut self, fb: &mut FunctionBuilder, args: &[Expr]) -> PbResult<Val> {
+        // PowerBASIC ABS(string) returns the string unchanged (PBWin10-measured:
+        // `Put #f, , Abs s$` writes the same bytes as `Put #f, , s$`).
+        // batch28 0113 relies on this idiom.  Strings are pointer-typed here.
         let val = self.compile_expr(fb, &args[0])?;
+        if matches!(val.ty, IrType::Ptr) {
+            return Ok(val);
+        }
         if val.ty.is_float() {
             let f64_val = self.to_f64(fb, &val);
             Ok(fb.call(&IrType::Double, "llvm.fabs.f64", &[f64_val]))

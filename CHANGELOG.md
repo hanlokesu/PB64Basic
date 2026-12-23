@@ -5,6 +5,17 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.305 (2026-12-24)
+
+Gary Beene corpus batch 28: 36 fresh samples that PB/Win 10 can compile (none used in batches 1-27). Final: 22 identical, 1 near, 11 environment_diff, 1 semantic_equivalent_no_window, 1 pb64_compile_failed, 0 diff / 0 size_mismatch / 0 no_pair / 0 unexplained.
+
+* **FOR EACH over late-bound COM collections (0291).** When `FOR EACH` cannot find a static implementation class for the collection interface, it now emits a late-bound IDispatch loop: fetch `Count`, then call `Item(1..Count)` with three DISPPARAMS groups. PowerCollection 0291 compiles for x64 and i686 and its Push button pops 5, 6, 7 in both PB64Basic and PB/Win 10.
+* **Implicit suffix variable in DIALOG DOEVENTS TO (1479).** `lvalue_ptr` now auto-declares an implicit suffix variable such as `Count&` in `DIALOG DOEVENTS TO Count&`; the Capture Sound dialog keeps running its timer and matches PB/Win 10 at 309x150 with only the START button focus outline differing (0.982%).
+* **PB-Maze root causes (same-day, included).** `GetAsyncKeyState`'s i16 return value is sign-extended or zero-extended according to the declared PB return type (0x8000 no longer becomes 32768), and GRAPHIC logical coordinates in non-PIXELS dialogs are mapped from DLU to client pixels (round(coord*client/(design+1))), with rounded-rectangle radii computed on the mapped device size.
+* **Non-identical samples, all explained.** 0011 Fetch Solution fails at the same live-network TLS boundary on both builds (different OS error dialogs). 0023 VideoCapX needs a third-party OCX that is not registered on this host (AtlAxCreateControlLic 0x800401F3 in both builds). 0589 (MLG.DLL, i386-only) and 0861 (x86 inline asm) compile and match PB/Win 10 pixel-for-pixel under the PB64 i686 target. 0801/0802 pair x86 asm with a camera; 0781-0785 are DirectShow camera samples and this host has no camera device (both builds exit 0xC0000005). 1260 is a windowless console helper (both exit 0). 0249 combines 32-bit x86 asm with TX TextWindow and is reported honestly as pb64_compile_failed.
+* **Batch 28 measurements.** Compile layer: PB64 x64 32/36 (the four failures are x86 32-bit inline asm), PB64 i686 35/36 (only 0249, which also needs TX TextWindow), PB/Win 10 x64 36/36. Run/semantic layer: 22 identical, 1 near (1479), 11 environment_diff, 1 semantic_equivalent_no_window (1260), 1 pb64_compile_failed (0249), 0 diff/size_mismatch/no_pair/unexplained.
+* **Tests and regression.** `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 10/10, fmt/clippy clean. `examples/batch511_test.bas` checks FOR EACH over a PowerCollection (COUNT=3 TOTAL=18) and a BYREF implicit suffix variable (IMP=42) and exits 0 on x64 and i686. Full `--compile-all`: x64 580/0, i686 580/0; `--all-headless`: 418 compiled / 414 ran ok / 0 failed / 4 no-exe. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.304 (2026-12-23)
 
 Gary Beene corpus batch 27: 50 fresh samples (none used in batches 1-26). Final: 42 identical, 5 environment_diff, 2 semantic_equivalent_no_window, 1 nondeterministic, 0 diff / 0 size_mismatch / 0 no_pair / 0 unexplained.

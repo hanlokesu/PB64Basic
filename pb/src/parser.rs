@@ -16615,6 +16615,25 @@ impl Parser {
                         line,
                     }));
                 }
+                /* `METHOD varname = expr` — PBWin also accepts a named
+                return target after METHOD (batch28 1475, José Roca's
+                CAfxMp3.inc: `IF ISFALSE OBJRESULT THEN METHOD = %TRUE ELSE
+                METHOD OBJRESULT = OBJRESULT`).  The value is the method's
+                return value, exactly like `METHOD = expr`. */
+                if name_upper == "METHOD"
+                    && matches!(self.peek_at(1), Some(Token::Identifier(_)))
+                    && self.peek_at(2) == Some(&Token::Eq)
+                {
+                    self.advance(); // METHOD
+                    self.advance(); // return variable name
+                    self.advance(); // =
+                    let value = self.parse_expression()?;
+                    self.consume_to_eol();
+                    return Ok(Statement::FunctionReturn(FunctionReturnStmt {
+                        value,
+                        line,
+                    }));
+                }
                 if name_upper == "GLOBALMEM" {
                     return self.parse_globalmem_statement(line);
                 }
@@ -18716,9 +18735,21 @@ impl Parser {
                         if byval {
                             self.advance();
                         }
+                        // PBWin also accepts an explicit BYREF qualifier inside
+                        // USING proto(...) (batch28 0112: `Using VTbl (psl,
+                        // ByRef IID_PERSIST, ByRef ppf)`).  BYREF means "pass
+                        // the address of the operand", which is exactly what
+                        // VARPTR(operand) yields.
+                        let byref = matches!(self.peek(), Token::Byref);
+                        if byref {
+                            self.advance();
+                        }
                         let mut expr = self.parse_expression()?;
                         if byval {
                             expr = Expr::ByvalOverride(Box::new(expr));
+                        }
+                        if byref {
+                            expr = Expr::Varptr(Box::new(expr));
                         }
                         using_args.push(expr);
                         if self.peek() == &Token::Comma {
@@ -22584,6 +22615,12 @@ impl Parser {
                     Expr::FunctionCall(name.to_uppercase(), Vec::new())
                 } else if name.eq_ignore_ascii_case("ISTRUE")
                     || name.eq_ignore_ascii_case("ISFALSE")
+                    // PBWin accepts the bracketless spelling `Abs expr`; the
+                    // gbSnippets idiom `Put #f, , Abs CurData$` (batch28 0113)
+                    // relies on it (PBWin10-measured: ABS(string) returns the
+                    // string unchanged).  Without this branch the parser stopped
+                    // after `ABS` (Variable) and silently discarded the argument.
+                    || name.eq_ignore_ascii_case("ABS")
                 {
                     // Bracketless single-argument builtin: `(ISTRUE fCheck)` in
                     // the official ListView_SetCheckState macro (batch306);

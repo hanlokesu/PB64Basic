@@ -7152,6 +7152,36 @@ char* pb_exe_path(void) {
 #endif
 }
 
+/* EXE.NAMEX$ ? executable filename without the extension */
+char* pb_exe_namex(void) {
+#ifdef _WIN32
+    char buf[4096];
+    unsigned long len = GetModuleFileNameA(0, buf, sizeof(buf));
+    if (len == 0) {
+        char* empty = (char*)malloc(1);
+        empty[0] = '\0';
+        return bstr_from_buf(empty);
+    }
+    int i = (int)len - 1;
+    while (i >= 0 && buf[i] != '\\' && buf[i] != '/') i--;
+    const char* name = buf + i + 1;
+    int nlen = (int)strlen(name);
+    int dot = -1;
+    for (int k = nlen - 1; k >= 0; k--) {
+        if (name[k] == '.') { dot = k; break; }
+    }
+    if (dot > 0) nlen = dot;
+    char* result = (char*)malloc(nlen + 1);
+    memcpy(result, name, nlen);
+    result[nlen] = '\0';
+    return bstr_from_buf(result);
+#else
+    char* empty = (char*)malloc(1);
+    empty[0] = '\0';
+    return bstr_from_buf(empty);
+#endif
+}
+
 /* EXE.NAME$ ? returns filename of current executable */
 char* pb_exe_name(void) {
 #ifdef _WIN32
@@ -10503,8 +10533,12 @@ void pb_put_str(int filenum, long long pos, const char* s) {
             _fseeki64(file_handles[filenum], off, SEEK_SET);
         }
         unsigned long n = (s != NULL) ? SysStringByteLen(s) : 0;
-        unsigned char hdr[2] = { (unsigned char)(n & 0xFF), (unsigned char)((n >> 8) & 0xFF) };
-        fwrite(hdr, 1, 2, file_handles[filenum]);
+        /* PBWin10-measured (batch28 0113): RANDOM (mode 4) writes a 2-byte LE
+           length prefix + bytes; BINARY (mode 3) writes the raw bytes only. */
+        if (file_modes[filenum] == 4) {
+            unsigned char hdr[2] = { (unsigned char)(n & 0xFF), (unsigned char)((n >> 8) & 0xFF) };
+            fwrite(hdr, 1, 2, file_handles[filenum]);
+        }
         if (n > 0) fwrite(s, 1, n, file_handles[filenum]);
         fflush(file_handles[filenum]);
     }
@@ -13899,9 +13933,48 @@ typedef struct {
     void* hbar; void* vbar; void* corner;
     int   vw, vh;
     int   scroll_x, scroll_y;
+    /* Design-time DLU extents of a Graphic Control in a DLU dialog.  PBWin
+       maps GRAPHIC drawing coordinates from this design space into the live
+       client pixel area with round(coord * client / (design + 1)); PIXELS
+       dialogs leave both fields 0 (1:1 coordinates). */
+    int   dlu_w, dlu_h;
 } PbGrCtlBuf;
 static PbGrCtlBuf g_gr_ctls[PB_GR_CTL_MAX];
 static int g_gr_ctl_count = 0;
+/* CONTROL ADD GRAPHIC knows the design extent before the control is attached
+   (a program may create several graphic controls before attaching one), so
+   remember it by HWND until pb_graphic_attach_ctl creates the buffer. */
+typedef struct { void* hwnd; int w, h; } PbGrDluRec;
+#define PB_GR_DLU_MAX 64
+static PbGrDluRec g_gr_dlu_recs[PB_GR_DLU_MAX];
+static int g_gr_dlu_count = 0;
+static void pb_gr_dlu_record(void* h, int w, int ht) {
+    if (!h) return;
+    for (int i = 0; i < g_gr_dlu_count; i++) {
+        if (g_gr_dlu_recs[i].hwnd == h) {
+            g_gr_dlu_recs[i].w = (w > 0 && ht > 0) ? w : 0;
+            g_gr_dlu_recs[i].h = (w > 0 && ht > 0) ? ht : 0;
+            return;
+        }
+    }
+    if (w <= 0 || ht <= 0) return;
+    if (g_gr_dlu_count < PB_GR_DLU_MAX) {
+        g_gr_dlu_recs[g_gr_dlu_count].hwnd = h;
+        g_gr_dlu_recs[g_gr_dlu_count].w = w;
+        g_gr_dlu_recs[g_gr_dlu_count].h = ht;
+        g_gr_dlu_count++;
+    }
+}
+static void pb_gr_dlu_lookup(void* h, int* w, int* ht) {
+    *w = 0; *ht = 0;
+    for (int i = 0; i < g_gr_dlu_count; i++) {
+        if (g_gr_dlu_recs[i].hwnd == h) {
+            *w = g_gr_dlu_recs[i].w;
+            *ht = g_gr_dlu_recs[i].h;
+            return;
+        }
+    }
+}
 static void pb_graphic_build_scrollbars(PbGrCtlBuf* c);
 static PbGrCtlBuf* pb_gr_ctl_find(void* h) {
     for (int i = 0; i < g_gr_ctl_count; i++)
@@ -13957,6 +14030,9 @@ static void pb_graphic_forget_ctl(void* h) {
     g_gr_ctls[g_gr_ctl_count].old_proc = 0;
 }
 static int   g_gr_ctl_dlu_w = 0, g_gr_ctl_dlu_h = 0;
+static int pb_gr_map_x(int x);
+static int pb_gr_map_y(int y);
+static void pb_gr_map_xy(int* x, int* y);
 static void* g_gr_last_ctl = 0;   /* last CONTROL ADD GRAPHIC, for GET CANVAS before ATTACH */
 static void* g_gr_old_proc = 0;   /* original STATIC WndProc while a buffer is attached */
 static long long pb_set_winlong(void*, int, long long);   /* 32/64-bit GWLP_WNDPROC helper below */
@@ -15001,12 +15077,14 @@ static __attribute__((unused)) void gr_write_bits(void* dc, void* bmp, int w, in
 static long g_gr_textalign = 0;
 int pb_graphic_set_pixel(long x, long y, long color) {
     if (!g_gr_dc) return 0;
+    int dx = (int)x, dy = (int)y;
+    pb_gr_map_xy(&dx, &dy);
     /* SetPixelV respects the selected bitmap and the GRAPHIC SCALE transform.
        The previous GetDIBits/SetDIBits path returned 0 when the bitmap was
        selected into g_gr_dc (the documented GetDIBits precondition), so
        GRAPHIC SET PIXEL silently plotted nothing.  PWRCLOCK's 48 minute
        markers were missing and only the 12 BOX hour markers appeared. */
-    return SetPixelV(g_gr_dc, (int)x, (int)y,
+    return SetPixelV(g_gr_dc, dx, dy,
                      (unsigned int)color) ? 1 : 0;
 }
 /* GRAPHIC SET PIXEL (x,y) without a colour: PBWin uses the current
@@ -15042,6 +15120,52 @@ static double g_gr_page_x = 1.0, g_gr_page_y = 1.0;
 static long g_gr_autosize_w = 0, g_gr_autosize_h = 0;
 #define PB_MM_TEXT 1
 #define PB_MM_ANISOTROPIC 10
+
+/* PBWin10 maps GRAPHIC coordinates in a Graphic Control owned by a DLU dialog
+   from the control's design-time DLU extent into its live client pixel box.
+   A PBWin10 pixel probe measured (zero error over all coordinates):
+       device = round(coord * client / (design + 1))
+   An explicit GRAPHIC SCALE installs its own world transform and must keep
+   that mapping untouched; bitmaps, GRAPHIC WINDOW and PIXELS dialogs stay
+   1:1.  The radius of a rounded GRAPHIC BOX is computed from the logical
+   extents before this mapping, matching PBWin pixel output. */
+__declspec(dllimport) void* __stdcall GetParent(void*);
+static int pb_dlg_info_is_pixels(void* hwnd);
+static PbGrCtlBuf* pb_gr_implicit_map_ctl(void) {
+    if (!g_gr_ctl_hwnd || !g_gr_dc || !g_gr_ctl_dc || g_gr_dc != g_gr_ctl_dc)
+        return 0;
+    if (g_gr_scale_x2 != 0 || g_gr_scale_y2 != 0)
+        return 0;
+    PbGrCtlBuf* c = pb_gr_ctl_find(g_gr_ctl_hwnd);
+    if (!c || c->dlu_w <= 0 || c->dlu_h <= 0 || c->w <= 0 || c->h <= 0)
+        return 0;
+    void* parent = GetParent((void*)g_gr_ctl_hwnd);
+    if (parent && pb_dlg_info_is_pixels(parent))
+        return 0;
+    return c;
+}
+static int pb_gr_dlu_scale(int v, int client, int design) {
+    int den = design + 1;
+    if (den <= 0 || client <= 0) return v;
+    long long num = (long long)v * (long long)client;
+    if (num >= 0)
+        return (int)((num + den / 2) / den);
+    return -(int)((-num + den / 2) / den);
+}
+static int pb_gr_map_x(int x) {
+    PbGrCtlBuf* c = pb_gr_implicit_map_ctl();
+    return c ? pb_gr_dlu_scale(x, c->w, c->dlu_w) : x;
+}
+static int pb_gr_map_y(int y) {
+    PbGrCtlBuf* c = pb_gr_implicit_map_ctl();
+    return c ? pb_gr_dlu_scale(y, c->h, c->dlu_h) : y;
+}
+static void pb_gr_map_xy(int* x, int* y) {
+    PbGrCtlBuf* c = pb_gr_implicit_map_ctl();
+    if (!c) return;
+    *x = pb_gr_dlu_scale(*x, c->w, c->dlu_w);
+    *y = pb_gr_dlu_scale(*y, c->h, c->dlu_h);
+}
 
 int pb_graphic_get_bits(char** dest) {
     void* bmp = g_gr_bmp ? g_gr_bmp : pb_graphic_ctl_current_bmp();
@@ -15410,6 +15534,7 @@ int pb_graphic_get_pos(int* x, int* y) {
 }
 int pb_graphic_set_pos(int x, int y) {
     if (!g_gr_dc) return 0;
+    pb_gr_map_xy(&x, &y);
     MoveToEx(g_gr_dc, x, y, 0);
     return 1;
 }
@@ -16015,9 +16140,12 @@ int pb_graphic_get_client(long* w, long* h) {
            wrap at 200 instead of 178. */
         void* parent = GetParent((void*)g_gr_ctl_hwnd);
         int pixels = parent && pb_dlg_info_is_pixels(parent);
-        if (!pixels && g_gr_ctl_dlu_w > 0 && g_gr_ctl_dlu_h > 0) {
-            *w = g_gr_ctl_dlu_w;
-            *h = g_gr_ctl_dlu_h;
+        int dw = g_gr_ctl_dlu_w, dh = g_gr_ctl_dlu_h;
+        PbGrCtlBuf* c = pb_gr_ctl_find((void*)g_gr_ctl_hwnd);
+        if (c && c->dlu_w > 0 && c->dlu_h > 0) { dw = c->dlu_w; dh = c->dlu_h; }
+        if (!pixels && dw > 0 && dh > 0) {
+            *w = dw;
+            *h = dh;
             return 1;
         }
         long rc[4];
@@ -16499,6 +16627,12 @@ int pb_graphic_box(int x1, int y1, int x2, int y2, int color, int fillcolor, int
     pb_gw_touch();
     pb_graphic_sync_bk();
     if (g_gr_overlap) { x2 += 1; y2 += 1; }
+    /* Map the corners before deriving the rounded corner radius: PBWin10
+       applies the corner percentage to the mapped device extents (a 13x13
+       DLU wall becomes 20x21 px and corner 30 gives radius 6, confirmed by
+       pixel-probing the PBWin10 wall raster). */
+    pb_gr_map_xy(&x1, &y1);
+    pb_gr_map_xy(&x2, &y2);
     void* pen = CreatePen(g_gr_style, g_gr_width, (unsigned long)(unsigned int)color);
     void* oldp = SelectObject(g_gr_dc, pen);
     /* CHW: fillcolor -2 (or omitted) leaves the interior unfilled; -1 means
@@ -16543,6 +16677,8 @@ int pb_graphic_ellipse(int x1, int y1, int x2, int y2, int color, int fillcolor,
     pb_gw_touch();
     pb_graphic_sync_bk();
     if (g_gr_overlap) { x2 += 1; y2 += 1; }
+    pb_gr_map_xy(&x1, &y1);
+    pb_gr_map_xy(&x2, &y2);
     void* pen = CreatePen(g_gr_style, g_gr_width, (unsigned long)(unsigned int)color);
     void* oldp = SelectObject(g_gr_dc, pen);
     void* br = 0;
@@ -16834,6 +16970,8 @@ int pb_graphic_attach_ctl(void* hDlg, long long id, long long redraw) {
        survives while another graphic control is attached (Hitgame). */
     PbGrCtlBuf* c = pb_gr_ctl_find(h);
     if (c) {
+        if (c->dlu_w <= 0 || c->dlu_h <= 0)
+            pb_gr_dlu_lookup(h, &c->dlu_w, &c->dlu_h);
         PbGrCtlBuf* old = pb_gr_ctl_find(g_gr_ctl_hwnd);
         if (old) { old->fore = g_gr_fore; old->back = g_gr_back; old->overlap = g_gr_overlap; }
         /* Switching back to a retained control buffer from a bitmap target
@@ -16888,6 +17026,7 @@ int pb_graphic_attach_ctl(void* hDlg, long long id, long long redraw) {
     n->hbar = n->vbar = n->corner = 0;
     n->vw = n->vh = 0;
     n->scroll_x = n->scroll_y = 0;
+    pb_gr_dlu_lookup(h, &n->dlu_w, &n->dlu_h);
     n->old_proc = 0;
     n->fore = 0;
     n->back = 0xF0F0F0;
@@ -27742,11 +27881,17 @@ void* pb_control_add_graphic(void* parent, long id, const char* text,
     s |= 0x40000000u /* WS_CHILD */ | 0x10000000u /* WS_VISIBLE */;
     g_gr_ctl_dlu_w = w;
     g_gr_ctl_dlu_h = ht;
+    int map_dlu_w = 0, map_dlu_h = 0;
+    if (!(parent && pb_dlg_info_is_pixels(parent))) {
+        map_dlu_w = w;
+        map_dlu_h = ht;
+    }
     pb_dlu_to_px_for(parent, &x, &y, &w, &ht);
     void* h = CreateWindowExA((unsigned long)exstyle, "STATIC", text, s,
                            x, y, w, ht, parent, (void*)(long long)id,
                            GetModuleHandleA(0), 0);
     if (h) {
+        pb_gr_dlu_record(h, map_dlu_w, map_dlu_h);
         SendMessageA(h, 0x0030, (unsigned long long)(size_t)pb_dialog_font_for(parent), 1);
         g_gr_last_ctl = h;
         /* CHW control_add_graphic.htm: "if there is no selected graphic target
