@@ -13837,8 +13837,8 @@ char* pb_pathscan(const char* director, const char* filespec, const char* pathsp
 }
 
 
-static unsigned long g_gr_fore = 0;
-static unsigned long g_gr_back = 0x00FFFFFFu;
+static __declspec(thread) unsigned long g_gr_fore = 0;
+static __declspec(thread) unsigned long g_gr_back = 0x00FFFFFFu;
 static __declspec(thread) void* g_gr_dc = 0;
 static __declspec(thread) void* g_gr_dc_win = 0;   /* set when g_gr_dc came from GetDC(control) */
 /* GRAPHIC GET DC returns the bitmap target's memory DC.  PBWin keeps that DC
@@ -15502,7 +15502,10 @@ int pb_graphic_set_virtual(int w, int h) {
     return 1;
 }
 static long g_gr_fixed = 0;
-static void* g_gr_font = 0;
+/* GRAPHIC state is per-thread in PBWin10 (same as g_gr_dc): a font selected
+   in the UI thread (1119 creates a 100-point Courier New font for a sprite
+   bitmap) must not leak into a worker thread's GRAPHIC ATTACH hWindow. */
+static __declspec(thread) void* g_gr_font = 0;
 int pb_graphic_set_fixed(void) {
     g_gr_fixed = 1;
     return 1;
@@ -22433,8 +22436,17 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
                1100.  A registered class left to DefWindowProc is clamped to
                1100 (client 1071).  Lift the max-track clamp for fixed-frame
                dialogs; resizable dialogs keep the normal tracking limits. */
-            ((long*)lParam)[6] = 0;
-            ((long*)lParam)[7] = 0;
+            /* batch 29: only POPUP/CHILD dialogs ignore the normal minimum
+               tracking width.  A non-POPUP dialog (e.g. 1605's custom
+               %WS_SYSMENU-only style) is created by PBWin as an overlapped
+               window and Windows still clamps its outer width to
+               SM_CXMINTRACK (136 px on this system).  Clearing ptMinTrackSize
+               for that style made 1605 114x52 instead of PBWin's 130x52. */
+            unsigned long mmstyle = (unsigned long)GetWindowLongA(hWnd, -16);
+            if (mmstyle & (0x80000000u /* WS_POPUP */ | 0x40000000u /* WS_CHILD */)) {
+                ((long*)lParam)[6] = 0;
+                ((long*)lParam)[7] = 0;
+            }
             if (!(GetWindowLongA(hWnd, -16) & 0x00040000L /* WS_THICKFRAME */)) {
                 ((long*)lParam)[8] = 32767;
                 ((long*)lParam)[9] = 32767;
@@ -25594,6 +25606,12 @@ static void pb_edit_apply_pbwin_margins(void* hw) {
     if (old) SelectObject(dc, old);
     if (dc) ReleaseDC(hw, dc);
     int m = (tm.tmHeight >= 20) ? 5 : (tm.tmHeight > 13 ? 1 : 0);
+    /* batch 29: for the Tahoma 12 pt band the native EDIT already reports
+       and paints 1 px margins.  Sending EM_SETMARGINS(1) AFTER WM_SETFONT
+       makes the text start one pixel to the right of PBWin.  Skip the
+       message in that band; keep the explicit 5 px for very large fonts
+       and the explicit 0 for the 9 pt UI font (0364). */
+    if (tm.tmHeight > 13 && tm.tmHeight < 20) return;
     SendMessageA(hw, 0x00D3 /* EM_SETMARGINS */,
                 3 /* EC_LEFTMARGIN | EC_RIGHTMARGIN */,
                 (unsigned long)((m << 16) | m));

@@ -561,6 +561,12 @@ pub struct FunctionBuilder {
     body: String,
     /// Alloca instructions — always emitted in the entry block
     allocas: String,
+    /// Procedure-entry stores for LOCAL scalar initial values.  PBWin10
+    /// initialises a LOCAL once on procedure entry, even when its declaration
+    /// appears inside a loop or conditional; emitting the store at the
+    /// declaration text reset it on every iteration (1119 `Local fps` inside
+    /// PlotThread's Do loop lost its displayed text after the first pass).
+    entry_stores: String,
     /// Byte offset in `body` right after "entry:\n" — where allocas get inserted
     entry_end_pos: usize,
     /// SSA register counter
@@ -605,6 +611,7 @@ impl FunctionBuilder {
         let mut fb = FunctionBuilder {
             body: header,
             allocas: String::new(),
+            entry_stores: String::new(),
             entry_end_pos: 0,
             reg_counter: 0,
             label_counter: 0,
@@ -622,8 +629,10 @@ impl FunctionBuilder {
     /// Finish building and return the function IR text.
     /// Inserts all alloca instructions into the entry block.
     pub fn finish(mut self) -> String {
-        if !self.allocas.is_empty() {
-            self.body.insert_str(self.entry_end_pos, &self.allocas);
+        if !self.allocas.is_empty() || !self.entry_stores.is_empty() {
+            let mut entry = self.allocas;
+            entry.push_str(&self.entry_stores);
+            self.body.insert_str(self.entry_end_pos, &entry);
         }
         if self.internal {
             if let Some(pos) = self.body.find("define ") {
@@ -713,6 +722,30 @@ impl FunctionBuilder {
             .unwrap();
         } else {
             writeln!(self.body, "  store {}, ptr {}", val.typed(), ptr.name).unwrap();
+        }
+    }
+
+    /// Initialise a LOCAL slot in the procedure entry block instead of at the
+    /// textual declaration.  PBWin10 gives a LOCAL one initial value per
+    /// procedure call; a declaration inside a loop/conditional must not reset
+    /// the variable on every iteration/execution.
+    pub fn store_entry(&mut self, val: &Val, ptr: &Val) {
+        if matches!(val.ty, IrType::X86Fp80) {
+            writeln!(
+                self.entry_stores,
+                "  store {}, ptr {}, align 2",
+                val.typed(),
+                ptr.name
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                self.entry_stores,
+                "  store {}, ptr {}",
+                val.typed(),
+                ptr.name
+            )
+            .unwrap();
         }
     }
 

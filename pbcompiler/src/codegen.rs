@@ -11488,6 +11488,15 @@ impl Compiler {
             "GLOBALALLOC",
             "GLOBALLOCK",
             "GLOBALREALLOC",
+            // WinBase.inc declares these resource APIs AS DWORD because the
+            // PBWin 9/10 headers target a 32-bit ABI.  On x64 HRSRC/HGLOBAL/
+            // LPVOID are all pointer-sized; truncating FindResourceW to i32
+            // makes SizeofResource/LoadResource receive a bogus handle
+            // (batch29 1198, L001, L016).
+            "FINDRESOURCE",
+            "FINDRESOURCEEX",
+            "LOADRESOURCE",
+            "LOCKRESOURCE",
             "GETCLIPBOARDDATA",
             "SETCLIPBOARDDATA",
             "LOCALALLOC",
@@ -19006,7 +19015,7 @@ impl Compiler {
                 return Ok(());
             }
             let ptr = fb.alloca(&array_ir);
-            fb.store(&Val::new("zeroinitializer", array_ir.clone()), &ptr);
+            fb.store_entry(&Val::new("zeroinitializer", array_ir.clone()), &ptr);
             self.symbols.insert_local_array(
                 name,
                 ArrayInfo {
@@ -19090,7 +19099,9 @@ impl Compiler {
         if let PbType::FixedString(n) | PbType::AsciiZ(n) = &dim.pb_type {
             let buf_ir = IrType::Array(*n + 1, Box::new(IrType::I8));
             let ptr = fb.alloca(&buf_ir);
-            fb.store(&Val::new("zeroinitializer", buf_ir.clone()), &ptr);
+            // LOCAL initialisation belongs to procedure entry, not to the
+            // textual declaration (loop/conditional declarations must persist).
+            fb.store_entry(&Val::new("zeroinitializer", buf_ir.clone()), &ptr);
             // Register as Ptr type so it can be passed to functions expecting char*
             self.symbols
                 .insert_local(name, ptr.name, IrType::Ptr, dim.pb_type.clone());
@@ -19104,7 +19115,7 @@ impl Compiler {
         if let PbType::FixedWString(n, _) = &dim.pb_type {
             let buf_ir = IrType::Array(*n, Box::new(IrType::I16));
             let ptr = fb.alloca(&buf_ir);
-            fb.store(&Val::new("zeroinitializer", buf_ir.clone()), &ptr);
+            fb.store_entry(&Val::new("zeroinitializer", buf_ir.clone()), &ptr);
             self.symbols
                 .insert_local(name, ptr.name, IrType::Ptr, dim.pb_type.clone());
             return Ok(());
@@ -19123,9 +19134,9 @@ impl Compiler {
             fb.alloca(&ir_type)
         };
         if Self::is_string_pb(&dim.pb_type) {
-            fb.store(&Val::new(self.empty_string_name.clone(), IrType::Ptr), &ptr);
+            fb.store_entry(&Val::new(self.empty_string_name.clone(), IrType::Ptr), &ptr);
         } else {
-            fb.store(&Val::new(ir_type.zero_literal(), ir_type.clone()), &ptr);
+            fb.store_entry(&Val::new(ir_type.zero_literal(), ir_type.clone()), &ptr);
         }
         self.symbols
             .insert_local(name, ptr.name, ir_type, scalar_pb);

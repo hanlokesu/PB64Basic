@@ -1109,7 +1109,13 @@ impl Preprocessor {
                         .unwrap_or_default()
                 };
                 if !res_id.is_empty() {
-                    if let Some(res_path) = extract_string(raw_path) {
+                    // batch 29: 1198 uses `$MyImage = "floor.png"` then
+                    // `#Resource RcData, myimage, $MyImage`.  String equates
+                    // are normally substituted after directive handling, so
+                    // expand the path here before extracting the literal.
+                    let raw_path_expanded =
+                        substitute_equates_fast(raw_path, &self.string_constants);
+                    if let Some(res_path) = extract_string(&raw_path_expanded) {
                         let resolved = resolve_asset_path(file, &res_path, &self.include_dirs);
                         if resolved.exists() {
                             if !self.collect_only {
