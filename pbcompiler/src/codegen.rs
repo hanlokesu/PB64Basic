@@ -1581,6 +1581,9 @@ struct Compiler {
     // EVENTS FROM agree on the same id for the same method name).
     event_sources: std::collections::HashMap<String, Vec<String>>,
     event_method_ids: std::collections::HashMap<String, i32>,
+    /// Emitted event-bus thunk names (one per handler function), so repeated
+    /// EVENTS FROM sites do not define the same bridge twice.
+    event_thunks: HashSet<String>,
 
     // CLASS interface model (batch 264; batch 305 made it multi-valued):
     // interface name (uppercase) -> the CLASSes (in registration order) that
@@ -1905,6 +1908,7 @@ impl Compiler {
             xprint_dc: None,
             event_sources: std::collections::HashMap::new(),
             event_method_ids: std::collections::HashMap::new(),
+            event_thunks: HashSet::new(),
             interface_impls: std::collections::HashMap::new(),
             class_ids: std::collections::HashMap::new(),
             class_ifaces: std::collections::HashMap::new(),
@@ -2947,6 +2951,12 @@ impl Compiler {
             false,
         );
         self.module.declare_function(
+            "pb_format_currency",
+            &IrType::Ptr,
+            &[IrType::Double, IrType::I32],
+            false,
+        );
+        self.module.declare_function(
             "pb_parse",
             &IrType::Ptr,
             &[IrType::Ptr, IrType::Ptr, IrType::I32, IrType::I32],
@@ -3144,9 +3154,21 @@ impl Compiler {
             &[IrType::Ptr, IrType::Ptr, IrType::I64],
             false,
         );
+        self.module.declare_function(
+            "pb_wide_instr_any",
+            &IrType::I64,
+            &[IrType::Ptr, IrType::Ptr, IrType::I64],
+            false,
+        );
         // ANSI INSTR over BSTR byte lengths (embedded NUL safe).
         self.module.declare_function(
             "pb_bstr_instr",
+            &IrType::I64,
+            &[IrType::Ptr, IrType::Ptr, IrType::I64],
+            false,
+        );
+        self.module.declare_function(
+            "pb_bstr_instr_any",
             &IrType::I64,
             &[IrType::Ptr, IrType::Ptr, IrType::I64],
             false,
@@ -3265,6 +3287,12 @@ impl Compiler {
             "pb_print_file_newline",
             &IrType::Void,
             &[IrType::I32],
+            false,
+        );
+        self.module.declare_function(
+            "pb_print_file_raw",
+            &IrType::Void,
+            &[IrType::I32, IrType::Ptr, IrType::I32],
             false,
         );
         self.module
@@ -5614,6 +5642,8 @@ impl Compiler {
         }
         self.module
             .declare_function("pb_dialog_doevents", &IrType::Void, &[], false);
+        self.module
+            .declare_function("pb_sleep", &IrType::Void, &[IrType::I32], false);
         self.module.declare_function(
             "pb_dialog_doevents_ex",
             &IrType::Void,
@@ -5724,6 +5754,18 @@ impl Compiler {
             "pb_type_set_str_pad",
             &IrType::Void,
             &[IrType::Ptr, IrType::Ptr, IrType::I32, IrType::Ptr],
+            false,
+        );
+        self.module.declare_function(
+            "pb_type_decode_currency",
+            &IrType::Void,
+            &[IrType::Ptr, IrType::I32],
+            false,
+        );
+        self.module.declare_function(
+            "pb_type_encode_currency",
+            &IrType::Void,
+            &[IrType::Ptr, IrType::I32],
             false,
         );
         self.module.declare_function(
@@ -7418,6 +7460,19 @@ impl Compiler {
             "pb_variant_to_array",
             &IrType::I32,
             &[IrType::Ptr, IrType::Ptr, IrType::I32],
+            false,
+        );
+        // batch31 030: ANSI STRING arrays <-> VT_ARRAY|VT_BSTR variants.
+        self.module.declare_function(
+            "pb_variant_from_ansi_array",
+            &IrType::Void,
+            &[IrType::Ptr, IrType::Ptr],
+            false,
+        );
+        self.module.declare_function(
+            "pb_variant_to_ansi_array",
+            &IrType::I32,
+            &[IrType::Ptr, IrType::Ptr],
             false,
         );
         self.module.declare_function(
@@ -14352,7 +14407,11 @@ impl Compiler {
                 } else {
                     fb.const_i32(1)
                 };
-                let (value_ptr, _) = self.compile_lvalue_ptr(fb, value_var)?;
+                let (value_ptr, target_pb) = self.compile_lvalue_ptr(fb, value_var)?;
+                // batch31 024: pb_val_full stores a double. Writing directly to a
+                // LONG slot only filled its low 4 bytes (hex `&H42` -> 0). Route
+                // through a double temp and convert to the target PB type.
+                let value_tmp = fb.alloca(&IrType::Double);
                 let digits_ptr = if let Some(dv) = digits_var {
                     self.compile_lvalue_ptr(fb, dv)?.0
                 } else {
@@ -14365,8 +14424,12 @@ impl Compiler {
                 };
                 fb.call_void(
                     "pb_val_full",
-                    &[src, off, value_ptr, digits_ptr, unused_ptr],
+                    &[src, off, value_tmp.clone(), digits_ptr, unused_ptr],
                 );
+                let raw = fb.load(&IrType::Double, &value_tmp);
+                let target_ir = Self::ir_type_for(&target_pb);
+                let converted = self.convert_value(fb, &raw, &target_ir, &target_pb);
+                fb.store(&converted, &value_ptr);
                 Ok(())
             }
             Statement::Asm(text) => {
@@ -15425,10 +15488,14 @@ impl Compiler {
                         );
                         fb.store(&d, &slot);
                         let (variant_ptr, _) = self.compile_lvalue_ptr(fb, &assign.value)?;
-                        fb.call_void(
-                            "pb_variant_to_array",
-                            &[d.clone(), variant_ptr, fb.const_i32(vt)],
-                        );
+                        if matches!(arr_info.pb_type, PbType::String) {
+                            fb.call_void("pb_variant_to_ansi_array", &[d.clone(), variant_ptr]);
+                        } else {
+                            fb.call_void(
+                                "pb_variant_to_array",
+                                &[d.clone(), variant_ptr, fb.const_i32(vt)],
+                            );
+                        }
                         let next = ArrayInfo {
                             ptr_name: slot.name,
                             array_ir_type: IrType::Array(
@@ -15464,10 +15531,14 @@ impl Compiler {
                     (d, true)
                 };
                 let (variant_ptr, _) = self.compile_lvalue_ptr(fb, &assign.value)?;
-                fb.call_void(
-                    "pb_variant_to_array",
-                    &[desc.clone(), variant_ptr, fb.const_i32(vt)],
-                );
+                if matches!(arr_info.pb_type, PbType::String) {
+                    fb.call_void("pb_variant_to_ansi_array", &[desc.clone(), variant_ptr]);
+                } else {
+                    fb.call_void(
+                        "pb_variant_to_array",
+                        &[desc.clone(), variant_ptr, fb.const_i32(vt)],
+                    );
+                }
                 if free_after {
                     fb.call_void("pb_static_array_desc_free", std::slice::from_ref(&desc));
                 }
@@ -15759,10 +15830,17 @@ impl Compiler {
                                 );
                                 (d, true)
                             };
-                            fb.call_void(
-                                "pb_variant_from_array",
-                                &[desc.clone(), fb.const_i32(vt), dst.clone()],
-                            );
+                            if matches!(arr_info.pb_type, PbType::String) {
+                                fb.call_void(
+                                    "pb_variant_from_ansi_array",
+                                    &[desc.clone(), dst.clone()],
+                                );
+                            } else {
+                                fb.call_void(
+                                    "pb_variant_from_array",
+                                    &[desc.clone(), fb.const_i32(vt), dst.clone()],
+                                );
+                            }
                             if free_after {
                                 fb.call_void(
                                     "pb_static_array_desc_free",
@@ -16889,7 +16967,25 @@ impl Compiler {
         name: &str,
         args: &[Expr],
     ) -> PbResult<Val> {
-        self.compile_com_late_invoke_typed(fb, base, name, args, 1, None)
+        let rtype = if self.com_call_returns_variant(base, name) {
+            Some(10)
+        } else {
+            None
+        };
+        self.compile_com_late_invoke_typed(fb, base, name, args, 1, rtype)
+    }
+
+    /// batch31 030: ILinkListCollection's NEXT / PREVIOUS / ITEM return a
+    /// Variant (CHW COLLECTION_Object_Group.htm).  The generic late-bound
+    /// path reads a LONG result, which truncated the Variant payload, so
+    /// `VARIANT$(ListCollect.Item(4))` / `VARIANT$(ListCollect.Previous)`
+    /// saw garbage.  Request the Variant result slot only for this built-in
+    /// interface so other IDispatch receivers keep their LONG convention.
+    fn com_call_returns_variant(&self, base: &Expr, name: &str) -> bool {
+        matches!(
+            self.expr_pb_type(base),
+            Some(PbType::Interface(ref iface)) if normalize_name(iface) == "ILINKLISTCOLLECTION"
+        ) && matches!(normalize_name(name).as_str(), "ITEM" | "NEXT" | "PREVIOUS")
     }
 
     /// A late-bound property get (DISPATCH_PROPERTYGET).  A bare member read
@@ -16956,22 +17052,36 @@ impl Compiler {
         let arr_slot = fb.alloca(&arr_ty);
         let ty_slot = fb.alloca(&ty_ty);
         for (i, arg) in args.iter().enumerate() {
-            let (ptr, pb) = match self.compile_lvalue_ptr(fb, arg) {
-                Ok(v) => v,
-                Err(_) => {
-                    let v = self.compile_expr(fb, arg)?;
-                    let pb = self.expr_pb_type(arg).unwrap_or({
-                        if matches!(v.ty, IrType::Ptr) {
-                            PbType::String
-                        } else {
-                            PbType::Long
-                        }
-                    });
-                    let ir = Self::ir_type_for(&pb);
-                    let slot = fb.alloca(&ir);
-                    let converted = self.convert_value(fb, &v, &ir, &pb);
-                    fb.store(&converted, &slot);
-                    (slot, pb)
+            // Built-in string equates ($DQ, $CRLF, ...) are compile-time
+            // constants, not variables: compile_lvalue_ptr would auto-declare
+            // an uninitialized local name for them, so `sbOutput.add $DQ`
+            // appended an empty string (batch31 025 prefix block).
+            let (ptr, pb) = if matches!(arg, Expr::Variable(n) if string_equate(n).is_some()) {
+                let v = self.compile_expr(fb, arg)?;
+                let pb = PbType::String;
+                let ir = Self::ir_type_for(&pb);
+                let slot = fb.alloca(&ir);
+                let converted = self.convert_value(fb, &v, &ir, &pb);
+                fb.store(&converted, &slot);
+                (slot, pb)
+            } else {
+                match self.compile_lvalue_ptr(fb, arg) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        let v = self.compile_expr(fb, arg)?;
+                        let pb = self.expr_pb_type(arg).unwrap_or({
+                            if matches!(v.ty, IrType::Ptr) {
+                                PbType::String
+                            } else {
+                                PbType::Long
+                            }
+                        });
+                        let ir = Self::ir_type_for(&pb);
+                        let slot = fb.alloca(&ir);
+                        let converted = self.convert_value(fb, &v, &ir, &pb);
+                        fb.store(&converted, &slot);
+                        (slot, pb)
+                    }
                 }
             };
             let tcode = com_type_code(&pb).unwrap_or(0);
@@ -16986,17 +17096,25 @@ impl Compiler {
         // late-bound path used to request a LONG and stored the string result
         // into a 4-byte slot, so `Date.MonthString` came back empty.
         let norm = normalize_name(name);
-        let is_string_result = matches!(
-            norm.as_str(),
-            "MONTHSTRING"
-                | "DAYOFWEEKSTRING"
-                | "DATESTRING"
-                | "DATESTRINGLONG"
-                | "TIMESTRING"
-                | "TIMESTRING24"
-                | "TIMESTRINGFULL"
-                | "TEXT"
-        );
+        // batch31 025: StringBuilderA's .string property returns a STRING.
+        let is_stringbuilder_string = norm == "STRING"
+            && matches!(
+                self.expr_pb_type(base),
+                Some(PbType::Interface(ref iface))
+                    if normalize_name(iface) == "ISTRINGBUILDERA"
+            );
+        let is_string_result = is_stringbuilder_string
+            || matches!(
+                norm.as_str(),
+                "MONTHSTRING"
+                    | "DAYOFWEEKSTRING"
+                    | "DATESTRING"
+                    | "DATESTRINGLONG"
+                    | "TIMESTRING"
+                    | "TIMESTRING24"
+                    | "TIMESTRINGFULL"
+                    | "TEXT"
+            );
         let is_quad_result = norm == "FILETIME";
         let (rtype, result_ir) = if let Some(rt) = rtype_override {
             let ir = if rt == 2 || rt == 11 {
@@ -17391,6 +17509,23 @@ impl Compiler {
                 Ok((field_ptr, field_pb))
             }
             Expr::MethodCall { base, name, args } => {
+                // batch31 030: `VARIANT$(ListCollect.Item(4))` passes a COM
+                // late-bound call to compile_lvalue_ptr.  The interface
+                // receiver has no PB TYPE layout, so without this branch the
+                // TYPE member-array path below errored
+                // "member `ILINKLISTCOLLECTION.ITEM` is not an array".
+                if self.receiver_is_interface(base) {
+                    let val = self.compile_com_late_call(fb, base, name, args)?;
+                    let slot_ty = val.ty.clone();
+                    let slot = fb.alloca(&slot_ty);
+                    fb.store(&val, &slot);
+                    let pb = if self.com_call_returns_variant(base, name) {
+                        PbType::Variant
+                    } else {
+                        PbType::Long
+                    };
+                    return Ok((slot, pb));
+                }
                 // VARPTR(u.arr(i)): the address of a TYPE member-array element.
                 // Snapshot the field layout first so the immutable borrow of
                 // self.type_layouts ends before the &mut self calls below.
@@ -18218,8 +18353,46 @@ impl Compiler {
         None
     }
 
+    /// PBWin is a 32-bit compiler: a DWORD/LONG local that receives VARPTR
+    /// holds only the low 32 bits of the address.  On x64 PB64 promotes such
+    /// a variable to an i64 pointer carrier so it can still be passed to
+    /// WinAPI pointer parameters, but when it is used as a REDIM bound the
+    /// declared DWORD semantics must win.  A sample that does
+    /// `lHashObject = VARPTR(LenHashObject(1))` and then
+    /// `REDIM HashObject(1 TO lHashObject)` meant a ~few-million element
+    /// array under PBWin (32-bit address); using the full 64-bit address
+    /// (trillions) made realloc fail.  Mask to 32 bits for bounds only.
+    fn bound_dword_pointer_carrier(&self, fb: &mut FunctionBuilder, expr: &Expr, val: Val) -> Val {
+        if !self.module.is_32bit()
+            && val.ty == IrType::I64
+            && matches!(
+                expr,
+                Expr::Variable(vn)
+                    if self.current_pointer_locals.contains(&normalize_name(vn))
+            )
+        {
+            let low = fb.trunc(&val, &IrType::I32);
+            fb.zext(&low, &IrType::I64)
+        } else {
+            val
+        }
+    }
+
     fn compile_dim(&mut self, fb: &mut FunctionBuilder, dim: &DimStatement) -> PbResult<()> {
         let name = normalize_name(&dim.name);
+        // batch31 029: a GLOBAL scalar declared inside a procedure body is
+        // hoisted to module storage by scan_body_for_global_dims.  Allocating
+        // a stack-local here shadowed it: `GLOBAL Customers AS IPOWERCOLLECTION`
+        // + `Customers = CLASS "PowerCollection"` in PBMAIN wrote the pointer
+        // into a dead local, so FUNLOADCOLLECTION read @CUSTOMERS == NULL and
+        // raised Error #99.
+        if dim.scope == DimScope::Global
+            && !dim.is_array
+            && dim.bounds.is_empty()
+            && self.symbols.has_global(&name)
+        {
+            return Ok(());
+        }
         let (scalar_ir, scalar_pb) = self.effective_var_type(&dim.name, &dim.pb_type);
 
         // PBWin/PBCC reject a DIM/local whose TYPE is not defined in scope with
@@ -18394,8 +18567,10 @@ impl Compiler {
                 let mut live_dims: Vec<(Val, Val)> = Vec::new();
                 for bound in &dim.bounds {
                     let lo_expr = self.compile_expr(fb, &bound.lower)?;
+                    let lo_expr = self.bound_dword_pointer_carrier(fb, &bound.lower, lo_expr);
                     let lo = self.to_i64(fb, &lo_expr);
                     let up_expr = self.compile_expr(fb, &bound.upper)?;
+                    let up_expr = self.bound_dword_pointer_carrier(fb, &bound.upper, up_expr);
                     let up = self.to_i64(fb, &up_expr);
                     let diff = fb.sub(&up, &lo);
                     let one = fb.const_i64(1);
@@ -18559,8 +18734,10 @@ impl Compiler {
                 let mut live_dims: Vec<(Val, Val)> = Vec::new();
                 for bound in &dim.bounds {
                     let lo_expr = self.compile_expr(fb, &bound.lower)?;
+                    let lo_expr = self.bound_dword_pointer_carrier(fb, &bound.lower, lo_expr);
                     let lo = self.to_i64(fb, &lo_expr);
                     let up_expr = self.compile_expr(fb, &bound.upper)?;
+                    let up_expr = self.bound_dword_pointer_carrier(fb, &bound.upper, up_expr);
                     let up = self.to_i64(fb, &up_expr);
                     let diff = fb.sub(&up, &lo);
                     let one = fb.const_i64(1);
@@ -19420,11 +19597,12 @@ impl Compiler {
                     let msv = self.compile_expr(fb, &call.args[0])?;
                     self.to_i32(fb, &msv)
                 };
-                if self.module.is_32bit() {
-                    fb.call_void_stdcall("Sleep", &[ms]);
-                } else {
-                    fb.call_void("Sleep", &[ms]);
-                }
+                // SLEEP pumps the thread's messages while waiting (PBWin
+                // behavior).  Calling Win32 Sleep directly blocks the window
+                // thread: batch31 044's synchronous SetWindowPos from the
+                // capture harness deadlocked while the sample slept inside
+                // funReportProgress, leaving the window frozen.
+                fb.call_void("pb_sleep", &[ms]);
                 return Ok(());
             }
             "RANDOMIZE" => {
@@ -21010,12 +21188,29 @@ impl Compiler {
             }
             "EVENTS_FROM" | "EVENTS_END" => {
                 if let Some(obj) = call.args.first() {
-                    // EVENTS FROM source CALL eventObject — real COM
-                    // connection-point advise.  PB's internal class-wide event
-                    // bus below is only for EVENT SOURCE/RAISEEVENT; COM event
-                    // sinks (CWindow.AddWebBrowserControl -> OC_Advise) need
-                    // IConnectionPoint::Advise with the sink's event IID.
-                    if name == "EVENTS_FROM" && call.args.len() > 1 {
+                    // EVENTS FROM source CALL sink has two meanings in PB:
+                    //   * source is a PB CLASS with EVENT SOURCE ... -> connect
+                    //     the internal CLASS event bus (batch31: sample 040,
+                    //     INTERFACE ... AS EVENT + RAISEEVENT);
+                    //   * source is a COM object (no EVENT SOURCE class in
+                    //     scope) -> IConnectionPoint::Advise with the sink IID.
+                    // The old code sent every two-argument form to the COM
+                    // path, so internal CLASS event interfaces never attached
+                    // a handler table at all.
+                    let obj_type = self.struct_type_of_expr(obj);
+                    let internal_source = if name == "EVENTS_FROM" && call.args.len() > 1 {
+                        obj_type.as_ref().is_some_and(|t| {
+                            self.event_sources.get(t).is_some_and(|v| !v.is_empty())
+                                || self.interface_impls.get(t).is_some_and(|impls| {
+                                    impls.iter().any(|c| {
+                                        self.event_sources.get(c).is_some_and(|v| !v.is_empty())
+                                    })
+                                })
+                        })
+                    } else {
+                        true
+                    };
+                    if name == "EVENTS_FROM" && call.args.len() > 1 && !internal_source {
                         self.module.declare_function(
                             "pb_com_advise_events",
                             &IrType::I32,
@@ -21039,7 +21234,7 @@ impl Compiler {
                         fb.call(&IrType::I32, "pb_com_advise_events", &[dp, sp]);
                         return Ok(());
                     }
-                    if name == "EVENTS_END" && self.struct_type_of_expr(obj).is_none() {
+                    if name == "EVENTS_END" && obj_type.is_none() {
                         self.module.declare_function(
                             "pb_com_unadvise_events",
                             &IrType::I32,
@@ -21060,8 +21255,11 @@ impl Compiler {
                             }
                         }
                     }
-                    if let Some(class) = self.struct_type_of_expr(obj) {
-                        let (obj_ptr, _, _) = self.lvalue_ptr(fb, obj).ok_or_else(|| {
+                    let direct_obj_class = obj_type
+                        .as_ref()
+                        .is_some_and(|t| self.class_ids.contains_key(t));
+                    let (obj_addr, _, _) = if direct_obj_class {
+                        self.lvalue_ptr(fb, obj).ok_or_else(|| {
                             pb::error::PbError::parser(
                                 format!(
                                     "`{}` object cannot be resolved on line {}",
@@ -21070,10 +21268,63 @@ impl Compiler {
                                 None,
                                 call.line,
                             )
-                        })?;
+                        })?
+                    } else {
+                        (Val::new("0", IrType::Ptr), IrType::Ptr, PbType::Long)
+                    };
+                    if let Some(class) = obj_type {
                         if name == "EVENTS_FROM" {
+                            // The subscriber object is the sink for EVENTS FROM
+                            // source CALL sink; the one-argument form keeps the
+                            // old self-subscribe behaviour.  Use the actual
+                            // object pointer (compile_expr loads an interface
+                            // variable slot) - lvalue_ptr used to hand over the
+                            // address of an interface slot, which never matched
+                            // the handler's `this` pointer at detach time.
+                            // A plain class variable (`LOCAL s AS Subscriber`)
+                            // is stored inline as a struct, so compile_expr
+                            // yields the aggregate value; its address is the
+                            // object pointer (batch222_test).
+                            let sink_expr = if call.args.len() > 1 {
+                                &call.args[1]
+                            } else {
+                                obj
+                            };
+                            let sink_type = self
+                                .struct_type_of_expr(sink_expr)
+                                .unwrap_or_else(|| class.clone());
+                            let sink_class = if self.class_ids.contains_key(&sink_type) {
+                                sink_type.clone()
+                            } else if let Some(impls) = self.interface_impls.get(&sink_type) {
+                                impls.first().cloned().unwrap_or(sink_type.clone())
+                            } else {
+                                sink_type.clone()
+                            };
+                            let sink_ptr = if self.class_ids.contains_key(&sink_type) {
+                                self.lvalue_ptr(fb, sink_expr)
+                                    .ok_or_else(|| {
+                                        pb::error::PbError::parser(
+                                            format!(
+                                                "`{}` object cannot be resolved on line {}",
+                                                name, call.line
+                                            ),
+                                            None,
+                                            call.line,
+                                        )
+                                    })?
+                                    .0
+                            } else {
+                                let sv = self.compile_expr(fb, sink_expr)?;
+                                if sv.ty == IrType::Ptr {
+                                    sv
+                                } else {
+                                    let v64 =
+                                        self.convert_value(fb, &sv, &IrType::I64, &PbType::Quad);
+                                    fb.inttoptr(&v64)
+                                }
+                            };
                             let tbl = fb.call(&IrType::Ptr, "pb_events_new_table", &[]);
-                            let prefix = format!("{}_", class);
+                            let prefix = format!("{}_", sink_class);
                             let mut fns: Vec<(String, FuncInfo)> = self
                                 .functions
                                 .iter()
@@ -21084,29 +21335,117 @@ impl Compiler {
                             fns.sort_by(|a, b| a.0.cmp(&b.0));
                             for (fn_name, info) in &fns {
                                 self.note_reference(fn_name, info);
-                                // a usable event handler takes this + at most one
-                                // argument; anything wider cannot be called through
-                                // the (void*, i32) bus signature
-                                if info.params.len() <= 2 {
+                                // usable event handler takes this + up to two
+                                // arguments (pb_raise_event2 supplies both)
+                                if info.params.len() <= 3 {
                                     let mname = &fn_name[prefix.len()..];
                                     let next_id = self.event_method_ids.len() as i32;
                                     let id = *self
                                         .event_method_ids
                                         .entry(mname.to_uppercase())
                                         .or_insert(next_id);
+                                    // The event bus calls fn(client, int, int), but
+                                    // PB METHOD parameters default to BYREF and are
+                                    // typed as pointers (batch31 sample 040 passes
+                                    // LONG BYREF parameters and crashed when handed
+                                    // raw integers).  Emit a tiny ABI bridge per
+                                    // handler: value slots for BYREF params, plain
+                                    // values for BYVAL params.
+                                    let thunk_name =
+                                        format!("__pb_event_thunk_{}", fn_name.to_lowercase());
+                                    let thunk_sym = format!("@{}", thunk_name);
+                                    if self.event_thunks.insert(thunk_name.clone()) {
+                                        let params = vec![
+                                            ("CLIENT".to_string(), IrType::Ptr),
+                                            ("ARG".to_string(), IrType::I32),
+                                            ("ARG2".to_string(), IrType::I32),
+                                        ];
+                                        let mut wfb = self.module.create_function_builder(
+                                            &thunk_name,
+                                            &IrType::I32,
+                                            &params,
+                                        );
+                                        let mut cargs = vec![Val::new("%CLIENT", IrType::Ptr)];
+                                        for (j, pi) in
+                                            info.params.iter().skip(1).take(2).enumerate()
+                                        {
+                                            let aval = Val::new(
+                                                if j == 0 { "%ARG" } else { "%ARG2" },
+                                                IrType::I32,
+                                            );
+                                            if pi.is_byval {
+                                                let v = match &pi.ir_type {
+                                                    IrType::I32 => aval,
+                                                    IrType::I64 => wfb.sext(&aval, &IrType::I64),
+                                                    IrType::I16 => wfb.trunc(&aval, &IrType::I16),
+                                                    IrType::I8 => wfb.trunc(&aval, &IrType::I8),
+                                                    IrType::Ptr => {
+                                                        let v64 = wfb.sext(&aval, &IrType::I64);
+                                                        wfb.inttoptr(&v64)
+                                                    }
+                                                    _ => aval,
+                                                };
+                                                cargs.push(v);
+                                            } else {
+                                                let slot_ty = self.byref_param_pointee_ir(pi);
+                                                let slot = wfb.alloca(&slot_ty);
+                                                let stored = match &slot_ty {
+                                                    IrType::I64 => wfb.sext(&aval, &IrType::I64),
+                                                    IrType::I16 => wfb.trunc(&aval, &IrType::I16),
+                                                    IrType::I8 => wfb.trunc(&aval, &IrType::I8),
+                                                    _ => aval,
+                                                };
+                                                wfb.store(&stored, &slot);
+                                                cargs.push(slot);
+                                            }
+                                        }
+                                        if matches!(info.ret_type, IrType::Void) {
+                                            wfb.call_void(&info.ir_name, &cargs);
+                                        } else {
+                                            let _ = wfb.call(&info.ret_type, &info.ir_name, &cargs);
+                                        }
+                                        wfb.ret(&wfb.const_i32(0));
+                                        self.module.add_function_body(wfb.finish());
+                                    }
                                     fb.call_void(
                                         "pb_events_add",
                                         &[
                                             tbl.clone(),
                                             fb.const_i32(id),
-                                            Val::new(format!("@{}", info.ir_name), IrType::Ptr),
+                                            Val::new(thunk_sym, IrType::Ptr),
                                         ],
                                     );
                                 }
                             }
-                            fb.call_void("pb_events_attach", &[obj_ptr, tbl]);
+                            fb.call_void("pb_events_attach", &[sink_ptr, tbl]);
+                        } else if direct_obj_class {
+                            // EVENTS END obj for a plain class variable: same
+                            // storage address used by EVENTS FROM (lvalue_ptr);
+                            // compile_expr would yield the aggregate value.
+                            fb.call_void("pb_events_detach", &[obj_addr]);
                         } else {
-                            fb.call_void("pb_events_detach", &[obj_ptr]);
+                            // EVENTS END obj: detach the object that was
+                            // attached above (same loaded pointer, not the
+                            // storage slot of the interface variable).
+                            if let Ok(ev) = self.compile_expr(fb, obj) {
+                                let ep = if ev.ty == IrType::Ptr {
+                                    ev
+                                } else if matches!(ev.ty, IrType::I32 | IrType::I64) {
+                                    let v64 =
+                                        self.convert_value(fb, &ev, &IrType::I64, &PbType::Quad);
+                                    fb.inttoptr(&v64)
+                                } else {
+                                    return Err(pb::error::PbError::parser(
+                                        format!(
+                                            "`{}` object cannot be resolved on line {}",
+                                            name, call.line
+                                        ),
+                                        None,
+                                        call.line,
+                                    ));
+                                };
+                                fb.call_void("pb_events_detach", &[ep]);
+                            }
                         }
                     } else if call.args.len() <= 1 {
                         return Err(pb::error::PbError::parser(
@@ -23345,9 +23684,16 @@ impl Compiler {
                     let f0 = self.compile_expr(fb, &call.args[0])?;
                     let filenum = self.to_i32(fb, &f0);
                     // pos: 3 args -> args[1] is position; 2 args -> current position (-1)
+                    // batch31 039: `GET XF, , XML$` — PBWin accepts an empty
+                    // position slot for BINARY/current-position access; the
+                    // parser represents it as Expr::Omitted, not a value.
                     let pos_val = if call.args.len() >= 3 {
-                        let p = self.compile_expr(fb, &call.args[1])?;
-                        self.to_i64(fb, &p)
+                        if matches!(call.args[1], Expr::Omitted) {
+                            fb.const_i64(-1)
+                        } else {
+                            let p = self.compile_expr(fb, &call.args[1])?;
+                            self.to_i64(fb, &p)
+                        }
                     } else {
                         fb.const_i64(-1)
                     };
@@ -30088,6 +30434,17 @@ impl Compiler {
                             0
                         };
                         if size > 0 {
+                            let cur_offsets: Vec<u32> = self
+                                .type_layouts
+                                .get(&norm)
+                                .map(|l| {
+                                    l.fields
+                                        .iter()
+                                        .filter(|f| matches!(f.pb_type, PbType::Cur | PbType::CurX))
+                                        .map(|f| f.offset)
+                                        .collect()
+                                })
+                                .unwrap_or_default();
                             // src is another TYPE variable -> raw memcpy
                             if let Some((src_ptr, _, src_pb)) = self.lvalue_ptr(fb, src_expr) {
                                 if matches!(src_pb, PbType::UserDefined(_)) {
@@ -30105,12 +30462,23 @@ impl Compiler {
                                 let pv = self.compile_expr(fb, pad_expr)?;
                                 fb.call_void(
                                     "pb_type_set_str_pad",
-                                    &[dest_ptr, sv, fb.const_i32(size), pv],
+                                    &[dest_ptr.clone(), sv, fb.const_i32(size), pv],
                                 );
                             } else {
                                 fb.call_void(
                                     "pb_type_set_str",
-                                    &[dest_ptr, sv, fb.const_i32(size)],
+                                    &[dest_ptr.clone(), sv, fb.const_i32(size)],
+                                );
+                            }
+                            // PBWin serializes CURRENCY fields as 64-bit scaled
+                            // integers (value * 10000); the fork's expression
+                            // layer uses doubles, so decode each currency field
+                            // in place after loading a raw UDT image (batch31
+                            // 029: 0x0F4240 loaded as a double printed 0.00).
+                            for off in cur_offsets {
+                                fb.call_void(
+                                    "pb_type_decode_currency",
+                                    &[dest_ptr.clone(), fb.const_i32(off as i32)],
                                 );
                             }
                         }
@@ -30186,7 +30554,22 @@ impl Compiler {
                         };
                         let idx = if let Some(ix) = indices.first() {
                             let iv = self.compile_expr(fb, ix)?;
-                            self.to_i64(fb, &iv)
+                            let iv = self.to_i64(fb, &iv);
+                            /* The runtime takes a 1-based ordinal, but PB's
+                            explicit subscript is relative to the array's
+                            lower bound (default 0).  ARRAY SORT a(1) on a
+                            0-based array must skip element 0 (batch31 028:
+                            TAGARRAY header stayed in place under PBWin). */
+                            let lb = if arr_info.dynamic {
+                                let desc = self.dynamic_desc(fb, &arr_info);
+                                let d1 = fb.const_i32(1);
+                                let d0 = fb.const_i32(0);
+                                fb.call(&IrType::I64, "pb_dynamic_array_bound", &[desc, d1, d0])
+                            } else {
+                                fb.const_i64(arr_info.dims.first().map(|d| d.0).unwrap_or(0))
+                            };
+                            let rel = fb.sub(&iv, &lb);
+                            fb.add(&rel, &fb.const_i64(1))
                         } else {
                             fb.const_i64(1)
                         };
@@ -30211,7 +30594,12 @@ impl Compiler {
                             if let Some(Expr::FunctionCall(tn, _)) = call.args.get(2) {
                                 let tname = normalize_name(tn);
                                 if let Some(ti) = self.symbols.lookup_array(&tname).cloned() {
-                                    let tp = Val::new(ti.ptr_name.clone(), IrType::Ptr);
+                                    /* Dynamic arrays store a runtime descriptor
+                                    in ptr_name, not the data pointer.  Passing
+                                    the slot directly made TAGARRAY copy tag
+                                    elements from descriptor memory and wiped
+                                    the tag array (batch31 028). */
+                                    let tp = self.array_base(fb, &ti);
                                     let tes = self.array_elem_size_arch(&ti.elem_ir_type);
                                     (tp, tes)
                                 } else {
@@ -32988,10 +33376,43 @@ impl Compiler {
                                     }
                                 }
                             }
+                            // A WSTRING actual passed to a BYREF STRING
+                            // parameter (PB default is BYREF) must be
+                            // converted to ANSI bytes first; handing the
+                            // caller's UTF-16 BSTR address to the callee
+                            // made "1200" read as "1" (batch31 029/031).
+                            if matches!(param.pb_type, PbType::String)
+                                && self.expr_is_wstring(inner_arg)
+                            {
+                                let wval = self.compile_expr(fb, inner_arg)?;
+                                let ansi =
+                                    fb.call(&IrType::Ptr, "pb_acode", &[wval, fb.const_i32(-1)]);
+                                let tmp = fb.alloca(&IrType::Ptr);
+                                fb.store(&ansi, &tmp);
+                                compiled.push(tmp);
+                                continue;
+                            }
                             let ptr_name = self.ensure_variable_ptr(fb, &norm, vname)?;
                             compiled.push(Val::new(ptr_name, IrType::Ptr));
                         }
-                        Expr::IntegerLit(n) if *n == 0 && func_info.is_external => {
+                        Expr::IntegerLit(n)
+                            if *n == 0
+                                && func_info.is_external
+                                && !matches!(
+                                    param.pb_type,
+                                    PbType::Byte
+                                        | PbType::Word
+                                        | PbType::Dword
+                                        | PbType::Long
+                                        | PbType::Integer
+                                        | PbType::Quad
+                                        | PbType::Single
+                                        | PbType::Double
+                                        | PbType::Cur
+                                        | PbType::CurX
+                                        | PbType::Ext
+                                ) =>
+                        {
                             // A BYREF pointer parameter passed a literal 0 is the
                             // Win32 NULL convention (lpOverlapped,
                             // lpSecurityAttributes, ...).  Storing the zero in a
@@ -33007,6 +33428,14 @@ impl Compiler {
                             // `DrawScene 1,1,0` where the third parameter is
                             // `BYREF dz AS SINGLE`, and the old unconditional null
                             // made the callee execute `anglez + *NULL` (0xC0000005).
+                            //
+                            // Nor does it apply to an external BYREF numeric
+                            // scalar: `BCryptDecrypt(..., pcbResult AS DWORD, ...)`
+                            // requires a writable ULONG* even when called with a
+                            // literal 0, and passing NULL fails with
+                            // STATUS_INVALID_PARAMETER (0xC000000D).  Those fall
+                            // through to the generic temp-slot path below, which
+                            // gives the API an address of a real DWORD temp.
                             compiled.push(fb.const_null_ptr());
                         }
                         Expr::ArrayAccess(n, _) | Expr::FunctionCall(n, _)
@@ -33033,7 +33462,18 @@ impl Compiler {
                         }
                         _ => {
                             // Expression to BYREF: allocate temp.
-                            let val = self.compile_expr(fb, inner_arg)?;
+                            // WSTRING expression -> BYREF STRING parameter:
+                            // convert to ANSI before storing in the temp so
+                            // the callee does not read UTF-16 as ANSI and
+                            // stop after the first character (batch31 029).
+                            let val = if matches!(param.pb_type, PbType::String)
+                                && self.expr_is_wstring(inner_arg)
+                            {
+                                let wval = self.compile_expr(fb, inner_arg)?;
+                                fb.call(&IrType::Ptr, "pb_acode", &[wval, fb.const_i32(-1)])
+                            } else {
+                                self.compile_expr(fb, inner_arg)?
+                            };
                             // The temp must have the PARAMETER's storage width,
                             // not the expression's natural type.  PB arithmetic
                             // is carried in x86_fp80, so `Sub P(x As Single)`
@@ -33269,6 +33709,22 @@ impl Compiler {
         fb.store(&end_conv, &end_ptr);
         let step_ptr = fb.alloca(&bound_ty);
         fb.store(&step_val, &step_ptr);
+        // batch31 010: PBWin10 runs a narrow integer FOR counter (BYTE /
+        // INTEGER / WORD / DWORD) through a hidden 32-bit control counter and
+        // only truncates the value into the user variable.  Probe
+        // (C:\g31\fp\loopprobe.bas): `FOR intR AS INTEGER = 1 TO 100000`
+        // executes 100000 times with final intR = -31071 (100001 truncated),
+        // and `FOR bR AS BYTE = 1 TO 254` ends with bR = 255.  Incrementing
+        // the i16/i8 variable itself wrapped at 32767 (sext -32768 <= 100000)
+        // and looped forever.  Wide (QUAD/PTR) counters keep using the
+        // variable directly in i64.
+        let ctl_ptr = if wide {
+            None
+        } else {
+            let p = fb.alloca(&IrType::I32);
+            fb.store(&start_conv, &p);
+            Some(p)
+        };
 
         let cond_label = fb.next_label("for.cond");
         let body_label = fb.next_label("for.body");
@@ -33279,15 +33735,15 @@ impl Compiler {
 
         // Condition
         fb.label(&cond_label);
-        let cur_val = self.compile_expr(fb, &Expr::Variable(for_stmt.var.clone()))?;
         let cur = if wide {
+            let cur_val = self.compile_expr(fb, &Expr::Variable(for_stmt.var.clone()))?;
             if cur_val.ty == IrType::Ptr {
                 fb.ptrtoint64(&cur_val)
             } else {
                 self.to_i64(fb, &cur_val)
             }
         } else {
-            self.to_i32(fb, &cur_val)
+            fb.load(&IrType::I32, ctl_ptr.as_ref().unwrap())
         };
         let end = fb.load(&bound_ty, &end_ptr);
         let step = fb.load(&bound_ty, &step_ptr);
@@ -33323,18 +33779,22 @@ impl Compiler {
 
         // Increment
         fb.label(&incr_label);
-        let cur2_val = self.compile_expr(fb, &Expr::Variable(for_stmt.var.clone()))?;
-        let cur2 = if wide {
-            if cur2_val.ty == IrType::Ptr {
+        let step2 = fb.load(&bound_ty, &step_ptr);
+        let next = if wide {
+            let cur2_val = self.compile_expr(fb, &Expr::Variable(for_stmt.var.clone()))?;
+            let cur2 = if cur2_val.ty == IrType::Ptr {
                 fb.ptrtoint64(&cur2_val)
             } else {
                 self.to_i64(fb, &cur2_val)
-            }
+            };
+            fb.add(&cur2, &step2)
         } else {
-            self.to_i32(fb, &cur2_val)
+            let cp = ctl_ptr.as_ref().unwrap();
+            let cur2 = fb.load(&IrType::I32, cp);
+            let next = fb.add(&cur2, &step2);
+            fb.store(&next, cp);
+            next
         };
-        let step2 = fb.load(&bound_ty, &step_ptr);
-        let next = fb.add(&cur2, &step2);
         let next_var = self.convert_value(fb, &next, &var_ir, &var_pb);
         fb.store(&next_var, &var_ptr);
         fb.br(&cond_label);
@@ -34894,6 +35354,52 @@ impl Compiler {
         let filenum = self.compile_expr(fb, &pf.file_num)?;
         let filenum_i32 = self.to_i32(fb, &filenum);
         for (arg, sep) in pf.args.iter().zip(pf.separators.iter()) {
+            // PRINT #f, udtVar : PBWin writes the UDT's raw bytes.  Encode
+            // CURRENCY fields to PBWin's scaled 64-bit image in a temporary
+            // copy so the file matches PBWin's on-disk format (batch31 029).
+            if let Some(PbType::UserDefined(tname)) = self.expr_pb_type(arg) {
+                let norm = normalize_name(&tname);
+                let layout_info = self.type_layouts.get(&norm).map(|l| {
+                    let size = l
+                        .fields
+                        .iter()
+                        .map(|f| self.ir_size_bytes(&f.ir_type))
+                        .sum::<u32>() as i32;
+                    let cur: Vec<u32> = l
+                        .fields
+                        .iter()
+                        .filter(|f| matches!(f.pb_type, PbType::Cur | PbType::CurX))
+                        .map(|f| f.offset)
+                        .collect();
+                    (size, cur)
+                });
+                if let Some((size, cur)) = layout_info {
+                    if size > 0 {
+                        if let Some((ptr, _, _)) = self.lvalue_ptr(fb, arg) {
+                            let tmp =
+                                fb.alloca(&IrType::Array(size as usize, Box::new(IrType::I8)));
+                            fb.call_void("pb_type_set", &[tmp.clone(), ptr, fb.const_i32(size)]);
+                            for off in cur {
+                                fb.call_void(
+                                    "pb_type_encode_currency",
+                                    &[tmp.clone(), fb.const_i32(off as i32)],
+                                );
+                            }
+                            fb.call_void(
+                                "pb_print_file_raw",
+                                &[filenum_i32.clone(), tmp, fb.const_i32(size)],
+                            );
+                            if matches!(sep, Some(',')) {
+                                fb.call_void(
+                                    "pb_print_file_comma",
+                                    std::slice::from_ref(&filenum_i32),
+                                );
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
             let is_wide = self.expr_is_wstring(arg);
             let val = self.compile_expr(fb, arg)?;
             if val.ty == IrType::Ptr {
@@ -38790,12 +39296,16 @@ impl Compiler {
                 _ => return None,
             }
         }
-        let digits = digits.trim_start_matches('0');
+        let mut digits = digits.trim_start_matches('0').to_string();
         if digits.is_empty() {
             return Some("0xK00000000000000000000".to_string());
         }
-        if digits.len() > 38 {
-            return None;
+        /* PB/Win truncates a decimal literal beyond 18 significant digits
+        (batch31 014: 3.14159265358979323846## behaves as ...323). */
+        if digits.len() > 18 {
+            let dropped = digits.len() - 18;
+            digits.truncate(18);
+            frac -= dropped as i32;
         }
         let n = digits.parse::<u128>().ok()?;
         if n == 0 {
@@ -38833,9 +39343,21 @@ impl Compiler {
                 den = den0;
                 let shift = 63 - e;
                 if shift >= 0 {
-                    let num = n.checked_shl(shift as u32)?;
-                    q = num / den;
-                    rem = num % den;
+                    /* Long division instead of n << shift: the shifted
+                    numerator overflows u128 for normal decimals such as
+                    3.14159265358979323846 (batch31 014). */
+                    q = n / den0;
+                    rem = n % den0;
+                    for _ in 0..shift {
+                        q = q.checked_mul(2)?;
+                        let bit = rem >= den0 - rem;
+                        if bit {
+                            rem -= den0 - rem;
+                            q |= 1;
+                        } else {
+                            rem += rem;
+                        }
+                    }
                 } else {
                     let d2 = den.checked_shl((-shift) as u32)?;
                     q = n / d2;
@@ -38923,6 +39445,7 @@ impl Compiler {
             PbType::Double | PbType::Ext => Some(5), // VT_R8
             PbType::Cur | PbType::CurX => Some(6),   // VT_CY
             PbType::WString => Some(8),              // VT_BSTR
+            PbType::String => Some(8),               // VT_BSTR (ANSI -> wide: ansi helpers)
             _ => None,
         }
     }
@@ -44374,26 +44897,36 @@ impl Compiler {
         // Returns 1-based position, or 0 if not found
         // WSTRING (batch 281): search by UTF-16 code unit; an ANSI side is
         // auto-converted to UTF-16 so both operands share one encoding.
-        let (main_is_wide, needle_is_wide) = if args.len() >= 3 {
-            (
-                self.expr_is_wstring(&args[1]),
-                self.expr_is_wstring(&args[2]),
-            )
-        } else {
-            (
-                self.expr_is_wstring(&args[0]),
-                self.expr_is_wstring(&args[1]),
-            )
-        };
+        // Generic argument parsing turns the ANY prefix into a
+        // StringLit("__ANY__") sentinel followed by the match string:
+        //   INSTR(start, main$, ANY chars$) -> [start, main, sentinel, chars]
+        //   INSTR(main$, ANY chars$)        -> [main, sentinel, chars]
+        // batch31 039 PB_XML.inc uses INSTR(CPtr, XML$, ANY "<>") and the old
+        // code mistook the sentinel itself for the needle (always returned 0).
+        let is_any_sentinel = |e: &Expr| matches!(e, Expr::StringLit(s) if s == "__ANY__");
+        let (start_expr, main_expr, needle_expr, any_mode): (Option<&Expr>, &Expr, &Expr, bool) =
+            if args.len() >= 4 && is_any_sentinel(&args[2]) {
+                (Some(&args[0]), &args[1], &args[3], true)
+            } else if args.len() >= 3 && is_any_sentinel(&args[1]) {
+                (None, &args[0], &args[2], true)
+            } else if args.len() >= 3 {
+                (Some(&args[0]), &args[1], &args[2], false)
+            } else {
+                (None, &args[0], &args[1], false)
+            };
+        let (main_is_wide, needle_is_wide) = (
+            self.expr_is_wstring(main_expr),
+            self.expr_is_wstring(needle_expr),
+        );
         if main_is_wide || needle_is_wide {
-            let start = if args.len() >= 3 {
-                let st = self.compile_expr(fb, &args[0])?;
+            let start = if let Some(se) = start_expr {
+                let st = self.compile_expr(fb, se)?;
                 self.to_i64(fb, &st)
             } else {
                 fb.const_i64(1)
             };
-            let main_v = self.compile_expr(fb, &args[if args.len() >= 3 { 1 } else { 0 }])?;
-            let needle_v = self.compile_expr(fb, &args[if args.len() >= 3 { 2 } else { 1 }])?;
+            let main_v = self.compile_expr(fb, main_expr)?;
+            let needle_v = self.compile_expr(fb, needle_expr)?;
             let m = if main_is_wide {
                 main_v
             } else {
@@ -44412,26 +44945,32 @@ impl Compiler {
                     std::slice::from_ref(&needle_v),
                 )
             };
-            return Ok(fb.call(&IrType::I64, "pb_wide_instr", &[m, n, start]));
+            let fname = if any_mode {
+                "pb_wide_instr_any"
+            } else {
+                "pb_wide_instr"
+            };
+            return Ok(fb.call(&IrType::I64, fname, &[m, n, start]));
         }
         // Byte string: use the BSTR byte length, not strstr/strlen, so an
         // embedded NUL in either operand stays part of the search text.
-        let (haystack, needle, start_i64) = if args.len() >= 3 {
-            let start = self.compile_expr(fb, &args[0])?;
+        let (haystack, needle, start_i64) = if let Some(se) = start_expr {
+            let start = self.compile_expr(fb, se)?;
             let start_i64 = self.to_i64(fb, &start);
-            let h = self.compile_expr(fb, &args[1])?;
-            let n = self.compile_expr(fb, &args[2])?;
+            let h = self.compile_expr(fb, main_expr)?;
+            let n = self.compile_expr(fb, needle_expr)?;
             (h, n, start_i64)
         } else {
-            let h = self.compile_expr(fb, &args[0])?;
-            let n = self.compile_expr(fb, &args[1])?;
+            let h = self.compile_expr(fb, main_expr)?;
+            let n = self.compile_expr(fb, needle_expr)?;
             (h, n, fb.const_i64(1))
         };
-        Ok(fb.call(
-            &IrType::I64,
-            "pb_bstr_instr",
-            &[haystack, needle, start_i64],
-        ))
+        let fname = if any_mode {
+            "pb_bstr_instr_any"
+        } else {
+            "pb_bstr_instr"
+        };
+        Ok(fb.call(&IrType::I64, fname, &[haystack, needle, start_i64]))
     }
 
     fn builtin_ucase(&mut self, fb: &mut FunctionBuilder, args: &[Expr]) -> PbResult<Val> {
@@ -44670,7 +45209,13 @@ impl Compiler {
         let null_ptr = fb.gep_byte(&buf, &actual_n);
         let zero_byte = fb.const_i8(0);
         fb.store(&zero_byte, &null_ptr);
-        Ok(self.bstr_from_buf(fb, &buf))
+        // STRING$(n, 0) is a buffer of NUL bytes (batch31 038 used it as
+        // BCryptGenRandom output).  bstr_from_buf measures with strlen and
+        // returned an empty string for that, letting the API overwrite a
+        // read-only literal.  Build the BSTR with the explicit count instead.
+        let bstr = fb.call(&IrType::Ptr, "pb_bstr_alloc", &[buf.clone(), actual_n]);
+        fb.call_void("free", std::slice::from_ref(&buf));
+        Ok(bstr)
     }
 
     /// STRING$$(Count&, Character%) / Character$$ — CHW STRING$/STRING$$
@@ -44743,6 +45288,30 @@ impl Compiler {
             self.to_f64(fb, &val)
         };
         if args.len() < 2 {
+            // batch31 010: PBWin10's default FORMAT$(CUR/CURRENCYX) uses the
+            // fixed-point precision (CUR 4 decimals, CURRENCYX 2 decimals)
+            // instead of the generic 16-digit double formatter.
+            match self.expr_pb_type(&args[0]) {
+                Some(PbType::Cur) => {
+                    let d = fb.const_i32(4);
+                    return Ok(fb.call(&IrType::Ptr, "pb_format_currency", &[f64_val, d]));
+                }
+                Some(PbType::CurX) => {
+                    let d = fb.const_i32(2);
+                    return Ok(fb.call(&IrType::Ptr, "pb_format_currency", &[f64_val, d]));
+                }
+                // batch31 024: PBWin10 FORMAT$ with no mask uses 7 significant
+                // digits for SINGLE and 15 for DOUBLE (probe fmtprobe.bas).
+                Some(PbType::Single) => {
+                    let d = fb.const_i32(7);
+                    return Ok(fb.call(&IrType::Ptr, "pb_format_digits", &[f64_val, d]));
+                }
+                Some(PbType::Double) => {
+                    let d = fb.const_i32(15);
+                    return Ok(fb.call(&IrType::Ptr, "pb_format_digits", &[f64_val, d]));
+                }
+                _ => {}
+            }
             // no second arg: default formatting (STR$ without leading space)
             let (n, _) = self.module.add_string_constant("");
             let fmt = Val::new(n, IrType::Ptr);
@@ -44921,7 +45490,15 @@ impl Compiler {
         // Start (counted from right) — both must be accepted.
         let starts_with_int = matches!(args[0], Expr::IntegerLit(_))
             || matches!(args[0], Expr::UnaryOp(UnaryOp::Neg, _))
-            || matches!(args[0], Expr::Negate(_));
+            || matches!(args[0], Expr::Negate(_))
+            // batch31 023: `REMAIN$(st, s, "ext")` with a numeric variable
+            // or expression in the Start slot. REMAIN$ has no 3-arg form
+            // without Start, so a numeric first arg in a 3+ arg call is Start.
+            || (args.len() >= 3
+                && matches!(
+                    self.expr_pb_type(&args[0]),
+                    Some(ref t) if !Self::is_string_pb(t)
+                ));
         let (start_idx, main_idx): (Option<usize>, usize) = if starts_with_int {
             (Some(0), 1)
         } else {
@@ -44929,7 +45506,8 @@ impl Compiler {
         };
         let main = self.compile_expr(fb, &args[main_idx])?;
         let start_val = if let Some(si) = start_idx {
-            self.compile_expr(fb, &args[si])?
+            let raw = self.compile_expr(fb, &args[si])?;
+            self.to_i64(fb, &raw)
         } else {
             fb.const_i64(1)
         };
@@ -46210,5 +46788,22 @@ fn infer_type_from_name(name: &str) -> PbType {
         PbType::String
     } else {
         PbType::Long
+    }
+}
+
+#[cfg(test)]
+mod f80_literal_tests {
+    use super::Compiler;
+
+    #[test]
+    fn long_decimal_uses_long_division_and_pbwin_18_digit_rule() {
+        assert_eq!(
+            Compiler::f80_literal_hex("3.14159265358979323846").as_deref(),
+            Some("0xK4000C90FDAA22168C20E")
+        );
+        assert_eq!(
+            Compiler::f80_literal_hex("3.14159265358979323999").as_deref(),
+            Some("0xK4000C90FDAA22168C20E")
+        );
     }
 }

@@ -215,6 +215,7 @@ __declspec(dllimport) SAFEARRAY* __stdcall SafeArrayCreateVector(VARTYPE vt, lon
 __declspec(dllimport) long __stdcall SafeArrayAccessData(SAFEARRAY* psa, void** ppvData);
 __declspec(dllimport) long __stdcall SafeArrayUnaccessData(SAFEARRAY* psa);
 __declspec(dllimport) long __stdcall SafeArrayDestroy(SAFEARRAY* psa);
+__declspec(dllimport) long __stdcall SafeArrayCopy(SAFEARRAY* psa, SAFEARRAY** ppsaOut);
 __declspec(dllimport) long __stdcall SafeArrayGetLBound(SAFEARRAY* psa, unsigned int nDim, long* plLbound);
 __declspec(dllimport) long __stdcall SafeArrayGetUBound(SAFEARRAY* psa, unsigned int nDim, long* plUbound);
 #endif
@@ -1128,6 +1129,36 @@ long long pb_bstr_instr(const char* main_s, const char* match_s, long long start
     }
     for (long long i = from; i + nlen <= mlen; i++) {
         if (memcmp(main_s + i, match_s, (size_t)nlen) == 0) return i + 1;
+    }
+    return 0;
+}
+
+/* INSTR(..., ANY matchchars$): return the 1-based position of the first
+   character that occurs anywhere in match_s.  start semantics mirror
+   pb_bstr_instr (negative = right-to-left, absolute position returned). */
+long long pb_bstr_instr_any(const char* main_s, const char* match_s, long long start) {
+    if (!main_s || !match_s) return 0;
+    long long mlen = (long long)pb_str_len(main_s);
+    long long nlen = (long long)pb_str_len(match_s);
+    if (start == 0 || mlen == 0 || nlen == 0) return 0;
+    long long from;
+    int reverse = 0;
+    if (start < 0) { reverse = 1; from = mlen + start; }
+    else { from = start - 1; }
+    if (from < 0) from = 0;
+    if (from >= mlen) return 0;
+    if (reverse) {
+        for (long long i = from; i >= 0; i--) {
+            for (long long j = 0; j < nlen; j++) {
+                if (main_s[i] == match_s[j]) return i + 1;
+            }
+        }
+        return 0;
+    }
+    for (long long i = from; i < mlen; i++) {
+        for (long long j = 0; j < nlen; j++) {
+            if (main_s[i] == match_s[j]) return i + 1;
+        }
     }
     return 0;
 }
@@ -3695,6 +3726,111 @@ char* pb_format_using(double val, const char* fmt) {
     return format_with_mode(val, fmt, 1);
 }
 
+/* batch31 010: PBWin10 default FORMAT$(CUR) prints at most 4 decimal
+ * places (CURRENCY fixed-point scale 10000) and FORMAT$(CURRENCYX) at most
+ * 2 (probe C:\g31\fp\fmtprobe3/4.bas: CUR 245.565@ -> "245.565",
+ * 1.23456@ -> "1.2346"; CURRENCYX var 245.565@@ -> "245.56",
+ * 12.3456@@ -> "12.35").  Trailing zeros and a trailing dot are stripped, a
+ * leading zero before the point is omitted for |v| < 1 (".5", "-.5").  PB64
+ * stores CUR/CURX as double; this formats the double with the PBWin variable
+ * precision and avoids exposing binary noise like 245.5650024414062. */
+char* pb_format_currency(double val, int decimals) {
+    char raw[512];
+    if (decimals < 0) decimals = 0;
+    if (decimals > 15) decimals = 15;
+    /* batch31 010: PBWin CUR/CURRENCYX are exact fixed-point decimals and
+     * FORMAT$ rounds half-to-even on the decimal digits (probe curprobe.bas:
+     * 245.565@@ -> 245.56, 245.575@@ -> 245.58, 2.675@@ -> 2.68,
+     * 2.685@@ -> 2.68).  printf("%.*f") uses the binary double value
+     * (245.565 -> 245.57, 2.675 -> 2.67).  "%.15g" first recovers the clean
+     * 15-significant-digit decimal ("245.565", "2.675") without binary noise,
+     * then round that decimal string explicitly with ties-to-even.  Tiny or
+     * huge magnitudes whose %g form is scientific fall back to *.f, which
+     * already has the requested decimal scale. */
+    snprintf(raw, sizeof(raw), "%.15g", val);
+    if (strchr(raw, 'e') || strchr(raw, 'E')) {
+        snprintf(raw, sizeof(raw), "%.*f", decimals, val);
+    }
+    {
+        const char* p = raw;
+        int neg = 0;
+        int il = 0, fl = 0;
+        char intp[256], frac[64];
+        char comb[320];
+        if (*p == '-') { neg = 1; p++; }
+        while (*p && *p != '.') {
+            if (il < 255) intp[il++] = *p;
+            p++;
+        }
+        intp[il] = 0;
+        if (*p == '.') p++;
+        while (*p && fl < 63) frac[fl++] = *p++;
+        frac[fl] = 0;
+        if (il == 0) { intp[il++] = '0'; intp[il] = 0; }
+        memcpy(comb, intp, (size_t)il);
+        memcpy(comb + il, frac, (size_t)fl);
+        int total = il + fl;
+        int dec = decimals;
+        if (dec < fl) {
+            int cut = il + dec;
+            int first = comb[cut] - '0';
+            int tailnz = 0, i;
+            for (i = cut + 1; i < total; i++) {
+                if (comb[i] != '0') { tailnz = 1; break; }
+            }
+            int up = 0;
+            if (first > 5) up = 1;
+            else if (first == 5) {
+                if (tailnz) up = 1;
+                else if ((comb[cut - 1] - '0') & 1) up = 1;
+            }
+            total = cut;
+            if (up) {
+                i = total - 1;
+                while (i >= 0 && comb[i] == '9') { comb[i] = '0'; i--; }
+                if (i >= 0) comb[i]++;
+                else {
+                    memmove(comb + 1, comb, (size_t)total);
+                    comb[0] = '1';
+                    total++;
+                }
+            }
+        } else {
+            dec = fl;
+        }
+        il = total - dec;
+        /* trim trailing zeros in the fraction (dec shrinks as well) */
+        while (dec > 0 && comb[total - 1] == '0') { total--; dec--; }
+        {
+            int allzero = 1, i;
+            for (i = 0; i < il; i++) if (comb[i] != '0') allzero = 0;
+            for (i = 0; i < dec; i++) if (comb[il + i] != '0') allzero = 0;
+            if (allzero) neg = 0;
+        }
+        {
+            char out[512];
+            int oi = 0, i;
+            if (neg) out[oi++] = '-';
+            if (il == 1 && comb[0] == '0' && dec > 0) {
+                /* omit leading zero for |v| < 1, matching PBWin */
+            } else {
+                for (i = 0; i < il; i++) out[oi++] = comb[i];
+            }
+            if (dec > 0) {
+                out[oi++] = '.';
+                for (i = 0; i < dec; i++) out[oi++] = comb[il + i];
+            }
+            if (oi == 0) out[oi++] = '0';
+            out[oi] = 0;
+            {
+                char* r = (char*)malloc((size_t)oi + 1);
+                memcpy(r, out, (size_t)oi + 1);
+                return bstr_from_buf(r);
+            }
+        }
+    }
+}
+
 /* digits form: 1..18 significant digits (default 16 for fork's double) */
 char* pb_format_digits(double val, int digits) {
     if (digits < 1) digits = 16;      /* CHW default 7 single / 16 precise */
@@ -3822,6 +3958,45 @@ static int pb_split_fields(const char* str, const char* delim, int mode,
         return n;
     }
 
+    /* ---- mode 3: default comma with PowerBASIC CSV quoting ----
+     * batch31 021: unquoted PARSECOUNT/PARSE$ treat a quoted field as a unit,
+     * so commas inside quotes do not split; the first closing quote ends the
+     * field (no "" escape), and trailing characters up to the next comma are
+     * discarded. Explicit delimiter "," stays naive (mode 0). */
+    if (mode == 3) {
+        const char* p = str;
+        while (1) {
+            const char* q = p;
+            while (*q == ' ') q++;
+            const char* fs;
+            const char* fe;
+            if (*q == '"') {
+                q++;
+                fs = q;
+                while (*q != '\0' && *q != '"') q++;
+                fe = q;
+                if (*q == '"') q++;
+                while (*q != '\0' && *q != ',') q++;
+            } else {
+                fs = p;
+                const char* e = p;
+                while (*e != '\0' && *e != ',') e++;
+                const char* ts = fs;
+                const char* te = e;
+                while (ts < e && *ts == ' ') ts++;
+                while (te > ts && *(te - 1) == ' ') te--;
+                fs = ts;
+                fe = te;
+                q = e;
+            }
+            if (n < cap) { fstart[n] = fs; fend[n] = fe; }
+            n++;
+            if (*q == '\0') break;
+            p = q + 1;
+        }
+        return n;
+    }
+
     /* ---- text modes ---- */
     const char* p = str;
     const char* start = str;
@@ -3832,26 +4007,12 @@ static int pb_split_fields(const char* str, const char* delim, int mode,
             if (dlen > 0 && memchr(delim, *p, dlen) != NULL) { at_delim = 1; adv = 1; }
         } else if (mode == 0) {
             if (dlen > 0 && strncmp(p, delim, dlen) == 0) { at_delim = 1; adv = dlen; }
-        } else if (mode == 3) {
-            if (*p == ',') { at_delim = 1; adv = 1; }
         }
         int at_end = (*p == '\0');
 
         if (at_delim || at_end) {
             const char* fs = start;
             const char* fe = p;
-            if (mode == 3) {
-                /* default comma: quoted field -> inner content; else trim */
-                if (fs < fe && *fs == '"') {
-                    const char* q = fs + 1;
-                    while (q < fe && *q != '"') q++;
-                    fs = fs + 1;
-                    fe = q;                      /* chars after quote discarded */
-                } else {
-                    while (fs < fe && (*fs == ' ' || *fs == '"')) fs++;
-                    while (fe > fs && (*(fe - 1) == ' ' || *(fe - 1) == '"')) fe--;
-                }
-            }
             if (n < cap) { fstart[n] = fs; fend[n] = fe; }
             n++;
             if (at_end) break;
@@ -3954,8 +4115,8 @@ void pb_parse_array(const char* str, const char* delim, int mode,
                 int n = 0;
                 while (*q != '\0') {
                     if (*q == '"') {
-                        if (*(q + 1) == '"') { buf[n++] = '"'; q += 2; continue; }
-                        q++;  /* closing quote */
+                        /* PowerBASIC closes at the first quote; no "" escape. */
+                        q++;
                         break;
                     }
                     buf[n++] = *q++;
@@ -4769,6 +4930,13 @@ void pb_print_file_newline(int filenum) {
         pb_file_write_newline(filenum);
 }
 
+/* Raw binary UDT write for PRINT #f, udtVar. */
+void pb_print_file_raw(int filenum, const void* data, int len) {
+    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]
+        && data && len > 0)
+        pb_file_write_ansi(filenum, (const char*)data, (size_t)len);
+}
+
 /* batch 365: CHW PRINT# comma semantics - advance to the next 14-column
    print zone.  The zone boundary is a multiple of 14 in the zero-based
    output column, so a 14-character item followed by a comma pads a full
@@ -4842,24 +5010,39 @@ char* pb_line_input(int filenum) {
         free(w);
         return out;
     }
-    /* ANSI sequential file: byte-oriented fgets, as before.  A DOS EOF marker
-       (CHR$(26)) truncates the line and latches EOF for later reads, matching
-       the WIDE reader and PBWin10. */
+    /* ANSI sequential file: byte-oriented reader.  Preserve embedded NUL
+       bytes (batch31 029: LINE INPUT reads a PBWin binary UDT image whose
+       CURRENCY fields contain zero bytes; fgets+strlen truncated at the
+       first NUL and zeroed every field).  CR/LF handling matches the old
+       fgets path: LF terminates, a trailing CR is stripped. */
     {
-        char buf[4096];
-        char* eof_mark;
+        size_t cap = 256, n = 0;
+        char* buf;
+        int c;
         if (file_wide_eof[filenum]) return pb_bstr_alloc("", 0);
-        if (fgets(buf, sizeof(buf), file_handles[filenum]) == NULL)
-            return pb_bstr_alloc("", 0);
-        eof_mark = strchr(buf, 0x1A);
-        if (eof_mark != NULL) {
-            *eof_mark = '\0';
-            file_wide_eof[filenum] = 1;
+        buf = (char*)malloc(cap);
+        if (!buf) return pb_bstr_alloc("", 0);
+        for (;;) {
+            c = fgetc(file_handles[filenum]);
+            if (c == EOF) break;
+            if (c == 0x1A) { file_wide_eof[filenum] = 1; break; }
+            if (c == '\n') break;
+            if (n + 1 >= cap) {
+                char* nb;
+                cap *= 2;
+                nb = (char*)realloc(buf, cap);
+                if (!nb) break;
+                buf = nb;
+            }
+            buf[n++] = (char)c;
         }
-        int len = (int)strlen(buf);
-        if (len > 0 && buf[len-1] == '\n') { buf[len-1] = '\0'; len--; }
-        if (len > 0 && buf[len-1] == '\r') { buf[len-1] = '\0'; len--; }
-        return pb_bstr_alloc(buf, (unsigned int)len);
+        if (n > 0 && buf[n-1] == '\r') n--;
+        buf[n] = 0;
+        {
+            char* out = pb_bstr_alloc(buf, (unsigned int)n);
+            free(buf);
+            return out;
+        }
     }
 }
 
@@ -5348,7 +5531,7 @@ static int pb_parse_x87_decimal(const char* s, pb_x87_t* out) {
         }
     }
     int exp = 0;
-    if (*p == 'e' || *p == 'E') {
+    if (*p == 'e' || *p == 'E' || *p == 'd' || *p == 'D') {
         p++;
         int esign = 1;
         if (*p == '+' || *p == '-') { esign = (*p == '-' ? -1 : 1); p++; }
@@ -10559,6 +10742,23 @@ void pb_get_str(int filenum, long long pos, char** dest) {
             if (file_modes[filenum] == 4) off *= (long long)rec_len[filenum];
             _fseeki64(file_handles[filenum], off, SEEK_SET);
         }
+        /* BINARY mode: PBWin fills the existing string buffer with raw
+           bytes (LEN(dest) bytes, no length prefix).  Sample 039 pre-sizes
+           XML$ with SPACE$(LOF(XF)) then does GET XF, , XML$.  The old
+           prefix-based reader consumed "<C" as a 17212-byte length and lost
+           the start of the XML stream.  RANDOM mode keeps the 2-byte LE
+           length prefix protocol. */
+        if (file_modes[filenum] == 3) {
+            long long want = (*dest != NULL) ? (long long)SysStringByteLen(*dest) : 0;
+            if (want <= 0) { *dest = pb_bstr_alloc("", 0); return; }
+            char* tmp = (char*)malloc((size_t)want);
+            if (!tmp) return;
+            size_t rb = fread(tmp, 1, (size_t)want, file_handles[filenum]);
+            char* nb = pb_bstr_alloc(tmp, (long)rb);
+            free(tmp);
+            if (nb) *dest = nb;
+            return;
+        }
         unsigned char hdr[2] = { 0, 0 };
         size_t got = fread(hdr, 1, 2, file_handles[filenum]);
         unsigned long n = 0;
@@ -11082,6 +11282,38 @@ long long pb_wide_instr(const char* main_s, const char* match_s, long long start
             if (a != b) break;
         }
         if (j == nlen) return i + 1;
+    }
+    return 0;
+}
+
+/* UTF-16 INSTR(..., ANY matchchars$). */
+long long pb_wide_instr_any(const char* main_s, const char* match_s, long long start) {
+    if (!main_s || !match_s) return 0;
+    long long mlen = (long long)pb_wstr_len(main_s);
+    long long nlen = (long long)pb_wstr_len(match_s);
+    if (start == 0 || mlen == 0 || nlen == 0) return 0;
+    long long from;
+    int reverse = 0;
+    if (start < 0) { reverse = 1; from = mlen + start; }
+    else { from = start - 1; }
+    if (from < 0) from = 0;
+    if (from >= mlen) return 0;
+    if (reverse) {
+        for (long long i = from; i >= 0; i--) {
+            unsigned short a = (unsigned short)((unsigned char)main_s[i*2] | ((unsigned short)(unsigned char)main_s[i*2+1] << 8));
+            for (long long j = 0; j < nlen; j++) {
+                unsigned short b = (unsigned short)((unsigned char)match_s[j*2] | ((unsigned short)(unsigned char)match_s[j*2+1] << 8));
+                if (a == b) return i + 1;
+            }
+        }
+        return 0;
+    }
+    for (long long i = from; i < mlen; i++) {
+        unsigned short a = (unsigned short)((unsigned char)main_s[i*2] | ((unsigned short)(unsigned char)main_s[i*2+1] << 8));
+        for (long long j = 0; j < nlen; j++) {
+            unsigned short b = (unsigned short)((unsigned char)match_s[j*2] | ((unsigned short)(unsigned char)match_s[j*2+1] << 8));
+            if (a == b) return i + 1;
+        }
     }
     return 0;
 }
@@ -13607,6 +13839,32 @@ void pb_type_set_str(void* dest, const char* src, unsigned int size) {
     if (n < size) memset((char*)dest + n, ' ', size - n);
 }
 
+/* PBWin stores CURRENCY as a 64-bit signed integer scaled by 10000.  The
+   fork carries CURRENCY values as doubles in expressions/UDT fields, so a
+   raw UDT image loaded from a PBWin-written file (TYPE SET u = str) must
+   decode each currency slot after the byte copy (batch31 029). */
+void pb_type_decode_currency(void* base, int offset) {
+    long long q;
+    double d;
+    if (!base) return;
+    memcpy(&q, (char*)base + offset, 8);
+    /* Already decoded by an earlier TYPE SET (e.g. variant bytes copied
+       back out of a PowerCollection): a double bit pattern is ~4.6e18,
+       far outside the scaled-currency range of +/-9.22e14. */
+    if (q > 100000000000000000LL || q < -100000000000000000LL) return;
+    d = (double)q / 10000.0;
+    memcpy((char*)base + offset, &d, 8);
+}
+
+void pb_type_encode_currency(void* base, int offset) {
+    double d;
+    long long q;
+    if (!base) return;
+    memcpy(&d, (char*)base + offset, 8);
+    q = (long long)(d >= 0.0 ? d * 10000.0 + 0.5 : d * 10000.0 - 0.5);
+    memcpy((char*)base + offset, &q, 8);
+}
+
 /* TYPE SET with USING: bytes after the source are filled with the first
    character of the USING string; a NULL/empty pad falls back to spaces. */
 void pb_type_set_str_pad(void* dest, const char* src, unsigned int size, const char* pad_str) {
@@ -14650,6 +14908,12 @@ int pb_graphic_render_common(char* name, int x1, int y1, int x2, int y2, int wan
             sh = bm[8] | (bm[9] << 8) | (bm[10] << 16) | (bm[11] << 24);
         }
         if (sw > 0 && sh > 0) { src_w = sw; src_h = sh; }
+        /* PBWin's GRAPHIC RENDER BITMAP coordinates are inclusive: a
+           standalone GRAPHIC WINDOW rendering a 126x39 bitmap with
+           (100,100)-(226,139) occupies 127x40 pixels (batch31 043, measured
+           1px wider/taller on PBWin).  The control-target heuristics below
+           keep their own inclusive-endpoint corrections. */
+        if (!g_gr_ctl_hwnd && w > 0 && h > 0) { w++; h++; }
         /* PBWin treats (0,0)-(99,99) as the full native 100x100 source, and
            a request that exactly matches the source is a 1:1 copy.  It adds
            the inclusive endpoint only when the request actually grows past
@@ -14733,7 +14997,7 @@ int pb_graphic_render_common(char* name, int x1, int y1, int x2, int y2, int wan
            jagged text seen in Gary Beene 0941's 259x66 "about" bitmap). */
         int old_mode = SetStretchBltMode(g_gr_dc, 3 /* COLORONCOLOR */);
         SetBrushOrgEx(g_gr_dc, 0, 0, 0);
-        if (sw > w || sh > h) {
+        if (sw > w || sh > h || (!g_gr_ctl_hwnd && (sw != w || sh != h))) {
             /* GetDIBits requires the bitmap not to be selected into a DC. */
             SelectObject(mdc, old);
             ok = pb_stretch_nearest_center(g_gr_dc, x1, y1, w, h, img,
@@ -19118,6 +19382,100 @@ int pb_variant_to_array(void* v, void* variant, int elem_vt) {
 #endif
 }
 
+/* batch31 030: ANSI STRING arrays and VT_ARRAY|VT_BSTR variants.
+   pb_variant_from_array / pb_variant_to_array treat VT_BSTR elements as
+   UTF-16 BSTR pointers (WSTRING arrays).  PB dynamic STRING arrays hold PB
+   ANSI strings instead, so these helpers convert per element.  PBWin10:
+   `DIM a(2) AS STRING : LET v = a()` yields VARIANTVT = %VT_BSTR + %VT_ARRAY
+   and `LET b() = v` restores the ANSI strings. */
+void pb_variant_from_ansi_array(void* v, void* out) {
+#if defined(__ANDROID__)
+    (void)v; (void)out;
+#else
+    pb_dyn_array* d = (pb_dyn_array*)v;
+    SAFEARRAY* psa;
+    void* pdata;
+    if (!out) return;
+    *(unsigned short*)out = 0;
+    *(void**)((char*)out + 8) = NULL;
+    if (!d || d->count <= 0 || d->ndims != 1) return;
+    psa = SafeArrayCreateVector((VARTYPE)VT_BSTR, (long)d->lower[0], (unsigned long)d->count);
+    if (!psa) return;
+    if ((long)SafeArrayAccessData(psa, &pdata) < 0) { SafeArrayDestroy(psa); return; }
+    {
+        BSTR* dst = (BSTR*)pdata;
+        char** src = (char**)d->data;
+        long long i;
+        for (i = 0; i < d->count; ++i) {
+            const char* s = src[i];
+            int blen = s ? pb_str_len(s) : 0;
+            int n = (s && blen > 0) ? MultiByteToWideChar(0, 0, s, blen, NULL, 0) : 0;
+            BSTR wb = SysAllocStringLen(NULL, n > 0 ? n : 0);
+            if (wb && n > 0) MultiByteToWideChar(0, 0, s, blen, (short*)wb, n);
+            dst[i] = wb;
+        }
+    }
+    SafeArrayUnaccessData(psa);
+    *(unsigned short*)out = (unsigned short)(VT_ARRAY | VT_BSTR);
+    *(void**)((char*)out + 8) = psa;
+#endif
+}
+
+int pb_variant_to_ansi_array(void* v, void* variant) {
+#if defined(__ANDROID__)
+    (void)v; (void)variant;
+    return 0;
+#else
+    pb_dyn_array* d = (pb_dyn_array*)v;
+    SAFEARRAY* psa;
+    long lb = 0, ub = -1;
+    long long count;
+    void* src = NULL;
+    unsigned short vt;
+    int owned;
+    if (!variant || !d) return 0;
+    vt = *(unsigned short*)variant;
+    psa = (SAFEARRAY*)*(void**)((char*)variant + 8);
+    if ((int)vt != (VT_ARRAY | VT_BSTR) || !psa) return 0;
+    if (SafeArrayGetLBound(psa, 1, &lb) < 0) return 0;
+    if (SafeArrayGetUBound(psa, 1, &ub) < 0) return 0;
+    count = ub >= lb ? (long long)(ub - lb + 1) : 0;
+    owned = d->owns_data;
+    if (owned) {
+        pb_dynamic_array_resize(v, count, d->elem_size, 0);
+        pb_dynamic_array_set_shape(v, 1, count);
+        pb_dynamic_array_set_dim(v, 1, lb, count);
+    } else if (count > d->count) {
+        count = d->count;
+    }
+    if (count <= 0) return 1;
+    if (SafeArrayAccessData(psa, &src) < 0 || !src) return 0;
+    {
+        char** dst = (char**)d->data;
+        BSTR* s = (BSTR*)src;
+        long long i;
+        for (i = 0; i < count; ++i) {
+            if (s[i]) {
+                int nw = (int)SysStringLen(s[i]);
+                int n = WideCharToMultiByte(0, 0, (const short*)s[i], nw, NULL, 0, NULL, NULL);
+                char* tmp = n > 0 ? (char*)malloc((size_t)n + 1) : NULL;
+                if (tmp) {
+                    WideCharToMultiByte(0, 0, (const short*)s[i], nw, tmp, n, NULL, NULL);
+                    dst[i] = pb_bstr_alloc(tmp, (unsigned int)n);
+                    free(tmp);
+                } else {
+                    dst[i] = pb_bstr_alloc("", 0);
+                }
+            } else {
+                dst[i] = pb_bstr_alloc("", 0);
+            }
+        }
+    }
+    SafeArrayUnaccessData(psa);
+    return 1;
+#endif
+}
+
 /* INCR/DECR: preserve the prefix, realloc only when growing past capacity.
    Shrinking zeroes the dropped tail so a later INCR starts from defined zero
    slots (the same observable rule as REDIM PRESERVE shrink + regrow). */
@@ -19621,6 +19979,22 @@ static long long pb_pt_arg_long(const int* ptypes, void** pargs, int nargs, int 
     }
 }
 
+/* batch31 018/020: TimeDiff writes its sign/day/hour/minute/second results
+ * through ByRef LONG arguments (all marshalled as pointers by emit_object_call_args). */
+static void pb_pt_write_long(const int* ptypes, void** pargs, int nargs, int i, long v) {
+    if (!ptypes || !pargs || i < 0 || i >= nargs || !pargs[i]) return;
+    switch (ptypes[i]) {
+        case 0: *(long*)pargs[i] = v; break;
+        case 1: *(double*)pargs[i] = (double)v; break;
+        case 3: *(float*)pargs[i] = (float)v; break;
+        case 4: *(unsigned long*)pargs[i] = (unsigned long)v; break;
+        case 5: *(unsigned short*)pargs[i] = (unsigned short)v; break;
+        case 6: *(unsigned char*)pargs[i] = (unsigned char)v; break;
+        case 7: case 8: *(long long*)pargs[i] = (long long)v; break;
+        default: break;
+    }
+}
+
 static void pb_pt_result(void* presult, int rtype, long long n, const char* s) {
     if (!presult) return;
     switch (rtype) {
@@ -19688,7 +20062,35 @@ static int pb_powertime_invoke(PB_POWERTIME* o, const char* mname,
     long long n = 0;
     if (!o || o->magic != PB_PT_MAGIC) return 0;
     if (!mname) mname = "";
-    if (pb_pt_eq(mname, "Now")) {
+    if (pb_pt_eq(mname, "TimeDiff")) {
+        /* batch31 018/020: PBWin10 PowerTime.TimeDiff(other, sign, days,
+         * hours, minutes, seconds) — receiver minus other; sign = +1/-1;
+         * days/hours/minutes/seconds hold the positive magnitude.  Probe
+         * C:\g31\fp\tdprobe.bas: end 28/02/2022 - start 01/11/2021 gives
+         * sign=1 days=119 h=0 m=0 s=0; reversed gives sign=-1 days=119. */
+        PB_POWERTIME* other = NULL;
+        if (nargs >= 1 && pargs && pargs[0]) {
+            if (ptypes && ptypes[0] == 9) other = *(PB_POWERTIME**)pargs[0];
+            else other = (PB_POWERTIME*)pargs[0];
+        }
+        long long diff = 0;
+        if (other && other->magic == PB_PT_MAGIC) diff = o->ft - other->ft;
+        long long sgn = diff < 0 ? -1 : 1;
+        unsigned long long ad = diff < 0 ? (unsigned long long)(-diff) : (unsigned long long)diff;
+        long long days = (long long)(ad / 864000000000ULL);
+        unsigned long long rem = ad % 864000000000ULL;
+        long long hrs = (long long)(rem / 36000000000ULL);
+        rem %= 36000000000ULL;
+        long long mins = (long long)(rem / 600000000ULL);
+        rem %= 600000000ULL;
+        long long secs = (long long)(rem / 10000000ULL);
+        pb_pt_write_long(ptypes, pargs, nargs, 1, (long)sgn);
+        pb_pt_write_long(ptypes, pargs, nargs, 2, (long)days);
+        pb_pt_write_long(ptypes, pargs, nargs, 3, (long)hrs);
+        pb_pt_write_long(ptypes, pargs, nargs, 4, (long)mins);
+        pb_pt_write_long(ptypes, pargs, nargs, 5, (long)secs);
+        pb_pt_result(presult, rtype, 0, NULL);
+    } else if (pb_pt_eq(mname, "Now")) {
         o->ft = pb_pt_ft_now_local();
         pb_pt_result(presult, rtype, 0, NULL);
     } else if (pb_pt_eq(mname, "NowUTC")) {
@@ -19790,7 +20192,10 @@ static int pb_powertime_invoke(PB_POWERTIME* o, const char* mname,
             return 1;
         } else if (pb_pt_eq(mname, "TimeString24")) {
             buf[0] = 0;
-            GetTimeFormatA(0x400, 0x80 /*TIME_FORCE24HOURFORMAT*/, &st, "HH:mm", buf, sizeof(buf));
+            /* batch31 020: GetTimeFormatA fails (empty string) when a custom
+             * lpFormat is combined with TIME_FORCE24HOURFORMAT; "HH" already
+             * selects 24-hour output, so dwFlags must be 0. */
+            GetTimeFormatA(0x400, 0, &st, "HH:mm", buf, sizeof(buf));
             pb_pt_result(presult, rtype, 0, buf);
             return 1;
         } else if (pb_pt_eq(mname, "TimeStringFull")) {
@@ -19822,6 +20227,8 @@ static int pb_powertime_invoke(PB_POWERTIME* o, const char* mname,
 }
 
 void* pb_powercollection_new(void);
+void* pb_linklistcollection_new(void);
+void* pb_stringbuildera_new(void);
 
 void* pb_com_new(int mode, const char* progid, const char* clsid, const char* lib) {
     PB_GUID cg;
@@ -19837,6 +20244,12 @@ void* pb_com_new(int mode, const char* progid, const char* clsid, const char* li
         }
         if (pb_pt_eq(progid, "PowerCollection")) {
             return pb_powercollection_new();
+        }
+        if (pb_pt_eq(progid, "LinkListCollection")) {
+            return pb_linklistcollection_new();
+        }
+        if (pb_pt_eq(progid, "StringBuilderA")) {
+            return pb_stringbuildera_new();
         }
     }
     if (clsid && clsid[0]) {
@@ -20076,9 +20489,38 @@ static void pb_pc_arg_variant(void** pargs, const int* ptypes, int i, int nargs,
     memset(out, 0, sizeof(*out));
     if (!pargs || !ptypes || i >= nargs) return;
     switch (ptypes[i]) {
-        case 10: *out = *(PB_VARIANT*)pargs[i]; break;
-        case 12:
+        case 10: {
+            /* Deep-copy a Variant argument.  A PB Variant string can point
+               straight at a read-only literal (`LET v = "Test"`), so storing
+               the pointer shallowly and later SysFreeString-ing it in REMOVE
+               corrupts the heap (batch31 030 C0000374).  Give the collection
+               its own BSTR / SafeArray copy. */
+            const PB_VARIANT* src = (const PB_VARIANT*)pargs[i];
+            *out = *src;
+            if (out->vt == 8 && out->v.pVal) {
+                const char* s = (const char*)out->v.pVal;
+                out->v.pVal = pb_bstr_alloc(s, (unsigned int)pb_str_len(s));
+            } else if ((out->vt & VT_ARRAY) && out->v.pVal) {
+#if !defined(__ANDROID__)
+                SAFEARRAY* copy = NULL;
+                if (SafeArrayCopy((SAFEARRAY*)out->v.pVal, &copy) == 0)
+                    out->v.pVal = copy;
+                else
+                    out->v.pVal = NULL;
+#endif
+            }
+            break;
+        }
         case 2: {
+            /* ANSI PB BSTR is a raw byte string: UDT AS STRING passes binary
+               bytes (batch31 029), so copy it verbatim instead of round-tripping
+               through UTF-16 (which corrupts embedded NULs). */
+            const char* s = *(const char**)pargs[i];
+            out->vt = 8; /* VT_BSTR */
+            out->v.pVal = s ? pb_bstr_alloc(s, (unsigned int)pb_str_len(s)) : NULL;
+            break;
+        }
+        case 12: {
             wchar_t* w = pb_pc_arg_bstr(pargs, ptypes, i, nargs);
             out->vt = 8; /* VT_BSTR */
             out->v.pVal = pb_wstr_to_ansi_bstr(w);
@@ -20127,13 +20569,39 @@ static void pb_pc_copy_variant_out(PB_VARIANT* dst, const PB_VARIANT* src) {
     if (!dst || !src) return;
     *dst = *src;
     if (src->vt == 8 && src->v.pVal) {
-        wchar_t* w = (wchar_t*)src->v.pVal;
-        unsigned int n = SysStringLen(w);
-        dst->v.pVal = SysAllocStringLen(w, n);
+        /* The fork's PB_VARIANT stores VT_BSTR in ANSI form. */
+        const char* s = (const char*)src->v.pVal;
+        dst->v.pVal = pb_bstr_alloc(s, (unsigned int)pb_str_len(s));
     }
 }
 
-/* Returns 1 when the member was handled. */
+/* Returns 1 = handled OK, 2 = handled but operation failed (OBJRESULT != S_OK),
+   0 = member not found.  PBWin10 PowerCollection rejects duplicate ADD and
+   missing REMOVE/REPLACE/ITEM keys, and stores UDT AS STRING bytes verbatim
+   (batch31 029 associative arrays). */
+static int pb_pc_find_key(PB_POWERCOLLECTION* c, const wchar_t* key) {
+    int i;
+    if (!c || !key) return 0;
+    for (i = 0; i < c->count; i++) {
+        if (c->items[i].key && _wcsicmp(c->items[i].key, key) == 0) return i + 1;
+    }
+    return 0;
+}
+
+static void pb_pc_free_variant(PB_VARIANT* v) {
+    if (v && v->vt == 8 && v->v.pVal) SysFreeString((char*)v->v.pVal);
+    if (v) memset(v, 0, sizeof(*v));
+}
+
+static void pb_pc_remove_at(PB_POWERCOLLECTION* c, int idx) {
+    if (!c || idx < 1 || idx > c->count) return;
+    SysFreeString((char*)c->items[idx - 1].key);
+    pb_pc_free_variant(&c->items[idx - 1].val);
+    memmove(&c->items[idx - 1], &c->items[idx],
+            (size_t)(c->count - idx) * sizeof(pb_pc_item));
+    c->count--;
+}
+
 static int pb_powercollection_invoke(PB_POWERCOLLECTION* c, const char* mname,
                                      void** pargs, const int* ptypes,
                                      int nargs, void* presult, int rtype) {
@@ -20147,45 +20615,90 @@ static int pb_powercollection_invoke(PB_POWERCOLLECTION* c, const char* mname,
             wchar_t* key = pb_pc_arg_bstr(pargs, ptypes, 0, nargs);
             PB_VARIANT val;
             pb_pc_arg_variant(pargs, ptypes, 1, nargs, &val);
-            if (presult) *(long*)presult = pb_pc_append(c, key, &val);
-            else pb_pc_append(c, key, &val);
+            if (pb_pc_find_key(c, key)) {
+                SysFreeString((char*)key);
+                pb_pc_free_variant(&val);
+                return 2;
+            }
+            int n = pb_pc_append(c, key, &val);
+            if (presult) *(long*)presult = n;
+            if (n <= 0) return 2;
         }
         return 1;
     }
     if (pb_pc_eq(mname, "ENTRY") || pb_pc_eq(mname, "ITEM")) {
-        if (nargs >= 1) {
-            long idx = 0;
-            if (ptypes[0] == 0) idx = *(long*)pargs[0];
-            if (idx < 1) idx = 1;
-            if (idx > c->count) idx = c->count;
-            if (nargs >= 2 && pargs[1]) {
-                const pb_pc_item* it = idx >= 1 ? &c->items[idx - 1] : NULL;
-                *(void**)pargs[1] = (it && it->key)
-                    ? SysAllocStringLen(it->key, SysStringLen(it->key)) : NULL;
-            }
-            if (nargs >= 3 && pargs[2]) {
-                const pb_pc_item* it = idx >= 1 ? &c->items[idx - 1] : NULL;
-                if (it) pb_pc_copy_variant_out((PB_VARIANT*)pargs[2], &it->val);
-                else memset(pargs[2], 0, sizeof(PB_VARIANT));
-            }
-            if (presult) *(long*)presult = idx;
+        int by_key = (nargs == 1 && ptypes &&
+                      (ptypes[0] == 2 || ptypes[0] == 12));
+        int idx = 0;
+        if (by_key) {
+            wchar_t* key = pb_pc_arg_bstr(pargs, ptypes, 0, nargs);
+            idx = pb_pc_find_key(c, key);
+            SysFreeString((char*)key);
+            if (idx == 0) return 2;
+        } else if (nargs >= 1 && ptypes && ptypes[0] == 0) {
+            idx = (int)*(long*)pargs[0];
         }
-        return 1;
+        if (pb_pc_eq(mname, "ITEM")) {
+            if (nargs >= 3) {
+                /* FOR EACH accessor: (index, keyOut, valueOut). */
+                if (pargs[1]) *(void**)pargs[1] = NULL;
+                if (pargs[2]) {
+                    if (idx >= 1 && idx <= c->count)
+                        pb_pc_copy_variant_out((PB_VARIANT*)pargs[2],
+                                               &c->items[idx - 1].val);
+                    else memset(pargs[2], 0, sizeof(PB_VARIANT));
+                }
+                if (presult) *(long*)presult = (long)idx;
+                return (idx >= 1 && idx <= c->count) ? 1 : 2;
+            }
+            if (idx < 1 || idx > c->count) return 2;
+            if (presult && rtype == 10)
+                pb_pc_copy_variant_out((PB_VARIANT*)presult, &c->items[idx - 1].val);
+            else if (presult)
+                *(long*)presult = idx;
+            else
+                return 0;
+            return 1;
+        }
+        if (idx < 1) idx = 1;
+        if (idx > c->count) idx = c->count;
+        if (nargs >= 2 && pargs[1]) {
+            const pb_pc_item* it = idx >= 1 ? &c->items[idx - 1] : NULL;
+            *(void**)pargs[1] = (it && it->key)
+                ? SysAllocStringLen(it->key, SysStringLen(it->key)) : NULL;
+        }
+        if (nargs >= 3 && pargs[2]) {
+            const pb_pc_item* it = idx >= 1 ? &c->items[idx - 1] : NULL;
+            if (it) pb_pc_copy_variant_out((PB_VARIANT*)pargs[2], &it->val);
+            else memset(pargs[2], 0, sizeof(PB_VARIANT));
+        }
+        if (presult) *(long*)presult = idx;
+        return (idx >= 1) ? 1 : 2;
     }
     if (pb_pc_eq(mname, "CONTAINS")) {
         wchar_t* key = pb_pc_arg_bstr(pargs, ptypes, 0, nargs);
-        int found = 0;
-        if (key) {
-            for (int i = 0; i < c->count; i++) {
-                if (c->items[i].key && _wcsicmp(c->items[i].key, key) == 0) {
-                    found = i + 1;
-                    break;
-                }
-            }
-        }
+        int found = pb_pc_find_key(c, key);
         SysFreeString((char*)key);
         if (presult) *(long*)presult = found;
         return 1;
+    }
+    if (pb_pc_eq(mname, "REPLACE")) {
+        if (nargs >= 2) {
+            wchar_t* key = pb_pc_arg_bstr(pargs, ptypes, 0, nargs);
+            int idx = pb_pc_find_key(c, key);
+            PB_VARIANT val;
+            pb_pc_arg_variant(pargs, ptypes, 1, nargs, &val);
+            SysFreeString((char*)key);
+            if (!idx) {
+                pb_pc_free_variant(&val);
+                return 2;
+            }
+            pb_pc_free_variant(&c->items[idx - 1].val);
+            c->items[idx - 1].val = val;
+            if (presult) *(long*)presult = idx;
+            return 1;
+        }
+        return 2;
     }
     if (pb_pc_eq(mname, "SORT")) {
         long mode = 0;
@@ -20198,21 +20711,25 @@ static int pb_powercollection_invoke(PB_POWERCOLLECTION* c, const char* mname,
     if (pb_pc_eq(mname, "CLEAR") || pb_pc_eq(mname, "REMOVEALL")) {
         for (int i = 0; i < c->count; i++) {
             SysFreeString((char*)c->items[i].key);
-            if (c->items[i].val.vt == 8) SysFreeString((char*)c->items[i].val.v.pVal);
+            pb_pc_free_variant(&c->items[i].val);
         }
         c->count = 0;
         return 1;
     }
     if (pb_pc_eq(mname, "REMOVE")) {
-        long idx = (nargs >= 1 && ptypes[0] == 0) ? *(long*)pargs[0] : 0;
-        if (idx >= 1 && idx <= c->count) {
-            SysFreeString((char*)c->items[idx - 1].key);
-            if (c->items[idx - 1].val.vt == 8)
-                SysFreeString((char*)c->items[idx - 1].val.v.pVal);
-            memmove(&c->items[idx - 1], &c->items[idx],
-                    (size_t)(c->count - idx) * sizeof(pb_pc_item));
-            c->count--;
+        if (nargs >= 1 && ptypes && (ptypes[0] == 2 || ptypes[0] == 12)) {
+            wchar_t* key = pb_pc_arg_bstr(pargs, ptypes, 0, nargs);
+            int idx = pb_pc_find_key(c, key);
+            SysFreeString((char*)key);
+            if (!idx) return 2;
+            pb_pc_remove_at(c, idx);
+            if (presult) *(long*)presult = idx;
+            return 1;
         }
+        long idx = (nargs >= 1 && ptypes && ptypes[0] == 0) ? *(long*)pargs[0] : 0;
+        if (idx < 1 || idx > c->count) return 2;
+        pb_pc_remove_at(c, (int)idx);
+        if (presult) *(long*)presult = (long)idx;
         return 1;
     }
     if (pb_pc_eq(mname, "LBOUND")) {
@@ -20224,6 +20741,338 @@ static int pb_powercollection_invoke(PB_POWERCOLLECTION* c, const char* mname,
         return 1;
     }
     (void)rtype;
+    return 0;
+}
+
+/* ---- Built-in LinkListCollection object --------------------------------
+   CHW COLLECTION_Object_Group.htm: CLASS "LinkListCollection", DUAL interface
+   ILinkListCollection.  Semantics measured against PBWin10 on this machine
+   (C:\g31\llprobe*.bas, 2026-12-25):
+     - the current index starts at 1 and is NOT touched by CLEAR/ADD/INSERT/
+       REMOVE/REPLACE;
+     - FIRST/LAST set the index (1 / count) and return the previous index;
+     - INDEX(n) returns the current index; PBWin accepts the argument but does
+       not move the index;
+     - NEXT returns item[index] then index+1 (past the end: VT_EMPTY, index
+       stays); PREVIOUS returns item[index] then index-1 (out of range yields
+       VT_EMPTY, index still moves);
+     - INSERT with index < 1 or > count appends to the end;
+     - FOR EACH leaves the index at count+1 (enumeration walks the index);
+     - ITEM with 1 arg returns the item Variant; ITEM(i, keyOut, valOut) is the
+       FOR EACH accessor (no key -> keyOut = NULL). */
+#define PB_LL_MAGIC 0x4C4C5354u /* 'LLST' */
+
+typedef struct {
+    unsigned magic;
+    int refs;
+    int count;
+    int cap;
+    int cur;
+    pb_pc_item* items;
+} PB_LINKLISTCOLLECTION;
+
+void* pb_linklistcollection_new(void) {
+    PB_LINKLISTCOLLECTION* c = (PB_LINKLISTCOLLECTION*)calloc(1, sizeof(PB_LINKLISTCOLLECTION));
+    if (c) { c->magic = PB_LL_MAGIC; c->refs = 1; c->cur = 1; }
+    return c;
+}
+
+static void pb_ll_free_item(pb_pc_item* it) {
+    if (!it) return;
+    SysFreeString((char*)it->key);
+    if (it->val.vt == 8 && it->val.v.pVal) SysFreeString((char*)it->val.v.pVal);
+    else if ((it->val.vt & VT_ARRAY) && it->val.v.pVal) {
+#if !defined(__ANDROID__)
+        SafeArrayDestroy((SAFEARRAY*)it->val.v.pVal);
+#endif
+    }
+    memset(&it->val, 0, sizeof(it->val));
+    it->key = NULL;
+}
+
+static int pb_ll_grow(PB_LINKLISTCOLLECTION* c) {
+    if (c->count >= c->cap) {
+        int next = c->cap ? c->cap * 2 : 16;
+        pb_pc_item* p = (pb_pc_item*)realloc(c->items, (size_t)next * sizeof(pb_pc_item));
+        if (!p) return 0;
+        c->items = p;
+        c->cap = next;
+    }
+    return 1;
+}
+
+static int pb_ll_insert_at(PB_LINKLISTCOLLECTION* c, int pos, const PB_VARIANT* val) {
+    int i;
+    if (!c) return 0;
+    if (!pb_ll_grow(c)) return 0;
+    if (pos < 1 || pos > c->count + 1) pos = c->count + 1;
+    for (i = c->count; i >= pos; i--) c->items[i] = c->items[i - 1];
+    c->items[pos - 1].key = NULL;
+    c->items[pos - 1].val = *val;
+    c->count++;
+    return c->count;
+}
+
+static long pb_ll_arg_long(void** pargs, const int* ptypes, int i, int nargs) {
+    if (!pargs || !ptypes || i >= nargs) return 0;
+    switch (ptypes[i]) {
+        case 0: return *(long*)pargs[i];
+        case 4: return (long)*(unsigned long*)pargs[i];
+        case 5: return (long)*(unsigned short*)pargs[i];
+        case 6: return (long)*(unsigned char*)pargs[i];
+        case 7: return (long)*(long long*)pargs[i];
+        case 1: return (long)*(double*)pargs[i];
+        default: return 0;
+    }
+}
+
+/* Variant return: rtype 10 = PB_VARIANT slot; rtype 0 = LONG slot. */
+static void pb_ll_return_variant(void* presult, int rtype, const PB_VARIANT* src) {
+    if (!presult) return;
+    if (rtype == 10) {
+        if (src) *(PB_VARIANT*)presult = *src;
+        else memset(presult, 0, sizeof(PB_VARIANT));
+    } else if (rtype == 0) {
+        *(long*)presult = 0;
+    }
+}
+
+/* Returns 1 when the member was handled. */
+static int pb_linklistcollection_invoke(PB_LINKLISTCOLLECTION* c, const char* mname,
+                                        void** pargs, const int* ptypes,
+                                        int nargs, void* presult, int rtype) {
+    if (!c) return 0;
+    if (pb_pc_eq(mname, "COUNT")) {
+        if (presult) *(long*)presult = c->count;
+        return 1;
+    }
+    if (pb_pc_eq(mname, "CLEAR")) {
+        for (int i = 0; i < c->count; i++) pb_ll_free_item(&c->items[i]);
+        c->count = 0;
+        return 1;
+    }
+    if (pb_pc_eq(mname, "ADD")) {
+        if (nargs >= 1) {
+            PB_VARIANT val;
+            pb_pc_arg_variant(pargs, ptypes, 0, nargs, &val);
+            pb_ll_insert_at(c, c->count + 1, &val);
+        }
+        return 1;
+    }
+    if (pb_pc_eq(mname, "INSERT")) {
+        if (nargs >= 2) {
+            long idx = pb_ll_arg_long(pargs, ptypes, 0, nargs);
+            PB_VARIANT val;
+            pb_pc_arg_variant(pargs, ptypes, 1, nargs, &val);
+            if (idx < 1 || idx > c->count) idx = c->count + 1;
+            pb_ll_insert_at(c, (int)idx, &val);
+        }
+        return 1;
+    }
+    if (pb_pc_eq(mname, "ITEM")) {
+        long idx = pb_ll_arg_long(pargs, ptypes, 0, nargs);
+        int valid = (idx >= 1 && idx <= c->count);
+        if (nargs >= 3) {
+            /* FOR EACH accessor: (index, keyOut, valueOut). */
+            if (pargs[1]) *(void**)pargs[1] = NULL;
+            if (pargs[2]) {
+                if (valid) *(PB_VARIANT*)pargs[2] = c->items[idx - 1].val;
+                else memset(pargs[2], 0, sizeof(PB_VARIANT));
+            }
+            if (presult) *(long*)presult = (long)idx;
+            c->cur = (int)idx + 1;
+        } else {
+            if (presult && rtype == 10)
+                pb_ll_return_variant(presult, rtype, valid ? &c->items[idx - 1].val : NULL);
+        }
+        return 1;
+    }
+    if (pb_pc_eq(mname, "FIRST")) {
+        long old = c->cur;
+        c->cur = 1;
+        if (presult) *(long*)presult = old;
+        return 1;
+    }
+    if (pb_pc_eq(mname, "LAST")) {
+        long old = c->cur;
+        c->cur = c->count;
+        if (presult) *(long*)presult = old;
+        return 1;
+    }
+    if (pb_pc_eq(mname, "INDEX")) {
+        /* PBWin10 probe: Index(n) returns the current index, no move. */
+        long old = c->cur;
+        if (presult) *(long*)presult = old;
+        return 1;
+    }
+    if (pb_pc_eq(mname, "NEXT")) {
+        if (c->cur >= 1 && c->cur <= c->count) {
+            pb_ll_return_variant(presult, rtype, &c->items[c->cur - 1].val);
+            c->cur++;
+        } else {
+            pb_ll_return_variant(presult, rtype, NULL);
+        }
+        return 1;
+    }
+    if (pb_pc_eq(mname, "PREVIOUS")) {
+        if (c->cur >= 1 && c->cur <= c->count) {
+            pb_ll_return_variant(presult, rtype, &c->items[c->cur - 1].val);
+        } else {
+            pb_ll_return_variant(presult, rtype, NULL);
+        }
+        if (c->cur > 0) c->cur--;
+        return 1;
+    }
+    if (pb_pc_eq(mname, "REMOVE")) {
+        long idx = pb_ll_arg_long(pargs, ptypes, 0, nargs);
+        if (idx >= 1 && idx <= c->count) {
+            pb_ll_free_item(&c->items[idx - 1]);
+            memmove(&c->items[idx - 1], &c->items[idx],
+                    (size_t)(c->count - idx) * sizeof(pb_pc_item));
+            c->count--;
+            memset(&c->items[c->count], 0, sizeof(pb_pc_item));
+        }
+        return 1;
+    }
+    if (pb_pc_eq(mname, "REPLACE")) {
+        long idx = pb_ll_arg_long(pargs, ptypes, 0, nargs);
+        if (nargs >= 2 && idx >= 1 && idx <= c->count) {
+            PB_VARIANT val;
+            pb_pc_arg_variant(pargs, ptypes, 1, nargs, &val);
+            pb_ll_free_item(&c->items[idx - 1]);
+            c->items[idx - 1].val = val;
+        }
+        return 1;
+    }
+    (void)rtype;
+    return 0;
+}
+
+/* ============================================================
+ * built-in IStringBuilderA object (batch31 025)
+ * PBWin10's `CLASS "StringBuilderA"` offers clear / capacity /
+ * add / delete / len / string.  Keep ANSI bytes in a growable buffer.
+ * ============================================================ */
+#define PB_SB_MAGIC 0x53424741u /* 'SBGA' */
+
+typedef struct _PB_STRINGBUILDERA {
+    unsigned int magic;
+    int refs;
+    char* buf;
+    int len;
+    int cap;
+} PB_STRINGBUILDERA;
+
+void* pb_stringbuildera_new(void) {
+    PB_STRINGBUILDERA* sb = (PB_STRINGBUILDERA*)calloc(1, sizeof(PB_STRINGBUILDERA));
+    if (!sb) return NULL;
+    sb->magic = PB_SB_MAGIC;
+    sb->refs = 1;
+    return sb;
+}
+
+static int pb_sb_reserve(PB_STRINGBUILDERA* sb, int need) {
+    int cap;
+    char* p;
+    if (!sb) return 0;
+    if (need < 0) need = 0;
+    if (need + 1 <= sb->cap) return 1;
+    cap = sb->cap > 0 ? sb->cap : 16;
+    while (cap < need + 1) {
+        if (cap > 0x3FFFFFFF) { cap = need + 1; break; }
+        cap *= 2;
+    }
+    p = (char*)realloc(sb->buf, (size_t)cap);
+    if (!p) return 0;
+    sb->buf = p;
+    sb->cap = cap;
+    if (sb->len == 0) sb->buf[0] = 0;
+    return 1;
+}
+
+static int pb_sb_append(PB_STRINGBUILDERA* sb, const char* data, int n) {
+    if (!sb || n <= 0) return 1;
+    if (!data) return 0;
+    if (!pb_sb_reserve(sb, sb->len + n)) return 0;
+    memcpy(sb->buf + sb->len, data, (size_t)n);
+    sb->len += n;
+    sb->buf[sb->len] = 0;
+    return 1;
+}
+
+static int pb_stringbuildera_invoke(PB_STRINGBUILDERA* sb, const char* mname,
+                                    void** pargs, const int* ptypes,
+                                    int nargs, void* presult, int rtype) {
+    if (!sb) return 0;
+    if (pb_pc_eq(mname, "CLEAR")) {
+        sb->len = 0;
+        if (sb->buf) sb->buf[0] = 0;
+        return 1;
+    }
+    if (pb_pc_eq(mname, "CAPACITY")) {
+        long v = pb_ll_arg_long(pargs, ptypes, 0, nargs);
+        if (v > sb->len && v < 0x7FFFFFFF) {
+            if (sb->cap < (int)v + 1) {
+                if (!pb_sb_reserve(sb, (int)v)) return 1;
+            }
+        }
+        if (presult) *(long*)presult = (long)sb->cap;
+        return 1;
+    }
+    if (pb_pc_eq(mname, "ADD")) {
+        if (nargs >= 1 && pargs && ptypes) {
+            if (ptypes[0] == 12) {
+                /* wide string: convert to ANSI before appending */
+                wchar_t* w = *(wchar_t**)pargs[0];
+                if (w) {
+                    int wn = (int)SysStringLen(w);
+                    int need = WideCharToMultiByte(0, 0, (const short*)w, wn, NULL, 0, NULL, NULL);
+                    if (need > 0) {
+                        char* tmp = (char*)malloc((size_t)need);
+                        if (tmp) {
+                            WideCharToMultiByte(0, 0, (const short*)w, wn, tmp, need, NULL, NULL);
+                            pb_sb_append(sb, tmp, need);
+                            free(tmp);
+                        }
+                    }
+                }
+            } else {
+                const char* s = (ptypes[0] == 2) ? *(const char**)pargs[0] : NULL;
+                if (s) pb_sb_append(sb, s, (int)pb_str_len(s));
+            }
+        }
+        return 1;
+    }
+    if (pb_pc_eq(mname, "DELETE")) {
+        long idx = pb_ll_arg_long(pargs, ptypes, 0, nargs);
+        long cnt = pb_ll_arg_long(pargs, ptypes, 1, nargs);
+        if (idx >= 1 && idx <= sb->len && cnt > 0) {
+            int start = (int)idx - 1;
+            int rem = (int)cnt;
+            if (rem > sb->len - start) rem = sb->len - start;
+            if (rem > 0) {
+                memmove(sb->buf + start, sb->buf + start + rem,
+                        (size_t)(sb->len - start - rem));
+                sb->len -= rem;
+                sb->buf[sb->len] = 0;
+            }
+        }
+        return 1;
+    }
+    if (pb_pc_eq(mname, "LEN")) {
+        if (presult) *(long*)presult = (long)sb->len;
+        return 1;
+    }
+    if (pb_pc_eq(mname, "STRING")) {
+        if (presult) {
+            const char* s = sb->buf ? sb->buf : "";
+            if (rtype == 2)
+                *(char**)presult = pb_bstr_alloc(s, (unsigned int)sb->len);
+            else
+                *(long*)presult = (long)sb->len;
+        }
+        return 1;
+    }
     return 0;
 }
 
@@ -20597,8 +21446,26 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
         return pb_com_hresult;
     }
     if (d && ((PB_POWERCOLLECTION*)d)->magic == PB_PC_MAGIC) {
-        int handled = pb_powercollection_invoke((PB_POWERCOLLECTION*)d, mname, pargs,
-                                                ptypes, nargs, presult, rtype);
+        int rc = pb_powercollection_invoke((PB_POWERCOLLECTION*)d, mname, pargs,
+                                           ptypes, nargs, presult, rtype);
+        if (rc == 1) {
+            pb_com_hresult = 0;
+        } else {
+            pb_com_hresult = (rc == 2) ? (long)0x80004005L : (long)0x80020003L;
+            pb_com_clear_result(rtype, presult);
+        }
+        return pb_com_hresult;
+    }
+    if (d && ((PB_POWERCOLLECTION*)d)->magic == PB_LL_MAGIC) {
+        int handled = pb_linklistcollection_invoke((PB_LINKLISTCOLLECTION*)d, mname, pargs,
+                                                   ptypes, nargs, presult, rtype);
+        pb_com_hresult = handled ? 0 : (long)0x80020003L;
+        if (!handled) pb_com_clear_result(rtype, presult);
+        return pb_com_hresult;
+    }
+    if (d && ((PB_STRINGBUILDERA*)d)->magic == PB_SB_MAGIC) {
+        int handled = pb_stringbuildera_invoke((PB_STRINGBUILDERA*)d, mname, pargs,
+                                               ptypes, nargs, presult, rtype);
         pb_com_hresult = handled ? 0 : (long)0x80020003L;
         if (!handled) pb_com_clear_result(rtype, presult);
         return pb_com_hresult;
@@ -22312,7 +23179,7 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
         long id = pb_default_id_get(hWnd);
         return id ? (long long)(0x534B0000u | ((unsigned long)id & 0xFFFFu)) : 0;
     }
-    if (Msg == 0x0402) /* DM_SETDEFID */ {
+    if (Msg == 0x0401) /* DM_SETDEFID */ {
         long old = pb_default_id_get(hWnd);
         void* b;
         long st;
@@ -23694,6 +24561,13 @@ static void* pb_gw_create(const char* cap, int x, int y, int w, int h,
     g_gr_bmp = pb_gw_bmp[i];
     g_gr_dc_win = 0;
     pb_gw_cur = hwnd;
+    /* A standalone GRAPHIC WINDOW starts with PBWin's default graphic colors:
+       black on the dialog face colour (240,240,240 here), not the white left
+       over from a previous memory-bitmap target.  batch31 043 printed its
+       text with a 255 background instead of PBWin's 240. */
+    g_gr_fore = 0;
+    g_gr_back = (unsigned long)GetSysColor(15 /* COLOR_BTNFACE */);
+    g_gr_overlap = 0;
     return hwnd;
 }
 
@@ -23762,6 +24636,7 @@ __declspec(dllimport) unsigned long __stdcall SetBkColor(void* hdc, unsigned lon
 static void*    g_txt_hwnd = 0;
 static void*    g_txt_dc = 0;
 static void*    g_txt_font = 0;
+static int      g_txt_font_stock = 0;
 static int      g_txt_rows = 0;
 static int      g_txt_cols = 0;
 static int      g_txt_row = 1;
@@ -23780,33 +24655,51 @@ static int pb_txt_index(int row, int col) {
     return (row - 1) * g_txt_cols + (col - 1);
 }
 
+/* batch31: PBWin10 paints the TXT grid in one pass: fill the whole client
+   with the background once, then TextOut every cell row-major without
+   clearing per cell.  Clearing each cell just before drawing it erased the
+   1px ClearType overhang that the previous cell's glyph leaves at the next
+   cell's left edge (001 Arrays: one pixel at (10,3) stayed [213,240,240] in
+   PBWin while PB64 repainted it [240,240,240]). */
+static void pb_txt_repaint_all(void) {
+    long rc[4];
+    void* brush;
+    int r, c;
+    if (!g_txt_dc || !g_txt_font) return;
+    rc[0] = 0;
+    rc[1] = 0;
+    rc[2] = (long)(g_txt_cols * 10);
+    rc[3] = (long)(g_txt_rows * 16);
+    brush = CreateSolidBrush(g_txt_bg);
+    if (brush) { FillRect(g_txt_dc, rc, brush); DeleteObject(brush); }
+    SelectObject(g_txt_dc, g_txt_font);
+    SetBkMode(g_txt_dc, 1 /* TRANSPARENT */);
+    for (r = 1; r <= g_txt_rows; r++) {
+        for (c = 1; c <= g_txt_cols; c++) {
+            char ch = g_txt_buf[pb_txt_index(r, c)];
+            /* CHW: control codes are NOT interpreted; they are displayed as
+               symbols.  NUL terminates a PB string and never reaches the grid. */
+            if (ch >= 1 && ch != 127) {
+                SetTextColor(g_txt_dc, g_txt_colors[pb_txt_index(r, c)]);
+                TextOutA(g_txt_dc, (c - 1) * 10, (r - 1) * 16, &ch, 1);
+            }
+        }
+    }
+    g_txt_dirty = 1;
+}
+
 static void pb_txt_paint_cell(int row, int col) {
     if (!g_txt_dc || !g_txt_font || row < 1 || row > g_txt_rows
         || col < 1 || col > g_txt_cols) return;
-    long rc[4];
-    void* brush;
-    char ch;
-    rc[0] = (long)((col - 1) * 10);
-    rc[1] = (long)((row - 1) * 16);
-    rc[2] = rc[0] + 10;
-    rc[3] = rc[1] + 16;
-    brush = CreateSolidBrush(g_txt_bg);
-    if (brush) { FillRect(g_txt_dc, rc, brush); DeleteObject(brush); }
-    ch = g_txt_buf[pb_txt_index(row, col)];
-    /* CHW: control codes are NOT interpreted; they are displayed as symbols.
-       NUL terminates a PB string and never reaches the grid. */
-    if (ch >= 1 && ch != 127) {
-        SelectObject(g_txt_dc, g_txt_font);
-        SetBkMode(g_txt_dc, 1 /* TRANSPARENT */);
-        SetTextColor(g_txt_dc, g_txt_colors[pb_txt_index(row, col)]);
-        TextOutA(g_txt_dc, rc[0], rc[1], &ch, 1);
-    }
+    /* Deferred: the next flush repaints the whole grid in one pass (see
+       pb_txt_repaint_all). */
     g_txt_dirty = 1;
 }
 
 static void pb_txt_flush_window(void) {
     if (!g_txt_hwnd) return;
     if (g_txt_dirty) {
+        pb_txt_repaint_all();
         InvalidateRect(g_txt_hwnd, 0, 0);
         UpdateWindow(g_txt_hwnd);
         g_txt_dirty = 0;
@@ -23851,9 +24744,10 @@ static void pb_txt_nl(void) {
 
 static void pb_txt_putc(char ch) {
     if (!g_txt_hwnd) return;
-    /* CHW TXT.PRINT: carriage return, line feed and backspace are NOT control
-       functions here - they display as symbols like any other character. */
     if (ch == 0) return;
+    /* batch31 022/023/027: PBWin10 PowerText TXT.PRINT ignores embedded CR/LF
+       (probe crlfprobe: "A" & $CRLF & "B" renders as "AB" on one line). */
+    if (ch == '\r' || ch == '\n') return;
     if (g_txt_col > g_txt_cols) pb_txt_nl();
     g_txt_buf[pb_txt_index(g_txt_row, g_txt_col)] = ch;
     g_txt_colors[pb_txt_index(g_txt_row, g_txt_col)] = g_txt_color;
@@ -23872,8 +24766,18 @@ void* pb_txt_window(const char* cap, int x, int y, int rows, int cols) {
     if (cols <= 0) cols = 80;
     if (rows > 200) rows = 200;
     if (cols > 500) cols = 500;
-    g_txt_font = CreateFontA(16, 10, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0x31,
-                             "Courier New");
+    /* batch31: PBWin10's TXT.WINDOW paints with Lucida Console 16px regular
+       (charset 0, weight 400, pitch 0) drawn one char per 10x16 cell at
+       ((col-1)*10, (row-1)*16).  Probe (C:\g31\fontprobe.bas) read the
+       window DC's current font before its own paint, which reported bold
+       "System" - that is NOT what PBWin renders.  Verified pixel-for-pixel
+       with C:\g31\fontmatch.py: rendering 001 Arrays' four lines into a
+       32bpp memory DC with CreateFontA(16, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0,
+       0, 0, "Lucida Console") matched pbwin10.png at 0.000% (mean 0.00),
+       including the ClearType colour fringes. */
+    g_txt_font = CreateFontA(16, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0,
+                             "Lucida Console");
+    g_txt_font_stock = 0;
     if (!g_txt_font) return 0;
     h = pb_graphic_window_text(cap, x, y, rows, cols, g_txt_font, 1);
     if (!h) { DeleteObject(g_txt_font); g_txt_font = 0; return 0; }
@@ -23885,8 +24789,9 @@ void* pb_txt_window(const char* cap, int x, int y, int rows, int cols) {
         free(g_txt_buf); free(g_txt_colors);
         g_txt_buf = 0; g_txt_colors = 0;
         pb_graphic_window_end(h);
-        DeleteObject(g_txt_font);
+        if (!g_txt_font_stock) DeleteObject(g_txt_font);
         g_txt_font = 0;
+        g_txt_font_stock = 0;
         return 0;
     }
     g_txt_hwnd = h;
@@ -23950,7 +24855,27 @@ void pb_txt_cls(void) {
 
 void pb_txt_print_str(const char* s) {
     if (!s) return;
-    while (*s) pb_txt_putc(*s++);
+    /* batch31 025/027: PBWin10 PowerText TXT.PRINT treats embedded CR/LF as
+     * invisible cells that still consume line slots, and when a string
+     * exceeds the window column count it repeats the beginning of the same
+     * string on each continuation row (probe wrap20.bas: 36 chars in a 20-col
+     * window -> row1 "ABCDEFGHIJKLMNOPQRST", row2 "ABCDEFGHIJKLMNOP";
+     * 025's 605-slot CSV string -> 5 full repeated 118-visible-char rows plus
+     * first 5 chars `"Firs`; 027's 126-slot line -> 118 visible chars then
+     * first 6 chars `Reform`).  Reproduce that exact layout. */
+    size_t total = strlen(s);
+    if (g_txt_col == 1 && g_txt_cols > 0 && total > 0) {
+        size_t remaining = total;
+        while (remaining > 0) {
+            size_t take = remaining < (size_t)g_txt_cols ? remaining : (size_t)g_txt_cols;
+            size_t i;
+            for (i = 0; i < take; i++) pb_txt_putc(s[i]);
+            remaining -= take;
+            if (remaining > 0) pb_txt_nl();
+        }
+    } else {
+        while (*s) pb_txt_putc(*s++);
+    }
     pb_txt_flush_window();
 }
 
@@ -24087,7 +25012,7 @@ void pb_txt_end(void) {
     g_txt_cols = 0;
     g_txt_row = 1;
     g_txt_col = 1;
-    if (g_txt_font) { DeleteObject(g_txt_font); g_txt_font = 0; }
+    if (g_txt_font) { if (!g_txt_font_stock) DeleteObject(g_txt_font); g_txt_font = 0; g_txt_font_stock = 0; }
     free(g_txt_buf); g_txt_buf = 0;
     free(g_txt_colors); g_txt_colors = 0;
 }
@@ -25884,6 +26809,7 @@ void* pb_control_add_hscrollbar(void* parent, long id, int x, int y, int w, int 
 
 /* Additional Win32 declarations */
 __declspec(dllimport) long __stdcall PeekMessageA(void*, void*, unsigned long, unsigned long, unsigned long);
+__declspec(dllimport) unsigned long __stdcall MsgWaitForMultipleObjects(unsigned long nCount, const void* pHandles, int fWaitAll, unsigned long dwMilliseconds, unsigned long dwWakeMask);
 __declspec(dllimport) int __stdcall GetClientRect(void*, void*);
 __declspec(dllimport) int __stdcall SetWindowPos(void*, void*, int, int, int, int, unsigned int);
 typedef struct { long left; long top; long right; long bottom; } RECT;
@@ -25907,6 +26833,38 @@ void pb_dialog_doevents_ex(int sleep_ms, int* count) {
     }
     if (!processed && sleep_ms > 0) Sleep((unsigned long)sleep_ms);
     if (count) *count = pb_live_dialogs;
+}
+
+/* SLEEP statement: wait ms milliseconds while pumping this thread's message
+   queue, matching PB/Win.  A raw Win32 Sleep leaves the window thread frozen
+   so synchronous cross-thread calls (SetWindowPos, SendMessage) deadlock;
+   batch31 044's progress loop hit exactly that.  SLEEP 0 yields the slice
+   after draining pending messages. */
+void pb_sleep(int ms) {
+    unsigned long long deadline = GetTickCount64() + (unsigned long long)(ms > 0 ? ms : 0);
+    pb_msg_t msg;
+    for (;;) {
+        int did = 0;
+        while (PeekMessageA(&msg, 0, 0, 0, 1 /* PM_REMOVE */)) {
+            did = 1;
+            if (msg.message == 0x0012 /* WM_QUIT */) {
+                PostQuitMessage(0);
+                break;
+            }
+            if (pb_accel_translate(&msg)) continue;
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+        if (ms <= 0) {
+            if (!did) Sleep(0);
+            break;
+        }
+        unsigned long long now = GetTickCount64();
+        if (now >= deadline) break;
+        unsigned long long rem = deadline - now;
+        if (rem > 0x7FFFFFFFULL) rem = 0x7FFFFFFFULL;
+        MsgWaitForMultipleObjects(0, 0, 0, (unsigned long)rem, 0x04FF /* QS_ALLINPUT */);
+    }
 }
 
 /* DIALOG DOEVENTS - process pending messages non-blocking */

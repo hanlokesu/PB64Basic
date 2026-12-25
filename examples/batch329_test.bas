@@ -1,9 +1,10 @@
 #COMPILE EXE
 
 ' batch329 self-check: hash (#) metastatement family CHW conformance.
-'   1) Built-in compiler equates are defined with their real identity
-'      (PBxB64-style): PB_WIN32 / PB_DLL32 / PB_CC32 = 0, PB_REVLETTER = 32,
-'      PB_EXE = -1 for an EXE build, PB_REVISION = 631 for this release.
+'   1) Built-in compiler equates match PB/Win 10 (measured with #IF probes
+'      in batch31): PB_WIN32 = -1, PB_DLL32 = -1, PB_CC32 is NOT DEFINED
+'      (%DEF false), PB_REVLETTER = 32, PB_EXE = -1 for an EXE build,
+'      PB_REVISION = 631 for this release.
 '   2) #IF compile-time arithmetic with banker's rounding (half to even).
 '      "/" and "\" are identical: both divide then round to the nearest even
 '      integer. CVQ assembles bytes little-endian. A wrong or missing
@@ -56,13 +57,15 @@ FUNCTION PBMAIN() AS LONG
     LOCAL v AS LONG
     LOCAL s AS STRING
 
-    ' --- 1) built-in compiler equates: real identity, all defined ---
+    ' --- 1) built-in compiler equates: PB/Win 10 values ---
     v = %PB_WIN32
-    CheckLong v, 0, "PB_WIN32"
+    CheckLong v, -1, "PB_WIN32"
     v = %PB_DLL32
-    CheckLong v, 0, "PB_DLL32"
-    v = %PB_CC32
-    CheckLong v, 0, "PB_CC32"
+    CheckLong v, -1, "PB_DLL32"
+    #IF %DEF(%PB_CC32)
+        g_failures = g_failures + 1
+        ConPrint "FAIL PB_CC32 must not be defined" + $CRLF
+    #ENDIF
     v = %PB_REVLETTER
     CheckLong v, 32, "PB_REVLETTER"
     v = %PB_EXE

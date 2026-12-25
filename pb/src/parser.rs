@@ -21332,13 +21332,19 @@ impl Parser {
         // made the generic `+` operator see a Ptr operand and emit PB string
         // concatenation, so `@x[1]` read from a formatted string instead of
         // the byte at x+1 (UDP DottedIP crashed on it).
-        if self.peek() == &Token::LBracket {
+        // batch31 032: `@p2[0].strUser.strFirstname` — the indexed deref can
+        // feed a member chain (and be an assignment target, `@p2[1].x = "Tom"`).
+        // PEEKPTR already computes the element address with the pointed-to
+        // type stride, so keep it as the base of the following `.member` loop
+        // instead of returning early.
+        let mut e = if self.peek() == &Token::LBracket {
             self.advance();
             let idx = self.parse_expression()?;
             self.expect(&Token::RBracket)?;
-            return Ok(Expr::FunctionCall("PEEKPTR".to_string(), vec![inner, idx]));
-        }
-        let mut e = Expr::Deref(Box::new(inner));
+            Expr::FunctionCall("PEEKPTR".to_string(), vec![inner, idx])
+        } else {
+            Expr::Deref(Box::new(inner))
+        };
         while self.peek() == &Token::Dot {
             self.advance();
             // `@p.@field` dereferences a pointer-valued member: PB10 uses it

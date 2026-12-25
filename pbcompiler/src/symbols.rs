@@ -124,6 +124,10 @@ impl SymbolTable {
         self.global_arrays.contains_key(name)
     }
 
+    pub fn has_global(&self, name: &str) -> bool {
+        self.globals.contains_key(name)
+    }
+
     /// Look up a variable — locals first, then globals.
     pub fn lookup(&self, name: &str) -> Option<&VarInfo> {
         self.locals.get(name).or_else(|| self.globals.get(name))

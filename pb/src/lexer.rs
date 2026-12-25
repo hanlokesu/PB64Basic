@@ -780,6 +780,11 @@ impl Lexer {
 
     /// Peek an explicit float type suffix (!, #, ##) without consuming it.
     /// Returns None when no float-forcing suffix is present.
+    /// Currency literals (`@` CUR / `@@` CURRENCYX) are fixed-point decimals
+    /// in PBWin and must not go through the <=6-digit default SINGLE rule:
+    /// 245.565@@ as f32 became 245.56500244 and FORMAT$ printed 245.57
+    /// instead of PBWin's 245.56 (batch31 010).  Parse them as DOUBLE;
+    /// pb_format_currency applies PBWin's decimal ties-to-even rounding.
     fn forced_float_prec(&self) -> Option<FloatPrec> {
         match self.peek() {
             Some('!') => Some(FloatPrec::Single),
@@ -790,6 +795,7 @@ impl Lexer {
                     Some(FloatPrec::Double)
                 }
             }
+            Some('@') => Some(FloatPrec::Double),
             _ => None,
         }
     }
@@ -856,8 +862,19 @@ impl Lexer {
             return Ok(self.make_located(Token::Underscore, start_line, start_col));
         }
 
-        // Check for type suffix on identifier
+        // Check for type suffix on identifier.
+        // batch31: `#` immediately after a file-I/O statement keyword is the
+        // file-number marker, not a DOUBLE suffix: Both_Snippets_Associative_Arrays
+        // writes `CLOSE#lngFile` (and the corpus also has PRINT#/INPUT#/WRITE#).
+        // PB/Win tokenises `CLOSE#` as the keyword + `#`.  Without this guard the
+        // word became Identifier("CLOSE#") -> "unknown statement/subroutine".
+        let upper_word = word.to_ascii_uppercase();
+        let file_io_keyword = matches!(
+            upper_word.as_str(),
+            "PRINT" | "CLOSE" | "INPUT" | "WRITE" | "FLUSH" | "SEEK" | "SETEOF" | "LOCK" | "UNLOCK"
+        );
         let suffix = match self.peek() {
+            Some('#') if file_io_keyword => "",
             Some('#') if !matches!(self.peek_ahead(1), Some(c) if c.is_ascii_digit()) => {
                 self.advance();
                 if self.peek() == Some('#') {

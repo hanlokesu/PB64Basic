@@ -1273,7 +1273,24 @@ fn embed_res_files(exe_path: &Path, files: &[pb::preprocessor::ResFileEntry]) {
         };
         for item in &parsed {
             total_entries += 1;
-            let b64 = base64_encode(&item.data);
+            /* A PBR file can carry its own RT_MANIFEST (type 24).  PBWin's
+            PBForms manifests pin processorArchitecture="x86"; embedding
+            that verbatim into an x64 EXE makes Windows refuse to start
+            it with 0xC000007B (batch31 046/048/049/050).  Neutralise the
+            architecture the same way embed_manifest does. */
+            let mut data = item.data.clone();
+            if item.type_int == Some(24) {
+                if let Ok(xml) = std::str::from_utf8(&data) {
+                    let fixed = xml
+                        .replace(
+                            "processorArchitecture=\"x86\"",
+                            "processorArchitecture=\"*\"",
+                        )
+                        .replace("processorArchitecture='x86'", "processorArchitecture='*'");
+                    data = fixed.into_bytes();
+                }
+            }
+            let b64 = base64_encode(&data);
             script.push_str(&format!(
                 "$bytes = [Convert]::FromBase64String('{}')\n",
                 b64

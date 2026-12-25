@@ -391,14 +391,20 @@ impl Preprocessor {
                 ("%WIN32_WINNT".to_string(), 0x0600),
                 ("%WINVER".to_string(), 0x0600),
                 ("%WIN32_IE".to_string(), 0x0700),
-                // Hash family step 2: CHM built-in compiler-identity equates.
-                // fork is an independent 64-bit compiler, so following the
-                // PBxB64 reference it defines all of them but assigns its real
-                // identity instead of claiming the 32-bit PB/Win product.
-                // PB_WIN32/PB_DLL32/PB_CC32 = 0 (not that product, not TRUE).
-                ("%PB_WIN32".to_string(), 0),
-                ("%PB_DLL32".to_string(), 0),
-                ("%PB_CC32".to_string(), 0),
+                // Hash family step 2 (revised in batch31): CHM built-in
+                // compiler-identity equates.  Measured on PB/Win 10 with
+                // #IF probes: %DEF(%PB_WIN32) TRUE and %PB_WIN32 = -1;
+                // %DEF(%PB_DLL32) TRUE and %PB_DLL32 truthy even for EXE;
+                // %PB_CC32 is NOT DEFINED at all (referencing it is Error
+                // 460).  PB/CC-only guards like `#IF %DEF(%PB_CC32)` are the
+                // standard way Windows sources pick the GUI branch (Gary
+                // Beene's CommonDisplay.inc, WinAPI III AfxShowMsg, ...);
+                // defining %PB_CC32 = 0 made %DEF see it as present and sent
+                // every such file down the console branch.
+                ("%PB_WIN32".to_string(), -1),
+                ("%PB_DLL32".to_string(), -1),
+                // %PB_CC32 intentionally absent: this compiler is a PB/Win
+                // work-alike, not the Console Compiler.
                 // PB_REVISION: high byte = 2 (0.2 line), low byte = 119 (patch).
                 // 0x0277 = 631; its &H0FF00 part (0x0200) never matches the
                 // PBWin10 &H1000 or PBWin9 &H0900 guards, so the existing
@@ -471,7 +477,6 @@ impl Preprocessor {
                 "%WIN32_IE".to_string(),
                 "%PB_WIN32".to_string(),
                 "%PB_DLL32".to_string(),
-                "%PB_CC32".to_string(),
                 "%PB_REVISION".to_string(),
                 "%PB_REVLETTER".to_string(),
                 "%PB_EXE".to_string(),
@@ -571,7 +576,6 @@ impl Preprocessor {
             "%WIN32_IE",
             "%PB_WIN32",
             "%PB_DLL32",
-            "%PB_CC32",
             "%PB_REVISION",
             "%PB_REVLETTER",
             "%PB_EXE",
@@ -1405,7 +1409,11 @@ impl Preprocessor {
             // substituted with the raw definition text (quotes included).
             // The definition line itself is NOT emitted (pure preprocessor
             // directive — the parser has no $NAME statement).
-            if trimmed_full.starts_with('$') {
+            // batch31 025: only a real `$NAME = ...` line is a definition.
+            // Inside a PREFIX block a bare `$DQ` line is the prefix
+            // statement's argument (`sbOutput.add $DQ`), not a directive;
+            // swallowing it made the prefix block append an empty string.
+            if trimmed_full.starts_with('$') && trimmed_full.contains('=') {
                 if let Some(eq_pos) = trimmed_full.find('=') {
                     let name = trimmed_full[..eq_pos].trim().to_uppercase();
                     if name.starts_with('$') && name.len() > 1 {
@@ -1424,7 +1432,23 @@ impl Preprocessor {
             // key becomes "%CONSTANT %NAME" and lookups of %NAME miss (they
             // fell back to 0 — batch 276 traced the LIBMAIN SELECT CASE
             // matching nothing through exactly this).
-            if trimmed_full.starts_with('%') {
+            // batch31 047: inside a PREFIX block a `%NAME, arg` line is the
+            // prefix statement's argument list, NOT a %constant definition
+            // (`PREFIX "CONTROL SET FONT hDlg, "` / `%IDC_CHECKBOX1, hFont1`).
+            // Only keep the %-equate path when the line really defines a
+            // constant; otherwise fall through so the prefix is prepended.
+            let pct_is_equate = trimmed_full.starts_with('%') && {
+                let mut found = false;
+                for seg in split_colon_segments(trimmed_full) {
+                    let seg = seg.trim();
+                    if seg.starts_with('%') && seg.contains('=') {
+                        found = true;
+                        break;
+                    }
+                }
+                found
+            };
+            if trimmed_full.starts_with('%') && (prefix.is_none() || pct_is_equate) {
                 // PBWin permits several equate definitions on one physical
                 // line, separated by colons:
                 //   %IDC_Control = 500 : %IDC_Button = 501 : %IDC_Label = 502
@@ -1514,6 +1538,20 @@ impl Preprocessor {
                 data_rewritten.as_deref().unwrap_or(trimmed_full),
                 data_rewritten.as_deref().unwrap_or(&full_line),
             );
+            // batch31: PB/Win macro expansion is pure text substitution, so an
+            // alias macro (`MACRO CONST = MACRO` ... `CONST x = 20&`) turns a
+            // source line into a MACRO definition.  collect_macro() only saw
+            // physical source lines, so the generated `MACRO x = 20&` was
+            // emitted to the parser as text and derailed the whole file
+            // ("No FUNCTION PBMAIN found", Both_Snippets_Constants/Macros).
+            // Collect the expanded definition instead of emitting it.
+            {
+                let exp_trim = expanded.trim();
+                if !exp_trim.is_empty() && starts_with_keyword(&exp_trim.to_uppercase(), "MACRO") {
+                    i = self.collect_macro(&raw_lines, i, exp_trim);
+                    continue;
+                }
+            }
             let mut emitted_text = expanded;
             // Second rewrite site (batch 129 legacy): `expand_macros` seeds
             // from the ORIGINAL line (`full`), so a `?`-leading line can come
@@ -3192,16 +3230,51 @@ fn find_top_level(s: &str, needle: &str) -> Option<usize> {
 }
 
 /// Substitute macro parameters into a body line.
+///
+/// batch31 015: PBWin10 substitutes all parameters simultaneously (textual
+/// macro expansion).  The old loop called replace_word once per parameter, so
+/// swapping identifiers at the call site collapsed both arguments:
+/// `mFoldString(strData2, strData1)` first turned every `strData1` into
+/// `strData2`, then the second pass turned all of them (including the freshly
+/// substituted ones) into `strData1`, producing "AABBCCDD" instead of
+/// "1A2B3C4D".  Scan the body once and look up each word in the parameter
+/// table instead.
 fn substitute_params(body: &str, params: &[String], args: &[String]) -> String {
     if params.is_empty() {
         return body.to_string();
     }
-    let mut result = body.to_string();
-    for (idx, p) in params.iter().enumerate() {
-        let arg = args.get(idx).map(|s| s.as_str()).unwrap_or("");
-        result = replace_word(&result, p, arg);
+    let mut out = String::new();
+    let bytes = body.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let c = bytes[i] as char;
+        if c.is_ascii_alphanumeric() || c == '_' {
+            let start = i;
+            while i < bytes.len()
+                && ((bytes[i] as char).is_ascii_alphanumeric()
+                    || bytes[i] == b'_'
+                    || bytes[i] == b'$')
+            {
+                i += 1;
+            }
+            let word = &body[start..i];
+            let mut replaced = false;
+            for (idx, p) in params.iter().enumerate() {
+                if word.eq_ignore_ascii_case(p) {
+                    out.push_str(args.get(idx).map(|s| s.as_str()).unwrap_or(""));
+                    replaced = true;
+                    break;
+                }
+            }
+            if !replaced {
+                out.push_str(word);
+            }
+        } else {
+            out.push(c);
+            i += 1;
+        }
     }
-    result
+    out
 }
 
 fn resolve_asset_path(current_file: &Path, asset_path: &str, include_dirs: &[PathBuf]) -> PathBuf {
@@ -3365,8 +3438,18 @@ fn rewrite_data_line(line: &str) -> String {
         if it.starts_with('"') && it.ends_with('"') && it.len() >= 2 {
             out.push_str(it);
         } else {
+            // batch31 017: DATA More Test "data" — PBWin keeps embedded
+            // quote characters inside an unquoted item as literal text.
+            // Wrapping it in quotes without doubling them made the lexer
+            // see `"More Test "` + `data` + `""`, dropping ` "data"`.
             out.push('"');
-            out.push_str(it);
+            for ch in it.chars() {
+                if ch == '"' {
+                    out.push_str("\"\"");
+                } else {
+                    out.push(ch);
+                }
+            }
             out.push('"');
         }
     }

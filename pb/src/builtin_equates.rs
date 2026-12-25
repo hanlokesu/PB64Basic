@@ -391,6 +391,21 @@ pub const PB_BUILTIN_EQUATES: &[(&str, i64)] = &[
     ("%BS_CENTER", 0x00000300),
     ("%BS_DEFAULT", 0x00000001),
     ("%BS_DEFPUSHBUTTON", 0x00000001),
+    // WinUser.inc comments out the BS_* block because PB/Win predefines
+    // the button styles inside the compiler.  Missing BS_ICON / BS_BITMAP
+    // silently became 0 in batch31 047, so CONTROL ADD CHECKBOX dropped
+    // %BS_ICON / %BS_BITMAP and the owner image never appeared.
+    ("%BS_CHECKBOX", 0x00000002),
+    ("%BS_RADIOBUTTON", 0x00000004),
+    ("%BS_3STATE", 0x00000005),
+    ("%BS_AUTO3STATE", 0x00000006),
+    ("%BS_GROUPBOX", 0x00000007),
+    ("%BS_USERBUTTON", 0x00000008),
+    ("%BS_OWNERDRAW", 0x0000000B),
+    ("%BS_ICON", 0x00000040),
+    ("%BS_BITMAP", 0x00000080),
+    ("%BS_NOTIFY", 0x00004000),
+    ("%BS_FLAT", 0x00008000),
     ("%BS_LEFT", 0x00000100),
     ("%BS_MULTILINE", 0x00002000),
     ("%BS_PUSHBUTTON", 0x00000000),
