@@ -176,7 +176,10 @@ SUB JK_OpenHelpFile(BYVAL iniKey AS STRING)
     EXIT SUB
   END IF
   zVerb = "open"
-  zFile = "hh.exe"
+  ' 32-bit JK-IDE resolves bare "hh.exe" to SysWOW64\hh.exe; that 32-bit
+  ' viewer hangs on Windows 11 when the Index filter is edited (2026-12-26).
+  ' The full path forces the 64-bit C:\Windows\hh.exe instead.
+  zFile = "C:\Windows\hh.exe"
   zPar  = $DQ + helpFile + $DQ
   ShellExecuteA 0, zVerb, zFile, zPar, "", %SW_SHOW
 END SUB
@@ -250,7 +253,7 @@ SUB JK_OpenHelpTopic(BYVAL helpFile AS STRING, BYVAL topic AS STRING)
   LOCAL zFile AS ASCIIZ * 32
   LOCAL zPar  AS ASCIIZ * 2048
   zVerb = "open"
-  zFile = "hh.exe"
+  zFile = "C:\Windows\hh.exe"   ' 64-bit viewer; see JK_OpenHelpFile
   zPar  = $DQ + helpFile + "::/" + topic + $DQ
   ShellExecuteA 0, zVerb, zFile, zPar, "", %SW_SHOW
 END SUB
