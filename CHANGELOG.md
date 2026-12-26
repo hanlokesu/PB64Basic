@@ -5,6 +5,16 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.308 (2026-12-26)
+
+SQLite 3 support package: two include files under `include\PB64Basic\` declare a 20-function SQLite C API subset for PB64Basic. No compiler change; PB64Basic.exe is rebuilt with the new version stamp only.
+
+* **`include\PB64Basic\sqlite3.pb64.inc` (dynamic route).** 20 CDECL declarations bound with `LIB "sqlite3.dll"`: open, close, exec, prepare_v2, step, reset, finalize, bind_int, bind_text, column_count, column_int, column_int64, column_text, column_bytes, column_type, changes, last_insert_rowid, libversion, libversion_number, errmsg. Handles are QUAD on x64 and DWORD on i686 via `#IF %TARGET_64`. Including the file without calling a function links with no import library.
+* **Static include (`sqlite3.static.pb64.inc`).** Same 20 declarations written with explicit `ALIAS` names (a declaration without LIB folds names to upper case) plus a trailing `#LINK "sqlite3.obj"` for an object built from the SQLite amalgamation.
+* **Verified matrix (SQLite 3.55.0).** x64 dynamic, x64 static, i686 dynamic and i686 static all run the 11-step probe to PASS (libversion, open, ddl, insert, exec, text insert, text read, int64, errmsg, select, close). Each static exe runs alone in an empty folder and its import table lists only OLEAUT32.dll and KERNEL32.dll. The dynamic exe import table also lists only those two DLLs: the sqlite3_* names are bound at run time from sqlite3.dll, which must sit beside the exe.
+* **Help.** New CHM page "SQLite with PB64Basic" with setup steps for both routes, the 20-function table and a complete example that prints `Ada 36`. Help topic count is now 985 pages plus an index.
+* **Docs and packaging.** `README.md` and `jkide/README.md` now report 985 topic pages. `examples/batch514_test.bas` includes the dynamic include file and passes on x64 and i686 with output `SQLITE_INC=ok FAILURES:0`. The release ZIP ships both include files. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.307 (2026-12-26)
 
 gsfsoftware/Tutorials batch 31: 50 fresh samples from the tutorial repository (658 `.bas`, 395 compile under PB/Win 10; none used in earlier batches). Final: 37 identical, 10 nondeterministic, 3 near, 0 diff / 0 size_mismatch / 0 no_pair / 0 unexplained.
