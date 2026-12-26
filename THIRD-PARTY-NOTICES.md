@@ -57,3 +57,24 @@ https://pump.richheimer.de/showthread.php?tid=142
   files (a separate PB64Basic overlay include folder), never edited inside
   this copy.
 - No WinFBX files are included.
+
+## SQLite 3.55.0 (public domain)
+
+Folder in the release package: `third_party\sqlite\`
+
+- `third_party\sqlite\3.55.0\sqlite3.c` - official amalgamation source.
+- `third_party\sqlite\3.55.0-x64\` - x64 `sqlite3.dll`, `sqlite3.lib`,
+  `sqlite3.obj`, `sqlite3.def`.
+- `third_party\sqlite\3.55.0-x86\` - matching i686 (32-bit) files.
+
+The DLLs and `.def` files come from the official SQLite 3.55.0 Windows DLL
+packages. The `.obj` files were compiled from `sqlite3.c` with clang 22.1.8
+using `-DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=1`, and the `.lib` files
+were generated from `sqlite3.def` with `llvm-dlltool`. `SHA256SUMS.txt` records
+the exact packaged bytes.
+
+SQLite is in the public domain. The official copyright page
+(https://www.sqlite.org/copyright.html) states that anyone is free to copy,
+modify, publish, use, compile, sell, or distribute the original SQLite code in
+source or compiled binary form for any purpose, commercial or non-commercial.
+No license is required.

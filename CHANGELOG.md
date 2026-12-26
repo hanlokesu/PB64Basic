@@ -5,6 +5,16 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.309 (2026-12-26)
+
+SQLite 3.55.0 dual-architecture bundle and 64-bit help viewer fix. No compiler or runtime change; PB64Basic.exe is rebuilt with the new version stamp only.
+
+* **Bundled SQLite 3.55.0 (public domain).** The release ZIP now ships `third_party\sqlite\3.55.0\sqlite3.c` plus matching x64 and x86 files in `3.55.0-x64\` and `3.55.0-x86\`: `sqlite3.dll`, `sqlite3.lib`, `sqlite3.obj` and `sqlite3.def`, with `README.md` and `SHA256SUMS.txt`. Users no longer need to download SQLite or convert a 32-bit DLL. Never mix x64 and x86 files.
+* **How the objects and libraries were built.** `sqlite3.obj` was compiled from the official amalgamation with clang 22.1.8 (`-O2 -c -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=1`); `sqlite3.lib` was generated from `sqlite3.def` with `llvm-dlltool` for each architecture. The x64 and x86 DLLs and `.def` files are the official SQLite 3.55.0 binaries.
+* **Verified matrix from the clean release ZIP.** PB64Basic v0.2.309 builds and runs all four combinations: x64 dynamic (`sqlite3.dll` + `sqlite3.lib`), x64 static (`sqlite3.obj`), i686 dynamic and i686 static. Every probe passes all 11 steps. Each static EXE runs alone in an empty directory with no `sqlite3.dll` and does not import one.
+* **Help.** `jkide\PB64Basic.chm` is rebuilt. The "SQLite with PB64Basic" page now documents the bundled `third_party\sqlite\` files and both routes without download steps; page count is 985 topic pages plus an index. JK-IDE F1 now launches the 64-bit help viewer through the full `C:\Windows\hh.exe` path instead of the WOW64 32-bit viewer, fixing the Index freeze after typing H characters.
+* **Packaging, verification and notices.** `build-release-v2.ps1` copies the SQLite files excluded by its default filters and verifies every SHA256; `verify_release_zip.py` checks the exact SQLite file set, manifest hashes and runs the four SQLite smoke tests from the extracted ZIP. `THIRD-PARTY-NOTICES.md` carries the SQLite public-domain notice. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.308 (2026-12-26)
 
 SQLite 3 support package: two include files under `include\PB64Basic\` declare a 20-function SQLite C API subset for PB64Basic. No compiler change; PB64Basic.exe is rebuilt with the new version stamp only.

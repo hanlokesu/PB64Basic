@@ -3,9 +3,11 @@
 *.exe
 !CHK_CONSOLE.EXE
 *.obj
+!third_party/sqlite/**/*.obj
 *.ll
 *.o
 *.lib
+!third_party/sqlite/**/*.lib
 *.log
 
 # Test outputs
