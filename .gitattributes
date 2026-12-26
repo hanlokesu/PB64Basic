@@ -11,3 +11,8 @@
 docs/statement-coverage.csv  text eol=lf
 docs/statement-coverage.md   text eol=crlf
 README.md                    text eol=crlf
+
+# SQLite 3.55.0 is bundled byte-for-byte and SHA256SUMS.txt covers sqlite3.c,
+# sqlite3.def and the binaries. Disable EOL conversion so a Windows checkout
+# with core.autocrlf=true does not change sqlite3.c/sqlite3.def hashes.
+third_party/sqlite/** -text
