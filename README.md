@@ -1,7 +1,7 @@
 # PB64Basic
 
 [**Latest changes**](https://github.com/hanlokesu/PB64Basic/releases) · [**Download latest**](https://github.com/hanlokesu/PB64Basic/releases/latest)  
-[**How to use**](#getting-started-new-users) · [**Documentation map**](docs/INDEX.md) · [**JK-IDE integration**](jkide/README-jkide.md) · [**PB/CC**](docs/PBCC.md) · [**PB64Basic Android**](PB64Basic-Android/README.md) · [**PB64Basic x64**](docs/TARGETS.md#x64-target) · [**PB64Basic x86**](docs/TARGETS.md#x86-target) · [**PB64Basic CHM**](jkide/README.md#pb64basic-chm) · [**Comparison videos**](#comparison-videos)
+[**How to use**](#getting-started-new-users) · [**Documentation map**](docs/INDEX.md) · [**JK-IDE integration**](jkide/README-jkide.md) · [**PB/CC**](docs/PBCC.md) · [**PB64Basic Android**](PB64Basic-Android/README.md) · [**PB64Basic x64**](docs/TARGETS.md#x64-target) · [**PB64Basic x86**](docs/TARGETS.md#x86-target) · [**PB64Basic CHM**](jkide/README.md#pb64basic-chm) · [**SQLite**](#sqlite-with-pb64basic) · [**Comparison videos**](#comparison-videos)
 
 [![CI](https://github.com/hanlokesu/PB64Basic/actions/workflows/ci.yml/badge.svg)](https://github.com/hanlokesu/PB64Basic/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/hanlokesu/PB64Basic)](https://github.com/hanlokesu/PB64Basic/releases)
@@ -21,6 +21,22 @@ Prebuilt Windows binaries are on the [Releases page](https://github.com/hanlokes
 PB64Basic began as a fork of [benstopics/powerbasilisk](https://github.com/benstopics/powerbasilisk). Early releases fixed an upstream linker-flag bug and added statements that upstream silently dropped; the current tree has since moved far beyond that initial scope. The changelog below is the authoritative history.
 
 > The old `hanlokesu/powerbasilisk` URL resolves to this repository.
+
+## SQLite with PB64Basic
+
+PB64Basic ships a self-contained SQLite 3.55.0 bundle for both the x64 and i686 targets, so no separate SQLite download or 32-bit DLL conversion is needed. SQLite is in the public domain.
+
+- **Bundled files (`third_party\sqlite\`)**: `3.55.0\sqlite3.c` (official amalgamation source), `3.55.0-x64\` (`sqlite3.dll`, `sqlite3.lib`, `sqlite3.obj`, `sqlite3.def`), `3.55.0-x86\` (matching 32-bit files), plus `README.md` and `SHA256SUMS.txt`.
+- **Declaration files (`include\PB64Basic\`)**:
+  - `sqlite3.pb64.inc` — dynamic route (`LIB "sqlite3.dll"`). Copy `sqlite3.dll` and `sqlite3.lib` from the matching architecture folder beside your source, and keep `sqlite3.dll` beside the output EXE.
+  - `sqlite3.static.pb64.inc` — static route (`#LINK "sqlite3.obj"`). Copy `sqlite3.obj` from the matching architecture folder beside your source; the output EXE is self-contained and does not need `sqlite3.dll` at run time.
+- **How to use**:
+  1. Pick the folder matching your target: `3.55.0-x64` for x64, `3.55.0-x86` for i686. Never mix the two architectures.
+  2. Copy the files from that folder beside your source, then include `include\PB64Basic\sqlite3.pb64.inc` (dynamic) or `include\PB64Basic\sqlite3.static.pb64.inc` (static).
+  3. Build for the matching target.
+- **API subset**: 20 SQLite C functions are declared: `sqlite3_libversion`, `sqlite3_libversion_number`, `sqlite3_open`, `sqlite3_close`, `sqlite3_exec`, `sqlite3_prepare_v2`, `sqlite3_step`, `sqlite3_reset`, `sqlite3_finalize`, `sqlite3_bind_int`, `sqlite3_bind_text`, `sqlite3_column_count`, `sqlite3_column_int`, `sqlite3_column_int64`, `sqlite3_column_text`, `sqlite3_column_bytes`, `sqlite3_column_type`, `sqlite3_changes`, `sqlite3_last_insert_rowid`, `sqlite3_errmsg`. Handles are `QUAD` on x64 and `DWORD` on i686 through `#IF %TARGET_64`.
+- **Verified matrix**: SQLite 3.55.0 passed the 11-step probe with PB64Basic in all four combinations — x64 dynamic, x64 static, i686 dynamic, and i686 static. Each static EXE ran alone in an empty directory with no `sqlite3.dll`.
+- **Help**: the "SQLite with PB64Basic" page in `jkide\PB64Basic.chm` documents both routes, the function table, and a complete `Ada 36` example.
 
 ## JK-IDE Integration and PB64Basic Help
 
