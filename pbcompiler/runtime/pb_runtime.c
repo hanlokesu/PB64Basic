@@ -671,6 +671,28 @@ __declspec(dllimport) int __stdcall BitBlt(void* hdcDest, int xDest, int yDest, 
 __declspec(dllimport) int __stdcall StretchBlt(void* hdcDest, int xDest, int yDest, int wDest, int hDest, void* hdcSrc, int xSrc, int ySrc, int wSrc, int hSrc, unsigned long rop);
 __declspec(dllimport) int __stdcall Polygon(void* hdc, const long* pts, int count);
 __declspec(dllimport) void* __stdcall LoadImageA(void* hinst, const char* name, unsigned int type, int cx, int cy, unsigned int fuLoad);
+/* The runtime is linked into both EXEs and DLLs.  GetModuleHandleA(0) always
+   names the main EXE, so a helper DLL that creates a control from its own
+   #RESOURCE icon would look in the wrong module.  Resolve the module that
+   actually owns this statically linked runtime copy first, then fall back to
+   the EXE for the common case where resources live with main(). */
+static int pb_resource_anchor;
+static void* pb_resource_module(void) {
+    void* h = 0;
+    if (GetModuleHandleExA(0x00000004u | 0x00000002u,
+                           (const char*)&pb_resource_anchor, &h) && h) {
+        return h;
+    }
+    return GetModuleHandleA(0);
+}
+static void* pb_load_image_res(const char* name, unsigned int type, int cx, int cy,
+                               unsigned int flags) {
+    void* cur = pb_resource_module();
+    void* mainmod = GetModuleHandleA(0);
+    void* img = LoadImageA(cur, name, type, cx, cy, flags);
+    if (!img && mainmod != cur) img = LoadImageA(mainmod, name, type, cx, cy, flags);
+    return img;
+}
 __declspec(dllimport) int __stdcall GetTextExtentPoint32A(void* hdc, const char* str, int count, void* size);
 __declspec(dllimport) int __stdcall GetTextExtentPoint32W(void* hdc, const short* str, int count, void* size);
 __declspec(dllimport) unsigned int __stdcall SetPixel(void* hdc, int x, int y, unsigned int color);
@@ -711,6 +733,10 @@ __declspec(dllimport) int __stdcall SetViewportOrgEx(void* hdc, int x, int y, vo
 __declspec(dllimport) int __stdcall GetWindowOrgEx(void* hdc, void* lppt);
 __declspec(dllimport) int __stdcall SetWindowOrgEx(void* hdc, int x, int y, void* lppt);
 __declspec(dllimport) int __stdcall SetMapMode(void* hdc, int fnMapMode);
+__declspec(dllimport) int __stdcall GetMapMode(void* hdc);
+typedef struct { long cx, cy; } PbGdiSize;
+__declspec(dllimport) int __stdcall GetWindowExtEx(void* hdc, void* sz);
+__declspec(dllimport) int __stdcall GetViewportExtEx(void* hdc, void* sz);
 __declspec(dllimport) int __stdcall SetWindowExtEx(void* hdc, int x, int y, void* lpsz);
 __declspec(dllimport) int __stdcall SetViewportExtEx(void* hdc, int x, int y, void* lpsz);
 
@@ -4587,7 +4613,7 @@ static int file_col[MAX_FILE_HANDLES] = {0};
 /* CHW BASE defaults to 1; the encoded array distinguishes "unset" from the
    legal BASE 0. */
 static int pb_file_base(int filenum) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES) return 1;
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES) return 1;
     return file_base_code[filenum] ? file_base_code[filenum] - 1 : 1;
 }
 
@@ -4655,7 +4681,8 @@ extern int pb_err_var;
    wide: CHR=WIDE (batch 363); ignored for BINARY/RANDOM per CHW. */
 int pb_open_ex(const char* path, int mode, int filenum, int access, int lock, int base,
                int wide) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES) { pb_err_var = pb_err = 52; return -1; }
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES) { pb_err_var = pb_err = 52; return -1; }
+    if (!path || !path[0]) { pb_err_var = pb_err = 64; return -1; }
     if (base != 0 && base != 1) { pb_err_var = pb_err = 5; return -1; }
     const char* fmode;
     int may_create = 0;
@@ -4713,12 +4740,13 @@ int pb_open(const char* path, int mode, int filenum) {
 
 void pb_close(int filenum) {
     /* CHW: bare CLOSE (no file number) closes every open file.  The parser
-       encodes that as filenum 0. */
-    if (filenum == 0) {
-        for (int i = 1; i < MAX_FILE_HANDLES; i++) pb_close(i);
+       encodes that as filenum -1.  File handle 0 is a real PB file number
+       (PBWin10 allows OPEN ... AS #0), so only negative means "close all". */
+    if (filenum < 0) {
+        for (int i = 0; i < MAX_FILE_HANDLES; i++) pb_close(i);
         return;
     }
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         fclose(file_handles[filenum]);
         file_handles[filenum] = NULL;
         file_modes[filenum] = 0;
@@ -4740,7 +4768,7 @@ void pb_close(int filenum) {
 
 /* FILEATTR([#] fnum&, fattr) ? PB attribute query (see official FILEATTR function page). */
 long long pb_fileattr(int filenum, int attr) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES) return 0;
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES) return 0;
     FILE* f = file_handles[filenum];
     switch (attr) {
         case -3: return f ? 1 : 0;                 /* 1 = file (COMM/TCP/UDP channels are devices; not in this table) */
@@ -4782,7 +4810,7 @@ long long pb_fileattr(int filenum, int attr) {
 
 /* FILENAME$([#] fnum&) ? file-system name of an open file. */
 char* pb_filename(int filenum) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) {
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) {
         return pb_bstr_alloc("", 0);
     }
     return pb_bstr_alloc(file_names[filenum], (int)strlen(file_names[filenum]));
@@ -4793,7 +4821,7 @@ char* pb_filename(int filenum) {
    BINARY mode: PB packed strings (2-byte length prefix, 0xFFFF marker + 4-byte
    length for strings > 65535 bytes); WIDTH = longest string length. */
 void pb_filescan(int filenum, long long* records, long long* width) {
-    FILE* f = (filenum >= 1 && filenum < MAX_FILE_HANDLES) ? file_handles[filenum] : NULL;
+    FILE* f = (filenum >= 0 && filenum < MAX_FILE_HANDLES) ? file_handles[filenum] : NULL;
     if (!f) { *records = 0; *width = 0; return; }
     long pos = ftell(f);
     rewind(f);
@@ -4882,7 +4910,7 @@ void pb_filescan(int filenum, long long* records, long long* width) {
 
 static void pb_file_write_ansi(int filenum, const char* s, size_t n) {
     FILE* f;
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !s || n == 0) return;
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !s || n == 0) return;
     f = file_handles[filenum];
     if (!f) return;
     if (!file_wide[filenum]) {
@@ -4906,7 +4934,7 @@ static void pb_file_write_ansi(int filenum, const char* s, size_t n) {
 
 static void pb_file_write_wide(int filenum, const short* w, size_t n) {
     FILE* f;
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !w || n == 0) return;
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !w || n == 0) return;
     f = file_handles[filenum];
     if (!f) return;
     if (file_wide[filenum]) {
@@ -4930,11 +4958,11 @@ static void pb_file_write_wide(int filenum, const short* w, size_t n) {
 
 static void pb_file_write_newline(int filenum) {
     pb_file_write_ansi(filenum, "\r\n", 2);
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES) file_col[filenum] = 0;
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES) file_col[filenum] = 0;
 }
 
 void pb_print_file(int filenum, const char* text, int wide) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         int n = pb_str_len(text);
         if (wide)
             pb_file_write_wide(filenum, (const short*)text, (size_t)(n / 2));
@@ -4947,7 +4975,7 @@ void pb_print_file_item(int filenum, const char* text) {
     /* PRINT # item writer (batch284): PBWin appends one space AFTER every
        numeric item, including the last one before CR/LF.  A string item
        (pb_print_file) gets no such space, which is why "A";"B" -> "AB". */
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         int n = pb_str_len(text);
         pb_file_write_ansi(filenum, text, (size_t)n);
         pb_file_write_ansi(filenum, " ", 1);
@@ -4955,13 +4983,13 @@ void pb_print_file_item(int filenum, const char* text) {
 }
 
 void pb_print_file_newline(int filenum) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum])
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum])
         pb_file_write_newline(filenum);
 }
 
 /* Raw binary UDT write for PRINT #f, udtVar. */
 void pb_print_file_raw(int filenum, const void* data, int len) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]
         && data && len > 0)
         pb_file_write_ansi(filenum, (const char*)data, (size_t)len);
 }
@@ -4972,7 +5000,7 @@ void pb_print_file_raw(int filenum, const void* data, int len) {
    14 spaces (PBWin10 probe b365_zone.txt). */
 void pb_print_file_comma(int filenum) {
     int target;
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum])
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum])
         return;
     target = (file_col[filenum] / 14 + 1) * 14;
     while (file_col[filenum] < target)
@@ -5019,7 +5047,7 @@ static short* pb_read_wide_line(int filenum, int* out_n) {
 }
 
 char* pb_line_input(int filenum) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum])
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum])
         return pb_bstr_alloc("", 0);
     if (file_wide[filenum]) {
         int n = 0;
@@ -5077,7 +5105,7 @@ char* pb_line_input(int filenum) {
 
 /* WSTRING-target sibling: returns UTF-16LE BSTR even when the file is ANSI. */
 char* pb_line_input_w(int filenum) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum])
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum])
         return pb_bstr_alloc("", 0);
     if (file_wide[filenum]) {
         int n = 0;
@@ -5147,7 +5175,7 @@ int pb_eof(int filenum) {
     if (pb_comm_is_eof(filenum)) return -1;
     int se = pb_socket_eof_state(filenum);
     if (se != -2) return se;
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return -1;
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return -1;
     if (file_wide_eof[filenum]) return -1;
     if (file_wide[filenum]) {
         /* PBWin10 measured: a sequential WIDE file is at EOF when fewer than
@@ -5172,7 +5200,7 @@ int pb_eof(int filenum) {
 long long pb_line_input_array(int filenum, void* base, long long total,
                               long long stride, long long records, long long wide) {
     long long i, limit;
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum] ||
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum] ||
         !base || total <= 0)
         return 0;
     if (stride <= 0) stride = (long long)sizeof(char*);
@@ -5225,7 +5253,7 @@ static char* pb_read_wide_token(int filenum) {
 }
 
 void pb_input_file_str(int filenum, char** dest) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
     if (file_wide[filenum]) {
         char* w = pb_read_wide_token(filenum);
         char* a = pb_acode(w, PB_CP_ACP);
@@ -5360,7 +5388,7 @@ static void pb_token_to_buf(char* buf, const char* src, int len, long long n,
 }
 
 void pb_input_file_fixed(int filenum, char* buf, long long n, int asciiz) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
     if (!buf || n <= 0) return;
     if (file_wide[filenum]) {
         char* w = pb_read_wide_token(filenum);
@@ -5397,7 +5425,7 @@ void pb_input_file_fixed(int filenum, char* buf, long long n, int asciiz) {
 /* WSTRING-target INPUT#: returns a UTF-16LE BSTR for both WIDE and ANSI
    sequential files (ANSI is promoted through CP_ACP). */
 void pb_input_file_wstr(int filenum, char** dest) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
     if (file_wide[filenum]) {
         *dest = pb_read_wide_token(filenum);
         return;
@@ -5465,7 +5493,7 @@ static int pb_read_wide_num(int filenum, char* buf, size_t cap) {
 }
 
 void pb_input_file_int(int filenum, int* dest) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
     char buf[64];
     if (file_wide[filenum]) {
         pb_read_wide_num(filenum, buf, sizeof(buf));
@@ -5491,7 +5519,7 @@ void pb_input_file_int(int filenum, int* dest) {
 }
 
 void pb_input_file_dbl(int filenum, double* dest) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
     char buf[64];
     if (file_wide[filenum]) {
         pb_read_wide_num(filenum, buf, sizeof(buf));
@@ -5595,7 +5623,7 @@ static int pb_parse_x87_decimal(const char* s, pb_x87_t* out) {
 }
 
 void pb_input_file_ext(int filenum, unsigned char* dest) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
     char buf[64];
     if (file_wide[filenum]) {
         pb_read_wide_num(filenum, buf, sizeof(buf));
@@ -7257,6 +7285,7 @@ static const char* pb_error_msgs[] = {
     [63] = "Bad record number",
     [64] = "Bad file name",
     [67] = "Too many files",
+    [68] = "Device unavailable",
     [70] = "Permission denied",
     [76] = "Path not found",
     [99] = "Object error",
@@ -8053,7 +8082,8 @@ typedef struct { char* data; unsigned offset; unsigned len; unsigned kind; } pb_
    "r+b", creating the file when absent. */
 int pb_open_random_ex(const char* path, int filenum, unsigned reclen,
                       int access, int lock, int base) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES) { pb_err_var = pb_err = 52; return -1; }
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES) { pb_err_var = pb_err = 52; return -1; }
+    if (!path || !path[0]) { pb_err_var = pb_err = 64; return -1; }
     if (base != 0 && base != 1) { pb_err_var = pb_err = 5; return -1; }
     if (reclen == 0) reclen = 128;
     const char* fmode = (access == 1) ? "rb" : "r+b";
@@ -8089,7 +8119,7 @@ int pb_open_random(const char* path, int filenum, unsigned reclen) {
 
 /* PUT #f [,recnum] ? write current record buffer at current record position */
 void pb_put_record(int filenum) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
     /* CHW error 54: PUT on a file opened in sequential mode -> ERR 54 */
     if (file_modes[filenum] <= 2) { pb_err_var = pb_err = 54; return; }
     /* OPEN ACCESS READ forbids writes. */
@@ -8103,7 +8133,7 @@ void pb_put_record(int filenum) {
 
 /* GET #f [,recnum] ? read record into buffer (short read zero-fills) */
 void pb_get_record(int filenum) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return;
     /* CHW error 54: GET on a file opened in sequential mode -> ERR 54 */
     if (file_modes[filenum] <= 2) { pb_err_var = pb_err = 54; return; }
     /* OPEN ACCESS WRITE forbids reads. */
@@ -8117,7 +8147,7 @@ void pb_get_record(int filenum) {
 
 /* FIELD #n, FROM off TO ... ? set current record position (CHW BASE aware) */
 void pb_seek_record(int filenum, long long recnum) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES) {
         long long base = pb_file_base(filenum);
         long long rel = recnum - base;
         rec_pos[filenum] = rel > 0 ? rel : 0;
@@ -8127,7 +8157,7 @@ void pb_seek_record(int filenum, long long recnum) {
 /* FIELD #n, size AS var ? bind field var to file record buffer sub-section */
 int pb_field_bind_file(int filenum, long long offset, unsigned len, pb_field_t* fv) {
     if (!fv) { pb_err_var = pb_err = 5; return -1; }
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !rec_buf[filenum]) {
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !rec_buf[filenum]) {
         fv->data = NULL; fv->offset = 0; fv->len = 0; fv->kind = 0;
         pb_err_var = pb_err = 5; return -1;
     }
@@ -10632,7 +10662,7 @@ void pb_reset(void) {
 
 /* FLUSH: flush file buffers to disk */
 void pb_flush(int filenum) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         fflush(file_handles[filenum]);
     }
 }
@@ -10697,7 +10727,7 @@ static void pb_style_num(char* s) {
 }
 
 void pb_write_file_begin(int filenum) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES) {
         if (write_record_open[filenum]) {
             /* Continue the record: keep write_first_field cleared so the next
                field emits the separating comma. */
@@ -10710,7 +10740,7 @@ void pb_write_file_begin(int filenum) {
 }
 /* Trailing comma/semicolon: keep the record open for the next WRITE#. */
 void pb_write_file_keep(int filenum) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES) {
         write_record_open[filenum] = 1;
         write_first_field[filenum] = 0;
     }
@@ -10722,7 +10752,7 @@ static void pb_write_file_quote(int filenum) {
     pb_file_write_ansi(filenum, "\"", 1);
 }
 void pb_write_file_str(int filenum, const char* s, int wide) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         if (!write_first_field[filenum]) pb_write_file_sep(filenum);
         write_first_field[filenum] = 0;
         pb_write_file_quote(filenum);
@@ -10735,7 +10765,7 @@ void pb_write_file_str(int filenum, const char* s, int wide) {
     }
 }
 void pb_write_file_int(int filenum, long long v) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         char buf[64];
         if (!write_first_field[filenum]) pb_write_file_sep(filenum);
         write_first_field[filenum] = 0;
@@ -10746,14 +10776,14 @@ void pb_write_file_int(int filenum, long long v) {
 /* Numeric literal path: emit the pre-normalized source-form text verbatim
    (field separator handled, but no surrounding quotes). */
 void pb_write_file_raw(int filenum, const char* s) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         if (!write_first_field[filenum]) pb_write_file_sep(filenum);
         write_first_field[filenum] = 0;
         pb_file_write_ansi(filenum, s ? s : "", (size_t)pb_str_len(s));
     }
 }
 void pb_write_file_sng(int filenum, float v) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         if (!write_first_field[filenum]) pb_write_file_sep(filenum);
         write_first_field[filenum] = 0;
         char buf[64];
@@ -10763,7 +10793,7 @@ void pb_write_file_sng(int filenum, float v) {
     }
 }
 void pb_write_file_dbl(int filenum, double v) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         if (!write_first_field[filenum]) pb_write_file_sep(filenum);
         write_first_field[filenum] = 0;
         char buf[64];
@@ -10773,7 +10803,7 @@ void pb_write_file_dbl(int filenum, double v) {
     }
 }
 void pb_write_file_newline(int filenum) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         pb_file_write_newline(filenum);
         write_first_field[filenum] = 1;
         write_record_open[filenum] = 0;
@@ -10783,7 +10813,7 @@ void pb_write_file_newline(int filenum) {
 
 /* SEEK: position file pointer (PB is 1-based) */
 long long pb_lof(int filenum) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         FILE* fp = file_handles[filenum];
         long cur = ftell(fp);
         fseek(fp, 0, SEEK_END);
@@ -10795,7 +10825,7 @@ long long pb_lof(int filenum) {
 }
 
 long long pb_loc(int filenum) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         /* PB semantics by mode (measured on PBWin10):
            RANDOM  -> current record number
            BINARY  -> 1-based byte position (SEEK #f,4 then LOC = 4)
@@ -10815,7 +10845,7 @@ long long pb_loc(int filenum) {
  * which on sequential files reports ftell/128 (128-byte block convention).
  * The fork previously aliased SEEK(f) to pb_loc. */
 long long pb_seek_pos(int filenum) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         int m = file_modes[filenum];
         if (m == 4) return rec_pos[filenum] + pb_file_base(filenum);
         return (long long)ftell(file_handles[filenum]) + pb_file_base(filenum);
@@ -10824,7 +10854,7 @@ long long pb_seek_pos(int filenum) {
 }
 
 void pb_seek(int filenum, long long pos) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         _fseeki64(file_handles[filenum], pos - pb_file_base(filenum), SEEK_SET);
     }
 }
@@ -10832,7 +10862,7 @@ void pb_seek(int filenum, long long pos) {
 /* GET #f [, pos], var: read raw bytes from a binary file into a variable.
    pos <= 0 means "current position" (caller passes -1 when omitted). */
 void pb_get(int filenum, long long pos, char* buf, long long size) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         /* CHW error 54: GET on a file opened in sequential mode -> ERR 54 */
         if (file_modes[filenum] <= 2) { pb_err_var = pb_err = 54; return; }
         if (file_access[filenum] == 2) { pb_err_var = pb_err = 70; return; }
@@ -10863,7 +10893,7 @@ void pb_get(int filenum, long long pos, char* buf, long long size) {
    element is not counted).  Keeps pb_get's void ABI for scalar callers. */
 long long pb_get_array_count(int filenum, long long pos, char* buf,
                              long long size, long long elem_size) {
-    if (filenum < 1 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return 0;
+    if (filenum < 0 || filenum >= MAX_FILE_HANDLES || !file_handles[filenum]) return 0;
     if (file_modes[filenum] <= 2) { pb_err_var = pb_err = 54; return 0; }
     if (file_access[filenum] == 2) { pb_err_var = pb_err = 70; return 0; }
     if (pos > 0) {
@@ -10878,7 +10908,7 @@ long long pb_get_array_count(int filenum, long long pos, char* buf,
 
 /* PUT #f [, pos], var: write raw bytes from a variable to a binary file. */
 void pb_put(int filenum, long long pos, char* buf, long long size) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         /* CHW error 54: PUT on a file opened in sequential mode -> ERR 54 */
         if (file_modes[filenum] <= 2) { pb_err_var = pb_err = 54; return; }
         if (file_access[filenum] == 1) { pb_err_var = pb_err = 70; return; }
@@ -10897,7 +10927,7 @@ void pb_put(int filenum, long long pos, char* buf, long long size) {
    the record offset (RANDOM: (pos-1)*rec_len; BINARY: pos-1 byte offset).
    The record area is NOT padded to rec_len (PBWin-measured, batch 269). */
 void pb_put_str(int filenum, long long pos, const char* s) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         if (file_modes[filenum] <= 2) { pb_err_var = pb_err = 54; return; }
         if (file_access[filenum] == 1) { pb_err_var = pb_err = 70; return; }
         /* Omitted position (pos <= 0) writes at the CURRENT file pointer. */
@@ -10931,7 +10961,7 @@ void pb_put_str(int filenum, long long pos, const char* s) {
    string slots are static/compiler-managed; freeing a stack/static slot was
    a heap-corruption crash, batch 269). */
 void pb_get_str(int filenum, long long pos, char** dest) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum] && dest) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum] && dest) {
         if (file_modes[filenum] <= 2) { pb_err_var = pb_err = 54; return; }
         if (file_access[filenum] == 2) { pb_err_var = pb_err = 70; return; }
         /* Omitted position (pos <= 0) reads at the CURRENT file pointer. */
@@ -11635,14 +11665,14 @@ long long pb_array_unique(char* base, int elem_size, long long total, int is_str
 
 /* LOCK/UNLOCK: lock a byte range of the file (C runtime _locking) */
 void pb_lock(int filenum, long long record, long long length) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         if (record > 0) fseek(file_handles[filenum], (long)(record - 1), SEEK_SET);
         long nb = (length > 0) ? (long)length : 1;
         _locking(_fileno(file_handles[filenum]), _LK_LOCK, nb);
     }
 }
 void pb_unlock(int filenum, long long record, long long length) {
-    if (filenum >= 1 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
+    if (filenum >= 0 && filenum < MAX_FILE_HANDLES && file_handles[filenum]) {
         if (record > 0) fseek(file_handles[filenum], (long)(record - 1), SEEK_SET);
         long nb = (length > 0) ? (long)length : 1;
         _locking(_fileno(file_handles[filenum]), _LK_UNLCK, nb);
@@ -14696,6 +14726,27 @@ typedef struct { float eM11, eM12, eM21, eM22, eDx, eDy; } PbXform;
    and restore the user's transform immediately afterwards. */
 static void pb_graphic_src_blit(void* dst, int dx, int dy, int w, int h,
                                 void* src, int sx, int sy) {
+    /* BitBlt reads source coordinates through the source DC's mapping mode.
+       After GRAPHIC SCALE the backing DC is MM_ANISOTROPIC, so blitting the
+       buffer to the window shrank the picture by window/logical scale and the
+       scaled drawing never appeared on screen (batch34 039).  Blit with the
+       source temporarily in MM_TEXT, then restore the exact logical mapping. */
+    int old_mode = GetMapMode(src);
+    PbGdiSize old_we = {0, 0}, old_ve = {0, 0};
+    pb_pt old_org; old_org.x = 0; old_org.y = 0;
+    int remap = 0;
+    if (old_mode != 1) {
+        GetWindowExtEx(src, &old_we);
+        GetViewportExtEx(src, &old_ve);
+        GetViewportOrgEx(src, (void*)&old_org);
+        if (SetMapMode(src, 1)) remap = 1;
+    } else {
+        GetViewportOrgEx(src, (void*)&old_org);
+        if (old_org.x != 0 || old_org.y != 0) {
+            SetViewportOrgEx(src, 0, 0, NULL);
+            remap = 2;
+        }
+    }
     int gm = GetGraphicsMode(src);
     PbXform saved;
     int restore = 0;
@@ -14708,6 +14759,14 @@ static void pb_graphic_src_blit(void* dst, int dx, int dy, int w, int h,
     }
     BitBlt(dst, dx, dy, w, h, src, sx, sy, 0x00CC0020);
     if (restore) SetWorldTransform(src, &saved);
+    if (remap == 2) {
+        SetViewportOrgEx(src, old_org.x, old_org.y, NULL);
+    } else if (remap == 1) {
+        SetMapMode(src, old_mode);
+        SetWindowExtEx(src, (int)old_we.cx, (int)old_we.cy, NULL);
+        SetViewportExtEx(src, (int)old_ve.cx, (int)old_ve.cy, NULL);
+        SetViewportOrgEx(src, old_org.x, old_org.y, NULL);
+    }
 }
 __declspec(dllimport) void* __stdcall CreateSolidBrush(unsigned long color);
 __declspec(dllimport) int __stdcall FillRect(void* hdc, const void* lprc, void* hbr);
@@ -15245,12 +15304,12 @@ int pb_graphic_render_common(char* name, int x1, int y1, int x2, int y2, int wan
        the resource-id ceiling as MAKEINTRESOURCE, never as a C string. */
     uintptr_t name_value = (uintptr_t)name;
     if (name_value > 0 && name_value < 65536) {
-        img = LoadImageA(GetModuleHandleA(0), MAKEINTRESOURCEA((unsigned short)name_value),
-                         type, 0, 0, PB_B182_LR_SHARED);
+        img = pb_load_image_res(MAKEINTRESOURCEA((unsigned short)name_value),
+                                type, 0, 0, PB_B182_LR_SHARED);
     } else if (strchr(name, '.')) {
         img = LoadImageA(0, name, type, 0, 0, PB_B182_LR_LOADFROMFILE);
     } else {
-        img = LoadImageA(GetModuleHandleA(0), name, type, 0, 0, PB_B182_LR_SHARED);
+        img = pb_load_image_res(name, type, 0, 0, PB_B182_LR_SHARED);
         if (!img) img = LoadImageA(0, name, type, 0, 0, PB_B182_LR_LOADFROMFILE);
     }
     if (!img) return 0;
@@ -15749,7 +15808,7 @@ static long g_gr_scale_x1 = 0, g_gr_scale_y1 = 0, g_gr_scale_x2 = 0, g_gr_scale_
 static double g_gr_page_x = 1.0, g_gr_page_y = 1.0;
 static long g_gr_autosize_w = 0, g_gr_autosize_h = 0;
 #define PB_MM_TEXT 1
-#define PB_MM_ANISOTROPIC 10
+#define PB_MM_ANISOTROPIC 8
 
 /* PBWin10 maps GRAPHIC coordinates in a Graphic Control owned by a DLU dialog
    from the control's design-time DLU extent into its live client pixel box.
@@ -16454,13 +16513,13 @@ void* pb_graphic_bitmap_load_ex(char* fname, int nw, int nh) {
             if (fname[i] < '0' || fname[i] > '9') break;
             id = id * 10 + (fname[i] - '0');
         }
-        inst = GetModuleHandleA(0);
+        inst = pb_resource_module();
         name = (const char*)(size_t)id;
         flags = 0;
     } else if (strchr(fname, '.')) {
         flags = 0x10; /* LR_LOADFROMFILE */
     } else {
-        inst = GetModuleHandleA(0);
+        inst = pb_resource_module();
     }
     void* h = LoadImageA(inst, name, 0 /* IMAGE_BITMAP */, 0, 0, flags);
     if (!h && inst) h = LoadImageA(0, fname, 0, 0, 0, 0x10);
@@ -16527,9 +16586,10 @@ static void pb_graphic_present_ctl(void);
    Sprites.PaddleBack; the old code passed that HWND to GetObject/SelectObject
    as if it were an HBITMAP, so BitBlt read an invalid DC and produced a
    repeating pattern instead of the background behind the paddle. */
-static int pb_gr_blt_source(void* src, int sx, int sy, int w, int h, int dx, int dy) {
+static int pb_gr_blt_source(void* src, int sx, int sy, int w, int h, int dx, int dy, int mix) {
     int ok = 0;
     if (!g_gr_dc || !src || w <= 0 || h <= 0) return 0;
+    unsigned long rop = pb_mix_rop3(mix);
     if (IsWindow(src)) {
         void* mem = 0;
         int release = 0;
@@ -16541,7 +16601,7 @@ static int pb_gr_blt_source(void* src, int sx, int sy, int w, int h, int dx, int
             release = 1;
         }
         if (mem) {
-            ok = BitBlt(g_gr_dc, dx, dy, w, h, mem, sx, sy, 0x00CC0020);
+            ok = BitBlt(g_gr_dc, dx, dy, w, h, mem, sx, sy, rop);
             if (release) ReleaseDC(src, mem);
         }
     } else if (g_gr_bmp_dc && src == g_gr_bmp_dc_bmp) {
@@ -16549,7 +16609,7 @@ static int pb_gr_blt_source(void* src, int sx, int sy, int w, int h, int dx, int
            be selected into only one DC at a time, so creating a second memory
            DC and selecting it there fails and BitBlt reads the default 1x1
            bitmap.  Use the retained DC directly (batch403_graphic_udt_test). */
-        ok = BitBlt(g_gr_dc, dx, dy, w, h, g_gr_bmp_dc, sx, sy, 0x00CC0020);
+        ok = BitBlt(g_gr_dc, dx, dy, w, h, g_gr_bmp_dc, sx, sy, rop);
     } else {
         void* mem = CreateCompatibleDC(g_gr_dc);
         unsigned char bi[40];
@@ -16559,14 +16619,14 @@ static int pb_gr_blt_source(void* src, int sx, int sy, int w, int h, int dx, int
         if (!GetObjectA(src, 40, (void*)bi)) { if (mem) DeleteDC(mem); return 0; }
         if (mem) {
             void* old = SelectObject(mem, src);
-            ok = BitBlt(g_gr_dc, dx, dy, w, h, mem, sx, sy, 0x00CC0020);
+            ok = BitBlt(g_gr_dc, dx, dy, w, h, mem, sx, sy, rop);
             SelectObject(mem, old);
             DeleteDC(mem);
         }
     }
     return ok;
 }
-int pb_graphic_copy_bmp(long long src_handle, int id, int dx, int dy) {
+int pb_graphic_copy_bmp(long long src_handle, int id, int dx, int dy, int mix) {
     void* src = (void*)(size_t)src_handle;
     /* GRAPHIC COPY hDlg, id names a graphic control, not the dialog DC.  The
        old code ignored id and blitted the dialog itself, so 0301 controls
@@ -16609,12 +16669,12 @@ int pb_graphic_copy_bmp(long long src_handle, int id, int dx, int dy) {
            restore never erased the previous frame. */
         if (h < 0) h = -h;
     }
-    int ok = pb_gr_blt_source(src, 0, 0, w, h, dx, dy);
+    int ok = pb_gr_blt_source(src, 0, 0, w, h, dx, dy, mix);
     if (ok) pb_graphic_present_ctl();
     return ok ? 1 : 0;
 }
 int pb_graphic_copy_bmp_rect(long long src_handle, int id, int sx1, int sy1,
-                             int sx2, int sy2, int dx, int dy) {
+                             int sx2, int sy2, int dx, int dy, int mix) {
     void* src = (void*)(size_t)src_handle;
     if (id && IsWindow(src)) {
         void* ctl = pb_pb_hwnd(src, id);
@@ -16624,7 +16684,7 @@ int pb_graphic_copy_bmp_rect(long long src_handle, int id, int sx1, int sy1,
     int w = sx2 - sx1 + 1;
     int h = sy2 - sy1 + 1;
     if (w <= 0 || h <= 0) return 0;
-    int ok = pb_gr_blt_source(src, sx1, sy1, w, h, dx, dy);
+    int ok = pb_gr_blt_source(src, sx1, sy1, w, h, dx, dy, mix);
     if (ok) pb_graphic_present_ctl();
     return ok ? 1 : 0;
 }
@@ -17198,12 +17258,12 @@ int pb_graphic_get_pixel(int x, int y, unsigned long* out) {
     free(buf);
     return 1;
 }
-int pb_graphic_copy(int x1, int y1, int x2, int y2, int x3, int y3) {
+int pb_graphic_copy(int x1, int y1, int x2, int y2, int x3, int y3, int mix) {
     if (!g_gr_dc) return 0;
     int w = x2 - x1 + 1;
     int h = y2 - y1 + 1;
     if (w <= 0 || h <= 0) return 0;
-    return BitBlt(g_gr_dc, x3, y3, w, h, g_gr_dc, x1, y1, 0x00CC0020); /* SRCCOPY */
+    return BitBlt(g_gr_dc, x3, y3, w, h, g_gr_dc, x1, y1, pb_mix_rop3(mix));
 }
 
 /* GRAPHIC LINE/BOX/ELLIPSE ? drawing on attached target (batch 53) */
@@ -17797,7 +17857,6 @@ static void* g_xp_dc = 0;
 
 static char g_xp_job_name[512];
 int pb_xprint_attach(char* printer, char* job) {
-    (void)printer;  /* XPRINT currently renders to the screen DC */
     if (job) {
         strncpy(g_xp_job_name, job, sizeof(g_xp_job_name) - 1);
         g_xp_job_name[sizeof(g_xp_job_name) - 1] = 0;
@@ -17805,11 +17864,26 @@ int pb_xprint_attach(char* printer, char* job) {
         g_xp_job_name[0] = 0;
     }
     if (g_xp_dc) { DeleteDC(g_xp_dc); g_xp_dc = 0; }
-    void* dc = 0;
-    /* Always use screen DC for now ? printer DC requires winspool and may not exist in CI */
-    dc = CreateDCA("DISPLAY", 0, 0, 0);
+    const char* dev = printer;
+    if (!dev || !dev[0] || _stricmp(dev, "default") == 0) dev = 0;
+    /* Match PBWin's attach semantics: a missing default/named printer fails
+       with ERR 68 (Device unavailable) instead of silently attaching the
+       screen DC and entering IF ERR = 0 blocks.  Probe with a real WINSPOOL
+       DC, then release it and keep the fork's non-printing screen surface. */
+    void* probe = CreateDCA("WINSPOOL", dev, 0, 0);
+    if (!probe) {
+        pb_err_var = pb_err = 68;
+        return 0;
+    }
+    DeleteDC(probe);
+    void* dc = CreateDCA("DISPLAY", 0, 0, 0);
     g_xp_dc = dc;
-    return dc ? 1 : 0;
+    if (!dc) {
+        pb_err_var = pb_err = 68;
+        return 0;
+    }
+    pb_err_var = pb_err = 0;
+    return 1;
 }
 /* XPRINT$ system variable: the current print-job name. */
 char* pb_xprint_job_name(void) {
@@ -21804,7 +21878,28 @@ static void pb_com_coerce_result(PB_VARIANT* v, int rtype, void* slot) {
         case 7:  *(long long*)slot = (v->vt == 20) ? v->v.llVal : (long long)0; break;
         case 8:  *(long long*)slot = (v->vt == 6) ? v->v.cyVal : (long long)0; break;
         case 9:  *(long*)slot = (v->vt == 11 && v->v.boolVal) ? -1 : 0; break;
-        case 10: *(PB_VARIANT*)slot = *v; break;
+        case 10: /* VARIANT: keep the fork invariant that VT_BSTR payloads are ANSI
+                    PB BSTRs (4-byte byte-length prefix + narrow bytes).  COM
+                    Invoke returns a real UTF-16 BSTR, which VARIANT$ would
+                    otherwise treat as ANSI and truncate at the first NUL byte
+                    after the first character (batch34 012 SAPI voices -> "M"). */
+            if (v->vt == 8 && v->v.pVal) {
+                const wchar_t* w = (const wchar_t*)v->v.pVal;
+                int nw = (int)SysStringLen(w);
+                int nb = nw > 0 ? WideCharToMultiByte(0, 0, (const short*)w, nw,
+                                                      NULL, 0, NULL, NULL) : 0;
+                char* narrow = (char*)malloc((size_t)(nb > 0 ? nb : 0) + 1);
+                if (narrow) {
+                    if (nb > 0) WideCharToMultiByte(0, 0, (const short*)w, nw,
+                                                    narrow, nb, NULL, NULL);
+                    narrow[nb > 0 ? nb : 0] = 0;
+                    SysFreeString((char*)w);
+                    v->v.pVal = pb_bstr_alloc(narrow, (unsigned int)(nb > 0 ? nb : 0));
+                    free(narrow);
+                }
+            }
+            *(PB_VARIANT*)slot = *v;
+            break;
         case 11: /* IDISPATCH object: keep the interface pointer (compound
                     member chains walk it for the next segment).  A non-object
                     result is a marshalling error -> NULL + DISP_E_BADVARTYPE. */
@@ -22583,7 +22678,8 @@ static void* pb_il_load_name(const char* raw_name, unsigned int type, int cx, in
        resource compiled into this very EXE (the documented `#id` form) would
        never be found.  The NULL retry preserves the previous behaviour; a
        handle obtained with LR_SHARED stays owned by the system. */
-    void* h = LoadImageA(GetModuleHandleA(0), pb_il_res_id(name), type, cx, cy, 0x8000);
+    void* h = pb_load_image_res(pb_il_res_id(name), type, cx, cy,
+                                0x8000u | (type == 1 ? 0x1000u : 0u));
     if (!h) h = LoadImageA(0, pb_il_res_id(name), type, cx, cy, 0x8000);
     if (h) return h;
     h = LoadImageA(0, name, type, cx, cy, 0x10);
@@ -22773,6 +22869,13 @@ void pb_mem_fill(long long dst, long long count, long long val, long long width)
     for (long long i = 0; i < count; i++) {
         p[i] = (unsigned char)((val >> (8 * (i % width))) & 0xFF);
     }
+}
+
+/* Zero a fixed-size local buffer without emitting a huge aggregate
+   `store [N x i8] zeroinitializer` in IR (LLVM 22 ISel crashes on large
+   aggregate stores; StatusBar_GetTipTextA/W use ASCIIZ*65535 buffers). */
+void pb_zero_mem(void* p, long long n) {
+    if (p && n > 0) memset(p, 0, (size_t)n);
 }
 
 /* MEMORY FILL dst, count, str$ ? repeat the string pattern over count bytes. */
@@ -24978,11 +25081,10 @@ double pb_graphic_input_field_num(int idx) {
    the whole image up/left.  Reset the origin only for the blit and restore. */
 static void pb_gw_blit_raw(void* dst, int dx, int dy, int w, int h,
                            void* src, int sx, int sy) {
-    pb_pt old; old.x = 0; old.y = 0;
-    int had = GetViewportOrgEx(src, (void*)&old);
-    if (had && (old.x != 0 || old.y != 0)) SetViewportOrgEx(src, 0, 0, NULL);
-    BitBlt(dst, dx, dy, w, h, src, sx, sy, PB_GW_SRCCOPY);
-    if (had && (old.x != 0 || old.y != 0)) SetViewportOrgEx(src, old.x, old.y, NULL);
+    /* Share the control presenter's MM_TEXT/world-transform handling so a
+       GRAPHIC SCALE mapping on the window's backing DC does not shrink the
+       blit (batch34 039). */
+    pb_graphic_src_blit(dst, dx, dy, w, h, src, sx, sy);
 }
 
 #if defined(_WIN64)
@@ -27859,7 +27961,12 @@ void pb_dialog_set_icon(void* hDlg, const char* name) {
         while (*q >= '0' && *q <= '9') { id = id * 10 + (*q - '0'); q++; }
         use = (const char*)(long long)id;
     }
-    void* hIcon = LoadIconA(GetModuleHandleA(0), use);
+    void* hmod = pb_resource_module();
+    void* hIcon = LoadIconA(hmod, use);
+    if (!hIcon) {
+        void* mainmod = GetModuleHandleA(0);
+        if (mainmod != hmod) hIcon = LoadIconA(mainmod, use);
+    }
     if (!hIcon) return;
     SendMessageA(hDlg, 0x0080 /* WM_SETICON */, 1 /* ICON_BIG */, (pb_lparam_t)hIcon);
     SendMessageA(hDlg, 0x0080 /* WM_SETICON */, 0 /* ICON_SMALL */, (pb_lparam_t)hIcon);
@@ -32298,6 +32405,47 @@ void* pb_control_add_editbox_ex(void* parent, long id, const char* text,
     if (hw) { SendMessageA(hw, 0x0030, (unsigned long long)(size_t)pb_dialog_font_for(parent), 1);
               if (fn) pb_register_callback_hwnd(hw, fn); }
     return hw;
+}
+
+/* Interlocked* Win32 APIs are compiler intrinsics in the Windows SDK and
+   are not exported by kernel32.dll; provide the import-library-free runtime
+   implementations used by PB64Basic's plain-link declarations. */
+#if defined(_M_IX86) || defined(__i386__)
+#define PB_INTERLOCKED_CC __stdcall
+#else
+#define PB_INTERLOCKED_CC
+#endif
+
+PB_INTERLOCKED_CC long pb_interlocked_increment(long* addend) {
+    return __atomic_add_fetch(addend, 1, __ATOMIC_SEQ_CST);
+}
+
+PB_INTERLOCKED_CC long pb_interlocked_decrement(long* addend) {
+    return __atomic_sub_fetch(addend, 1, __ATOMIC_SEQ_CST);
+}
+
+PB_INTERLOCKED_CC long pb_interlocked_exchange(long* target, long value) {
+    return __atomic_exchange_n(target, value, __ATOMIC_SEQ_CST);
+}
+
+PB_INTERLOCKED_CC long pb_interlocked_exchange_add(long* addend, long value) {
+    return __atomic_fetch_add(addend, value, __ATOMIC_SEQ_CST);
+}
+
+PB_INTERLOCKED_CC long pb_interlocked_compare_exchange(long* destination, long exchange, long comparand) {
+    long expected = comparand;
+    __atomic_compare_exchange_n(destination, &expected, exchange, 0,
+                                __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    return expected;
+}
+
+PB_INTERLOCKED_CC long long pb_interlocked_compare_exchange64(long long* destination,
+                                                              long long exchange,
+                                                              long long comparand) {
+    long long expected = comparand;
+    __atomic_compare_exchange_n(destination, &expected, exchange, 0,
+                                __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    return expected;
 }
 
 

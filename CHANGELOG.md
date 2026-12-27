@@ -5,6 +5,19 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.312 (2026-12-28)
+
+**Batch 34 / batch 517**: 50 fresh samples from `gsfsoftware/Tutorials`, compiled and compared against original PB/Win 10 without editing the original BAS files.
+
+- **Reviewed results**: 32 identical, 9 nondeterministic, 2 environment_diff, 2 semantic_equivalent_no_window, 2 dll_no_run, 1 near, 1 source_defect, 1 source_oob; 0 diff, 0 size_mismatch, 0 no_pair, 0 unexplained.
+- **GRAPHIC COPY mix style**: the optional trailing `, %MIX_*` argument on the bitmap, rectangle and coordinate `GRAPHIC COPY` forms is parsed, passed through codegen and mapped by the runtime to the PB/Win BitBlt ROP code. Sample 043 (3D Maps) is now pixel-identical.
+- **OPEN empty path**: `OPEN ""` and `OPEN RANDOM ""` now set `ERR=64` and `ERROR$(64)="Bad file name"`, matching PB/Win 10. Sample 028 (Zip Utility) is now pixel-identical.
+- **XPRINT ATTACH device probe**: attaching to a missing or unavailable device now probes `WINSPOOL` with `CreateDCA`, sets `ERR=68` and `ERROR$(68)="Device unavailable"`, and clears `ERR` on success; the simulated display DC still performs rendering without printing. Sample 024 (Printing Part 2) is now pixel-identical.
+- **Non-identical samples, all explained**: 9 nondeterministic from time-seeded RND, live clock-cycle or `TIME$` readouts, and polling/thread screenshot phase; 2 environment_diff from the Windows 11 packaged Notepad launch timing (016) and the x86-only `rmchart.dll` (041); 2 no-window programs (004 COM3 unavailable, 013 browser only); 2 compile-only DLL samples (020, 026); 1 source out-of-bounds index (010); 1 malformed source string literal (021); 1 low-amplitude near raster (025, pct 0.0).
+- **Self-check**: added `examples/batch517_test.bas`, covering GRAPHIC COPY mix-style compilation plus the ERR 64 and ERR 68 paths; it runs headless with zero failures on x64 and i686.
+- **Gates**: cargo fmt clean, clippy clean, `pb` 19/19 tests, `pbcompiler` 11/11 tests; x64 and i686 compile-all both 586/0; all-headless 424 compiled, 420 ran, 0 failed, 4 no-exe.
+- **Evidence**: batch 34 comparison video attached to this release; every count comes from the reviewed summary CSV.
+
 ### v0.2.311 (2026-12-27)
 
 **Batch 33 / batch 516**: 50 fresh samples from `gsfsoftware/Tutorials`, compiled and compared against original PB/Win 10 without editing the original BAS files.

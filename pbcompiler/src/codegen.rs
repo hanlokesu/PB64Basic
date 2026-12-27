@@ -6153,6 +6153,12 @@ impl Compiler {
             &[IrType::I64, IrType::I64, IrType::Ptr],
             false,
         );
+        self.module.declare_function(
+            "pb_zero_mem",
+            &IrType::Void,
+            &[IrType::Ptr, IrType::I64],
+            false,
+        );
 
         self.module.declare_function(
             "pb_font_new",
@@ -7895,6 +7901,7 @@ impl Compiler {
                 IrType::I32,
                 IrType::I32,
                 IrType::I32,
+                IrType::I32,
             ],
             false,
         );
@@ -8132,7 +8139,13 @@ impl Compiler {
         self.module.declare_function(
             "pb_graphic_copy_bmp",
             &IrType::I32,
-            &[IrType::I64, IrType::I32, IrType::I32, IrType::I32],
+            &[
+                IrType::I64,
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+                IrType::I32,
+            ],
             false,
         );
         self.module.declare_function(
@@ -8140,6 +8153,7 @@ impl Compiler {
             &IrType::I32,
             &[
                 IrType::I64,
+                IrType::I32,
                 IrType::I32,
                 IrType::I32,
                 IrType::I32,
@@ -11596,6 +11610,18 @@ impl Compiler {
     ///   which is recorded here rather than silently implied.
     ///
     /// On x86_64 there is a single calling convention, so this is always false.
+    fn interlocked_runtime_symbol(name: &str) -> Option<&'static str> {
+        match name.to_ascii_uppercase().as_str() {
+            "INTERLOCKEDINCREMENT" => Some("pb_interlocked_increment"),
+            "INTERLOCKEDDECREMENT" => Some("pb_interlocked_decrement"),
+            "INTERLOCKEDEXCHANGE" => Some("pb_interlocked_exchange"),
+            "INTERLOCKEDEXCHANGEADD" => Some("pb_interlocked_exchange_add"),
+            "INTERLOCKEDCOMPAREEXCHANGE" => Some("pb_interlocked_compare_exchange"),
+            "INTERLOCKEDCOMPAREEXCHANGE64" => Some("pb_interlocked_compare_exchange64"),
+            _ => None,
+        }
+    }
+
     fn declare_is_stdcall(&self, cc: CallConv) -> bool {
         if !self.module.is_32bit() {
             return false;
@@ -12060,6 +12086,22 @@ impl Compiler {
         } else {
             raw_ir_name
         };
+        // InterlockedIncrement / InterlockedCompareExchange64 and friends are
+        // compiler intrinsics in the Windows SDK and are NOT exported by
+        // kernel32.dll, even though WinBase.inc spells them as IMPORT
+        // "KERNEL32.DLL".  Declaring them dllimport makes lld-link look for
+        // __imp_InterlockedCompareExchange64 and fail.  Route the family to
+        // runtime helpers (plain C linkage, atomic builtins) instead.
+        let interlocked_runtime = if is_defwin {
+            None
+        } else {
+            Self::interlocked_runtime_symbol(&ir_name)
+        };
+        let ir_name = if let Some(rt) = interlocked_runtime {
+            rt.to_string()
+        } else {
+            ir_name
+        };
         let params: Vec<ParamInfo> = ds
             .params
             .iter()
@@ -12261,7 +12303,10 @@ impl Compiler {
         // `-lkernel32`/`-luser32`/... in link_exe/link_dll.  The library is
         // only added to the link line when reachable code references the
         // DECLARE, so unused header wrappers never pull a missing .lib.
-        let plain_link = !is_defwin && (lib_name == "HHCTRL.OCX" || lib_name == "HTMLHELP");
+        let plain_link = !is_defwin
+            && (lib_name == "HHCTRL.OCX"
+                || lib_name == "HTMLHELP"
+                || interlocked_runtime.is_some());
         let dyn_lib = if ds.lib.is_some()
             && !is_stubbed
             && !plain_link
@@ -14814,6 +14859,17 @@ impl Compiler {
                 width: String,
                 slot: usize,
             },
+            /// `var[disp]` / `FUNCTION[disp]` for scalar or function-return
+            /// storage.  The constraint holds the slot *address* in a
+            /// register so a displacement can be appended.  `width` is the
+            /// declared type; for PBWin's raw indexed accesses (`MOV AL,
+            /// msf[0]`, `MOV FUNCTION[0], AX`) the instruction register
+            /// width is authoritative and overrides it at emission time.
+            IndexedMem {
+                width: String,
+                slot: usize,
+                disp: i64,
+            },
             /// Byte at `base-pointer-register + disp`, where the constraint
             /// holds the *value* of a PB string variable (its BSTR data
             /// pointer), not the address of the variable slot.
@@ -14843,6 +14899,29 @@ impl Compiler {
                            args: &mut Vec<String>|
          -> Option<Op> {
             let norm = normalize_name(&tok.to_uppercase());
+            // PBWin inline ASM's `FUNCTION` pseudo-variable names the
+            // current function's return-value storage (see MMSystem.inc
+            // MCI_MSF_MINUTE: `! MOV FUNCTION, AL`).
+            if norm == "FUNCTION" {
+                let ret_ir = self_.current_fn_return_type.as_ref()?.1.clone();
+                let ret_ptr = self_.current_fn_retval_ptr.as_ref()?.name.clone();
+                let (width, elem) = match ret_ir {
+                    IrType::I8 => ("byte", "i8"),
+                    IrType::I16 => ("word", "i16"),
+                    IrType::I32 => ("dword", "i32"),
+                    IrType::I64 => ("qword", "i64"),
+                    IrType::Float => ("dword", "i32"),
+                    IrType::Double => ("qword", "i64"),
+                    _ => return None,
+                };
+                let slot = constraints.len();
+                constraints.push("*m".to_string());
+                args.push(format!("ptr elementtype({}) {}", elem, ret_ptr));
+                return Some(Op::Mem {
+                    width: width.to_string(),
+                    slot,
+                });
+            }
             if let Some(info) = self_.symbols.lookup(&norm) {
                 if matches!(info.ir_type, IrType::Ptr) {
                     // PB string variable: the slot holds a BSTR data pointer.
@@ -14981,6 +15060,19 @@ impl Compiler {
                                 {
                                     let op = match op {
                                         Op::PtrMem { slot, .. } => Op::PtrMem { slot, disp },
+                                        Op::Mem { width, slot } => {
+                                            // Address the slot through a
+                                            // register so `[reg+disp]` is
+                                            // legal inline-asm text.
+                                            constraints[slot] = "r".to_string();
+                                            let var = args[slot]
+                                                .split_whitespace()
+                                                .last()
+                                                .unwrap_or("")
+                                                .to_string();
+                                            args[slot] = format!("ptr {}", var);
+                                            Op::IndexedMem { width, slot, disp }
+                                        }
                                         other => other,
                                     };
                                     ops.push(op);
@@ -15151,6 +15243,39 @@ impl Compiler {
                         } else {
                             operand_parts.push(format!("{} ptr ${}", eff_width, slot));
                         }
+                        i += 1;
+                    }
+                    Op::IndexedMem { width, slot, disp } => {
+                        // PBWin raw indexed assembly (`MOV AL, msf[0]`,
+                        // `MOV FUNCTION[0], AX`) takes the access width from
+                        // the register on the other side of the MOV.
+                        let mut eff_width = width.as_str();
+                        if opcode_is_mov {
+                            let partner = if i == 1 {
+                                if matches!(ops.get(2), Some(Op::Comma)) {
+                                    ops.get(3)
+                                } else {
+                                    None
+                                }
+                            } else if matches!(ops.get(2), Some(Op::Comma)) {
+                                ops.get(1)
+                            } else {
+                                None
+                            };
+                            if let Some(Op::Raw(r)) = partner {
+                                if let Some(rw) = asm_reg_width(r) {
+                                    eff_width = rw;
+                                }
+                            }
+                        }
+                        let disp_txt = if *disp == 0 {
+                            String::new()
+                        } else if *disp > 0 {
+                            format!("+{}", disp)
+                        } else {
+                            format!("-{}", -*disp)
+                        };
+                        operand_parts.push(format!("{} ptr [${}{}]", eff_width, slot, disp_txt));
                         i += 1;
                     }
                     Op::PtrMem { slot, disp } => {
@@ -19756,7 +19881,18 @@ impl Compiler {
             let ptr = fb.alloca(&buf_ir);
             // LOCAL initialisation belongs to procedure entry, not to the
             // textual declaration (loop/conditional declarations must persist).
-            fb.store_entry(&Val::new("zeroinitializer", buf_ir.clone()), &ptr);
+            // Large fixed buffers (WinAPI wrappers use ASCIIZ*65535) must not
+            // use an aggregate `store [N x i8] zeroinitializer`: LLVM 22 ISel
+            // crashes on that store.  Zero them via the runtime helper instead.
+            let total_bytes = (*n as u64) + 1;
+            if total_bytes > 4096 {
+                fb.call_void_entry(
+                    "pb_zero_mem",
+                    &[ptr.clone(), fb.const_i64(total_bytes as i64)],
+                );
+            } else {
+                fb.store_entry(&Val::new("zeroinitializer", buf_ir.clone()), &ptr);
+            }
             // Register as Ptr type so it can be passed to functions expecting char*
             self.symbols
                 .insert_local(name, ptr.name, IrType::Ptr, dim.pb_type.clone());
@@ -19770,7 +19906,15 @@ impl Compiler {
         if let PbType::FixedWString(n, _) = &dim.pb_type {
             let buf_ir = IrType::Array(*n, Box::new(IrType::I16));
             let ptr = fb.alloca(&buf_ir);
-            fb.store_entry(&Val::new("zeroinitializer", buf_ir.clone()), &ptr);
+            let total_bytes = (*n as u64) * 2;
+            if total_bytes > 4096 {
+                fb.call_void_entry(
+                    "pb_zero_mem",
+                    &[ptr.clone(), fb.const_i64(total_bytes as i64)],
+                );
+            } else {
+                fb.store_entry(&Val::new("zeroinitializer", buf_ir.clone()), &ptr);
+            }
             self.symbols
                 .insert_local(name, ptr.name, IrType::Ptr, dim.pb_type.clone());
             return Ok(());
@@ -22774,7 +22918,7 @@ impl Compiler {
                 }
             }
             "GRAPHIC_COPY_BMP" => {
-                // args: hbmp, id&, x, y
+                // args: hbmp, id&, x, y [, style]
                 let src = self.compile_expr(fb, &call.args[0])?;
                 let srcv = self.convert_value(fb, &src, &IrType::I64, &PbType::Quad);
                 let id = self.compile_expr(fb, &call.args[1])?;
@@ -22783,22 +22927,35 @@ impl Compiler {
                 let xv = self.convert_value(fb, &x, &IrType::I32, &PbType::Long);
                 let y = self.compile_expr(fb, &call.args[3])?;
                 let yv = self.convert_value(fb, &y, &IrType::I32, &PbType::Long);
+                let mixv = if let Some(a4) = call.args.get(4) {
+                    let m = self.compile_expr(fb, a4)?;
+                    self.convert_value(fb, &m, &IrType::I32, &PbType::Long)
+                } else {
+                    fb.const_i32(0)
+                };
                 // pb_graphic_copy_bmp returns int (1 on success, 0 when the
                 // source is not a live bitmap/control).  The statement form
                 // discards the result, but the IR declaration must match the
                 // runtime ABI exactly.
-                let _ = fb.call(&IrType::I32, "pb_graphic_copy_bmp", &[srcv, idv, xv, yv]);
+                let _ = fb.call(
+                    &IrType::I32,
+                    "pb_graphic_copy_bmp",
+                    &[srcv, idv, xv, yv, mixv],
+                );
             }
             "GRAPHIC_COPY_BMP_RECT" => {
-                // args: hbmp, id&, sx1, sy1, sx2, sy2, dx, dy
+                // args: hbmp, id&, sx1, sy1, sx2, sy2, dx, dy [, style]
                 let src = self.compile_expr(fb, &call.args[0])?;
                 let srcv = self.convert_value(fb, &src, &IrType::I64, &PbType::Quad);
                 let id = self.compile_expr(fb, &call.args[1])?;
                 let idv = self.convert_value(fb, &id, &IrType::I32, &PbType::Long);
                 let mut v = vec![srcv, idv];
-                for arg in call.args.iter().take(8).skip(2) {
+                for arg in call.args.iter().take(9).skip(2) {
                     let e = self.compile_expr(fb, arg)?;
                     v.push(self.convert_value(fb, &e, &IrType::I32, &PbType::Long));
+                }
+                while v.len() < 9 {
+                    v.push(fb.const_i32(0));
                 }
                 let _ = fb.call(&IrType::I32, "pb_graphic_copy_bmp_rect", &v);
             }
@@ -23349,11 +23506,14 @@ impl Compiler {
                 }
             }
             "GRAPHIC_COPY" => {
-                // args: x1,y1,x2,y2,x3,y3
+                // args: x1,y1,x2,y2,x3,y3 [, style]
                 let mut ia = Vec::new();
-                for arg in call.args.iter().take(6) {
+                for arg in call.args.iter().take(7) {
                     let v = self.compile_expr(fb, arg)?;
                     ia.push(self.convert_value(fb, &v, &IrType::I32, &PbType::Long));
+                }
+                while ia.len() < 7 {
+                    ia.push(fb.const_i32(0));
                 }
                 fb.call_void("pb_graphic_copy", &ia);
             }
@@ -35634,9 +35794,10 @@ impl Compiler {
 
     fn compile_close(&mut self, fb: &mut FunctionBuilder, close: &CloseStmt) -> PbResult<()> {
         if close.file_nums.is_empty() {
-            // CHW: bare CLOSE closes every open file.
-            let zero = fb.const_i32(0);
-            fb.call_void("pb_close", &[zero]);
+            // CHW: bare CLOSE closes every open file.  Use -1 because file
+            // handle 0 is a valid PB file number (PBWin10 allows AS #0).
+            let all_files = fb.const_i32(-1);
+            fb.call_void("pb_close", &[all_files]);
             return Ok(());
         }
         for num in &close.file_nums {
@@ -47337,6 +47498,21 @@ fn strip_asm_comment(text: &str) -> String {
 /// Split an inline-ASM line into tokens. Whitespace and commas separate
 /// tokens; a bracketed memory operand `[...]` stays one token; double-quoted
 /// strings stay one token.
+/// Operand width implied by an x86/x64 general-purpose register name.
+fn asm_reg_width(reg: &str) -> Option<&'static str> {
+    Some(match reg.to_ascii_lowercase().as_str() {
+        "al" | "ah" | "bl" | "bh" | "cl" | "ch" | "dl" | "dh" | "sil" | "dil" | "bpl" | "spl"
+        | "r8b" | "r9b" | "r10b" | "r11b" | "r12b" | "r13b" | "r14b" | "r15b" => "byte",
+        "ax" | "bx" | "cx" | "dx" | "si" | "di" | "bp" | "sp" | "r8w" | "r9w" | "r10w" | "r11w"
+        | "r12w" | "r13w" | "r14w" | "r15w" => "word",
+        "eax" | "ebx" | "ecx" | "edx" | "esi" | "edi" | "ebp" | "esp" | "r8d" | "r9d" | "r10d"
+        | "r11d" | "r12d" | "r13d" | "r14d" | "r15d" => "dword",
+        "rax" | "rbx" | "rcx" | "rdx" | "rsi" | "rdi" | "rbp" | "rsp" | "r8" | "r9" | "r10"
+        | "r11" | "r12" | "r13" | "r14" | "r15" => "qword",
+        _ => return None,
+    })
+}
+
 /// Map a 32-bit x86 GPR name to its 64-bit x64 alias.
 fn x64_gpr_alias(reg: &str) -> Option<&'static str> {
     Some(match reg.to_ascii_lowercase().as_str() {
@@ -47427,9 +47603,10 @@ fn split_asm_tokens(text: &str) -> Vec<String> {
                 cur.push(ch);
             }
             '[' if !in_str => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
+                // `var[disp]` / `s$[disp]` stays one token so the inline-asm
+                // translator can resolve the base variable and displacement
+                // together.  A standalone `[...]` operand (after whitespace
+                // or a comma) starts a fresh token as before.
                 in_bracket = true;
                 cur.push(ch);
             }

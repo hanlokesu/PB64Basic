@@ -7647,6 +7647,7 @@ impl Parser {
                                 Expr::IntegerLit(0)
                             };
                             let mut srcrect: Option<Vec<Expr>> = None;
+                            let mut style = Expr::IntegerLit(0);
                             if self.peek() == &Token::Comma {
                                 self.advance();
                                 if self.peek() == &Token::LParen {
@@ -7667,7 +7668,7 @@ impl Parser {
                                     srcrect = Some(r);
                                 } else {
                                     // trailing style with no rect
-                                    let _ = self.parse_expression()?;
+                                    style = self.parse_expression()?;
                                 }
                             }
                             if self.peek() == &Token::Comma {
@@ -7685,15 +7686,21 @@ impl Parser {
                                 dy = self.parse_expression()?;
                                 self.expect(&Token::RParen)?;
                             }
+                            if self.peek() == &Token::Comma {
+                                self.advance();
+                                style = self.parse_expression()?;
+                            }
                             let mut args = vec![src, id];
                             let name = if let Some(r) = srcrect {
                                 args.extend(r);
                                 args.push(dx);
                                 args.push(dy);
+                                args.push(style);
                                 "GRAPHIC_COPY_BMP_RECT"
                             } else {
                                 args.push(dx);
                                 args.push(dy);
+                                args.push(style);
                                 "GRAPHIC_COPY_BMP"
                             };
                             self.consume_to_eol();
@@ -7726,6 +7733,12 @@ impl Parser {
                         self.expect(&Token::Comma)?;
                         args.push(self.parse_expression()?);
                         self.expect(&Token::RParen)?;
+                        let mut style = Expr::IntegerLit(0);
+                        if self.peek() == &Token::Comma {
+                            self.advance();
+                            style = self.parse_expression()?;
+                        }
+                        args.push(style);
                         self.consume_to_eol();
                         return Ok(Statement::Call(CallStmt {
                             name: "GRAPHIC_COPY".to_string(),
@@ -9473,7 +9486,14 @@ impl Parser {
                         }
                         if sub == "WORDWRAP" {
                             self.advance();
-                            let v = self.parse_expression()?;
+                            // Official form is bare `XPRINT SET WORDWRAP` (enable
+                            // word wrapping); accept an explicit value as well.
+                            let v = if matches!(self.peek(), Token::Eol | Token::Colon | Token::Eof)
+                            {
+                                Expr::IntegerLit(1)
+                            } else {
+                                self.parse_expression()?
+                            };
                             self.consume_to_eol();
                             return Ok(Statement::Call(CallStmt {
                                 name: "XPRINT_SET_WORDWRAP".to_string(),

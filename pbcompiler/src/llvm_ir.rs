@@ -1358,6 +1358,19 @@ impl FunctionBuilder {
         .unwrap();
     }
 
+    /// Queue a void call in the procedure entry block (for deferred local
+    /// initialization, matching `store_entry`).
+    pub fn call_void_entry(&mut self, name: &str, args: &[Val]) {
+        let args_str: Vec<String> = args.iter().map(|a| a.typed()).collect();
+        writeln!(
+            self.entry_stores,
+            "  call void @{}({})",
+            llvm_ident(name),
+            args_str.join(", ")
+        )
+        .unwrap();
+    }
+
     /// Call a void function through an indirect pointer (CALL DWORD).
     pub fn call_indirect_void(&mut self, target: &Val, args: &[Val]) {
         let args_str: Vec<String> = args.iter().map(|a| a.typed()).collect();

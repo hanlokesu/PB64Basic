@@ -1026,9 +1026,19 @@ fn compile_file(
         }
     }
 
-    // Phase 5: Embed resources (icons, version info, etc.) into EXE
-    if opts.exe_mode {
-        let exe_path = codegen::resolve_exe_path(output_path, opts);
+    // Phase 5: Embed resources (icons, manifests, version info) into EXE/DLL
+    let target_exe = if opts.exe_mode {
+        Some(codegen::resolve_exe_path(output_path, opts))
+    } else if opts.dll_mode {
+        Some(codegen::resolve_target_path(
+            output_path,
+            opts.dll_name.as_ref(),
+            "dll",
+        ))
+    } else {
+        None
+    };
+    if let Some(exe_path) = target_exe {
         if exe_path.exists() {
             let has_icons = !preprocessor.resources().is_empty();
             let has_raw = !preprocessor.raw_resources().is_empty();
@@ -1071,7 +1081,7 @@ fn compile_file(
             }
         } else {
             eprintln!(
-                "[PB64Basic] Warning: EXE not found for resource embedding: {}",
+                "[PB64Basic] Warning: target binary not found for resource embedding: {}",
                 exe_path.display()
             );
         }
