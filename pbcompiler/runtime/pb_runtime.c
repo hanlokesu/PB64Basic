@@ -3951,16 +3951,22 @@ static int pb_split_fields(const char* str, const char* delim, int mode,
                            const char** fstart, const char** fend, int cap) {
     if (str == NULL) str = "";
     if (delim == NULL) delim = "";
-    int dlen = (int)strlen(delim);
+    /* All callers pass BSTRs (including fixed STRING*n converted with full
+       length), so embedded NULs are real data and CHR$(0) is a valid
+       delimiter.  Using strlen here made a NUL delimiter look empty and
+       routed mode 0 to default-comma mode (batch33 015 drive list). */
+    size_t slen = (size_t)pb_str_len(str);
+    size_t dlen = (size_t)pb_str_len(delim);
+    const char* send = str + slen;
     if (mode == 0 && dlen == 0) mode = 3;
 
     int n = 0;
 
     /* ---- BINARY: each field is length-prefixed ---- */
     if (mode == 2) {
-        size_t total_bytes = pb_str_len(str);
+        size_t total_bytes = slen;
         const char* p = str;
-        const char* end = str + total_bytes;
+        const char* end = send;
         while (p < end) {
             unsigned int flen;
             unsigned short wlen;
@@ -3990,20 +3996,20 @@ static int pb_split_fields(const char* str, const char* delim, int mode,
         const char* p = str;
         while (1) {
             const char* q = p;
-            while (*q == ' ') q++;
+            while (q < send && *q == ' ') q++;
             const char* fs;
             const char* fe;
-            if (*q == '"') {
+            if (q < send && *q == '"') {
                 q++;
                 fs = q;
-                while (*q != '\0' && *q != '"') q++;
+                while (q < send && *q != '"') q++;
                 fe = q;
-                if (*q == '"') q++;
-                while (*q != '\0' && *q != ',') q++;
+                if (q < send && *q == '"') q++;
+                while (q < send && *q != ',') q++;
             } else {
                 fs = p;
                 const char* e = p;
-                while (*e != '\0' && *e != ',') e++;
+                while (e < send && *e != ',') e++;
                 const char* ts = fs;
                 const char* te = e;
                 while (ts < e && *ts == ' ') ts++;
@@ -4014,7 +4020,7 @@ static int pb_split_fields(const char* str, const char* delim, int mode,
             }
             if (n < cap) { fstart[n] = fs; fend[n] = fe; }
             n++;
-            if (*q == '\0') break;
+            if (q >= send) break;
             p = q + 1;
         }
         return n;
@@ -4027,11 +4033,11 @@ static int pb_split_fields(const char* str, const char* delim, int mode,
         int at_delim = 0;
         int adv = 0;
         if (mode == 1) {
-            if (dlen > 0 && memchr(delim, *p, dlen) != NULL) { at_delim = 1; adv = 1; }
+            if (dlen > 0 && p < send && memchr(delim, *p, dlen) != NULL) { at_delim = 1; adv = 1; }
         } else if (mode == 0) {
-            if (dlen > 0 && strncmp(p, delim, dlen) == 0) { at_delim = 1; adv = dlen; }
+            if (dlen > 0 && (size_t)(send - p) >= dlen && memcmp(p, delim, dlen) == 0) { at_delim = 1; adv = (int)dlen; }
         }
-        int at_end = (*p == '\0');
+        int at_end = (p >= send);
 
         if (at_delim || at_end) {
             const char* fs = start;
@@ -7905,11 +7911,116 @@ int pb_play_wave(const char* path) {
 #endif
 }
 
+/* PLAY WAVE options: flags bit0=SYNCH, bit1=NOSTOP, bit2=LOOP;
+   yield_ms >= 0 corresponds to YIELDMS(ms). Returns 1 on success, 0 on failure. */
+#define PB_SND_NOSTOP 0x00000010UL
+#define PB_SND_LOOP 0x00000008UL
+#define PB_SND_RESOURCE 0x00040004UL
+#define PB_SND_NODEFAULT 0x0002UL
+static unsigned long long g_pb_wave_end_tick = 0;
+
+static unsigned long pb_wav_mem_duration_ms(const unsigned char* d, unsigned long n) {
+    if (!d || n < 44 || d[0] != 'R' || d[1] != 'I' || d[2] != 'F' || d[3] != 'F') return 0;
+    unsigned long pos = 12;
+    unsigned long byte_rate = 0, data_size = 0;
+    while (pos + 8 <= n) {
+        unsigned long csize = (unsigned long)d[pos + 4] | ((unsigned long)d[pos + 5] << 8) |
+                              ((unsigned long)d[pos + 6] << 16) | ((unsigned long)d[pos + 7] << 24);
+        if (d[pos] == 'f' && d[pos + 1] == 'm' && d[pos + 2] == 't' && d[pos + 3] == ' ' &&
+            csize >= 16 && pos + 8 + 16 <= n) {
+            byte_rate = (unsigned long)d[pos + 16] | ((unsigned long)d[pos + 17] << 8) |
+                        ((unsigned long)d[pos + 18] << 16) | ((unsigned long)d[pos + 19] << 24);
+        } else if (d[pos] == 'd' && d[pos + 1] == 'a' && d[pos + 2] == 't' && d[pos + 3] == 'a') {
+            data_size = csize;
+        }
+        if (byte_rate && data_size) break;
+        if (csize > n || pos + 8 + csize < pos) break;
+        pos += 8 + csize + (csize & 1);
+    }
+    if (!byte_rate || !data_size) return 0;
+    return (unsigned long)(((unsigned long long)data_size * 1000ULL) / byte_rate);
+}
+
+static unsigned long pb_wav_file_duration_ms(const char* path) {
+    void* h = CreateFileA(path, 0x80000000UL, 1, NULL, 3, 0x80, NULL);
+    if (h == (void*)(size_t)-1 || !h) return 0;
+    unsigned char buf[4096];
+    unsigned int got = 0;
+    int ok = ReadFile(h, buf, sizeof(buf), &got, NULL);
+    CloseHandle(h);
+    return ok ? pb_wav_mem_duration_ms(buf, got) : 0;
+}
+
+static unsigned long pb_wav_resource_duration_ms(void* hmod, const char* name) {
+    void* ri = FindResourceA(hmod, name, "WAVE");
+    if (!ri) return 0;
+    unsigned long sz = SizeofResource(hmod, ri);
+    void* data = LoadResource(hmod, ri);
+    void* ptr = data ? LockResource(data) : NULL;
+    return ptr ? pb_wav_mem_duration_ms((const unsigned char*)ptr, sz) : 0;
+}
+
+int pb_play_wave_ex(const char* spec, int flags, int yield_ms) {
+#ifdef _WIN32
+    if (!spec || !*spec) return 0;
+    int synch = (flags & 1) != 0;
+    int nostop = (flags & 2) != 0;
+    int loop = (flags & 4) != 0;
+    unsigned long long now = GetTickCount64();
+    if (yield_ms >= 0 && g_pb_wave_end_tick > now) {
+        unsigned long long wait = g_pb_wave_end_tick - now;
+        if (wait > (unsigned long long)yield_ms) wait = (unsigned long long)yield_ms;
+        if (wait) Sleep((unsigned long)wait);
+        now = GetTickCount64();
+        if (g_pb_wave_end_tick > now) return 0;
+    }
+    unsigned long snd = (synch ? 0UL : PB_SND_ASYNC) | PB_SND_NODEFAULT;
+    if (nostop) snd |= PB_SND_NOSTOP;
+    if (loop) snd |= PB_SND_ASYNC | PB_SND_LOOP;
+    void* hmod = GetModuleHandleA(0);
+    const char* sound = spec;
+    void* hres = hmod;
+    unsigned long dur = 0;
+    if (spec[0] == '#' && spec[1]) {
+        int id = 0;
+        for (const char* p = spec + 1; *p >= '0' && *p <= '9'; p++) id = id * 10 + (*p - '0');
+        if (id <= 0 || !FindResourceA(hmod, (const char*)(size_t)id, "WAVE")) return 0;
+        sound = (const char*)(size_t)id;
+        snd |= PB_SND_RESOURCE;
+        dur = pb_wav_resource_duration_ms(hmod, sound);
+    } else if (strchr(spec, '.')) {
+        snd |= PB_SND_FILENAME;
+        dur = pb_wav_file_duration_ms(spec);
+    } else if (FindResourceA(hmod, spec, "WAVE")) {
+        snd |= PB_SND_RESOURCE;
+        dur = pb_wav_resource_duration_ms(hmod, spec);
+    } else {
+        snd |= PB_SND_FILENAME;
+        dur = pb_wav_file_duration_ms(spec);
+    }
+    int ok = PlaySoundA(sound, hres, snd);
+    if (!ok) {
+        if (!synch) g_pb_wave_end_tick = 0;
+        return 0;
+    }
+    if (!synch) {
+        if (loop) g_pb_wave_end_tick = (unsigned long long)-1;
+        else g_pb_wave_end_tick = GetTickCount64() + (dur ? dur : 1000UL);
+    }
+    return 1;
+#else
+    (void)spec; (void)flags; (void)yield_ms;
+    pb_err_var = pb_err = 68;
+    return 0;
+#endif
+}
+
 /* PLAY WAVE END - stop any currently playing waveform. A NULL pszSound tells
 PlaySound to stop playback; it is safe (no error) when nothing is playing. */
 void pb_play_wave_end(void) {
 #ifdef _WIN32
     PlaySoundA(NULL, NULL, 0);
+    g_pb_wave_end_tick = 0;
 #endif
 }
 
@@ -10931,17 +11042,18 @@ static void ucase_w_build(void) {
    Optional 256-byte collate weight table.  Returns -1/0/1. */
 static int str_cmp_sort(const char* x, const char* y, long long from, long long to,
                         const unsigned char* tbl) {
-    if (!x) x = "";
-    if (!y) y = "";
-    long long xl = (long long)SysStringByteLen(x);
-    long long yl = (long long)SysStringByteLen(y);
+    /* NULL array elements mean empty.  Do not substitute a plain "" C literal
+       here: SysStringByteLen reads the 4-byte BSTR length prefix and a C
+       literal has none (batch33 038 filtered ARRAY SORT crashed). */
+    long long xl = x ? (long long)SysStringByteLen(x) : 0;
+    long long yl = y ? (long long)SysStringByteLen(y) : 0;
     long long lo = (from > 0) ? from : 1;
     long long hi = (to > 0) ? to : (xl > yl ? xl : yl);
     long long n = (hi >= lo) ? (hi - lo + 1) : 0;
     long long k;
     for (k = 0; k < n; k++) {
-        unsigned char a = (lo - 1 + k < xl) ? (unsigned char)x[lo - 1 + k] : 0;
-        unsigned char b = (lo - 1 + k < yl) ? (unsigned char)y[lo - 1 + k] : 0;
+        unsigned char a = (x && lo - 1 + k < xl) ? (unsigned char)x[lo - 1 + k] : 0;
+        unsigned char b = (y && lo - 1 + k < yl) ? (unsigned char)y[lo - 1 + k] : 0;
         if (tbl) { a = tbl[a]; b = tbl[b]; }
         if (a != b) return (a > b) ? 1 : -1;
     }
@@ -14810,9 +14922,11 @@ static int g_gr_style = 0;
    on the RECT-based drawing statements grow their rectangle by one pixel so the
    coordinates the program wrote are themselves painted. */
 static int g_gr_overlap = 0;
+static void pb_gw_sync_colors(void);
 int pb_graphic_set_overlap(int on) {
     if (!g_gr_dc) return 0;
     g_gr_overlap = on ? 1 : 0;
+    pb_gw_sync_colors();
     PbGrCtlBuf* c = pb_gr_ctl_find(g_gr_ctl_hwnd);
     if (c) c->overlap = g_gr_overlap;
     return 1;
@@ -15997,6 +16111,8 @@ static long g_gr_wordwrap = 0; /* GRAPHIC SET/GET WORDWRAP state (default off, C
    WS_VSCROLL cannot work because the graphic is a STATIC.  The helper is
    defined after the Win32 declarations further down. */
 static void pb_graphic_build_scrollbars(PbGrCtlBuf* c);
+static void pb_gw_build_scrollbars(int i);
+static void pb_gw_apply_virtual(int w, int h);
 int pb_graphic_set_virtual(int w, int h) {
     g_gr_virtual_w = w; g_gr_virtual_h = h;
     PbGrCtlBuf* c = pb_gr_ctl_find(g_gr_ctl_hwnd);
@@ -16014,6 +16130,8 @@ int pb_graphic_set_virtual(int w, int h) {
         }
         pb_graphic_build_scrollbars(c);
         InvalidateRect(c->hwnd, 0, 0);
+    } else {
+        pb_gw_apply_virtual(w, h);
     }
     return 1;
 }
@@ -16719,6 +16837,7 @@ int pb_graphic_get_loc(long* x, long* y) {
 }
 
 /* GRAPHIC COLOR / GET PIXEL / COPY (batch 55) */
+static void pb_gw_sync_colors(void);
 int pb_graphic_color(unsigned long fore, unsigned long back) {
     /* GRAPHIC COLOR: -1 means the target's default colour, -2 means "do not
        paint the background", -3 means leave the current colour unchanged.  A
@@ -16737,6 +16856,8 @@ int pb_graphic_color(unsigned long fore, unsigned long back) {
     if (g_gr_ctl_hwnd && g_gr_dc && g_gr_dc == g_gr_ctl_dc) {
         PbGrCtlBuf* c = pb_gr_ctl_find(g_gr_ctl_hwnd);
         if (c) { c->fore = g_gr_fore; c->back = g_gr_back; c->overlap = g_gr_overlap; }
+    } else {
+        pb_gw_sync_colors();
     }
     return 1;
 }
@@ -16928,6 +17049,7 @@ static int pb_graphic_print_len(const char* s, int len) {
     int x = pt.x, y = pt.y;
     int space_w = pb_graphic_text_width(" ", 1);
     int i = 0;
+    int line_has_word = 0;
     while (i < len) {
         while (i < len && s[i] == ' ') i++;
         if (i >= len) break;
@@ -16935,28 +17057,22 @@ static int pb_graphic_print_len(const char* s, int len) {
         while (i < len && s[i] != ' ') i++;
         int wend = i;
         int ww = pb_graphic_text_width(s + wstart, wend - wstart);
-        if (x > 0 && x + ww > wrap_w) {
+        /* Include the separating space in the fit test.  Testing the word
+           alone let a word that only fit with the space dropped jump onto
+           the previous row (e.g. "stand" + "alone" rendered "standalone"),
+           while PBWin wraps the whole word to the next row. */
+        if (line_has_word && x + space_w + ww > wrap_w) {
             y += ch_cell;
             x = 0;
+            line_has_word = 0;
+        }
+        if (line_has_word) {
+            TextOutA(g_gr_dc, x, y, " ", 1);
+            x += space_w;
         }
         TextOutA(g_gr_dc, x, y, s + wstart, wend - wstart);
         x += ww;
-        if (i < len) {
-            /* Keep the separating space only when the next word also fits;
-               a space that would itself wrap is dropped like PBWin. */
-            int j = i;
-            while (j < len && s[j] == ' ') j++;
-            if (j < len) {
-                int nstart = j, nend = j;
-                while (nend < len && s[nend] != ' ') nend++;
-                int nw = pb_graphic_text_width(s + nstart, nend - nstart);
-                if (x + space_w + nw <= wrap_w) {
-                    TextOutA(g_gr_dc, x, y, " ", 1);
-                    x += space_w;
-                }
-            }
-            i = j;
-        }
+        line_has_word = 1;
     }
     MoveToEx(g_gr_dc, x, y, 0);
     return 1;
@@ -19154,103 +19270,21 @@ __declspec(dllimport) int __stdcall PostMessageA(void* hWnd, unsigned long Msg,
 /* PBWin's folder dialog gives the initial focus to the OK button and hides
    the "Make New Folder" button even though BIF_NONEWFOLDERBUTTON is not
    always honoured by the shell's Explorer-style template. */
-static int __stdcall pb_browse_hide_newfolder(void* hwnd, intptr_t lp) {
+static int __stdcall pb_browse_init_cb(void* hwnd, unsigned int msg,
+                                       long long lp, long long data) {
     (void)lp;
-    char cls[32] = {0};
-    char txt[96] = {0};
-    GetClassNameA((void*)hwnd, cls, 32);
-    GetWindowTextA((void*)hwnd, txt, 96);
-    if (cls[0] && txt[0] &&
-        (cls[0] == 'B' || cls[0] == 'b') &&
-        (txt[0] == '&' ? txt[1] == 'M' : txt[0] == 'M')) {
-        ShowWindow((void*)hwnd, 0 /* SW_HIDE */);
-    }
-    return 1;
-}
-static char g_browse_select[MAX_PATH] = {0};
-static char g_browse_root_label[64] = {0};
-static void* g_browse_tree = NULL;
-
-static int pb_ascii_eq_ci(const char* a, const char* b) {
-    while (*a && *b) {
-        unsigned char x = (unsigned char)*a;
-        unsigned char y = (unsigned char)*b;
-        if (x >= 'A' && x <= 'Z') x = (unsigned char)(x + ('a' - 'A'));
-        if (y >= 'A' && y <= 'Z') y = (unsigned char)(y + ('a' - 'A'));
-        if (x != y) return 0;
-        ++a; ++b;
-    }
-    return *a == 0 && *b == 0;
-}
-static int __stdcall pb_browse_find_tree(void* hwnd, intptr_t lp) {
-    (void)lp;
-    char cls[64] = {0};
-    GetClassNameA(hwnd, cls, 64);
-    if (pb_ascii_eq_ci(cls, "SysTreeView32")) g_browse_tree = hwnd;
-    return 1;
-}
-/* Scroll the shell tree so the first path component below the root is
-   visible, matching PBWin's initial view without moving the selection. */
-static void __stdcall pb_browse_scroll_timer(void* hwnd, unsigned int msg,
-                                             size_t id, unsigned long tick) {
-    (void)msg; (void)tick;
-    if (id != 1) return;
-    KillTimer(hwnd, 1);
-    if (!g_browse_tree) return;
-    const char* want = g_browse_select;
-    const char* slash = strrchr(want, '\\');
-    if (slash) want = slash + 1;
-    if (!want[0]) return;
-    void* root = SendMessageW(g_browse_tree, 0x110A /* TVM_GETNEXTITEM */,
-                              0 /* TVGN_ROOT */, 0);
-    void* item = SendMessageW(g_browse_tree, 0x110A, 4 /* TVGN_CHILD */,
-                              (pb_lparam_t)root);
-    while (item) {
-        PB_TVITEMW it = {0};
-        wchar_t buf[128] = {0};
-        char ansi[128] = {0};
-        it.mask = 1 /* TVIF_TEXT */;
-        it.hItem = item;
-        it.pszText = buf;
-        it.cchTextMax = 128;
-        SendMessageW(g_browse_tree, 0x113E /* TVM_GETITEMW */, 0,
-                     (pb_lparam_t)&it);
-        if (buf[0]) {
-            WideCharToMultiByte(0, 0, (const short*)buf, -1, ansi, 128, 0, 0);
-            if (pb_ascii_eq_ci(ansi, want)) {
-                SendMessageW(g_browse_tree, 0x1114 /* TVM_ENSUREVISIBLE */, 0,
-                             (pb_lparam_t)item);
-                break;
+    if (msg == 1 /* BFFM_INITIALIZED */ && data) {
+        const char* dir = (const char*)(size_t)data;
+        if (dir[0]) {
+            wchar_t wdir[MAX_PATH * 2];
+            int n = MultiByteToWideChar(0, 0, dir, -1, (short*)wdir, MAX_PATH * 2);
+            if (n > 0) {
+                SendMessageW((void*)hwnd, 0x0467 /* BFFM_SETSELECTIONW */, 1,
+                             (pb_lparam_t)wdir);
             }
         }
-        item = SendMessageW(g_browse_tree, 0x110A, 1 /* TVGN_NEXT */,
-                            (pb_lparam_t)item);
-    }
-}
-static int __stdcall pb_browse_focus_cb(void* hwnd, unsigned int msg,
-                                        long long lp, long long data) {
-    (void)lp; (void)data;
-    if (msg == 1 /* BFFM_INITIALIZED */) {
-        EnumChildWindows((void*)hwnd, (void*)pb_browse_hide_newfolder, 0);
-        g_browse_tree = NULL;
-        EnumChildWindows((void*)hwnd, (void*)pb_browse_find_tree, 0);
-        SetTimer((void*)hwnd, 1, 250, (void*)pb_browse_scroll_timer);
-        PostMessageA(hwnd, 0x0028 /* WM_NEXTDLGCTL */,
-                     (pb_wparam_t)(size_t)GetDlgItem(hwnd, 1 /* IDOK */), 1);
     }
     return 0;
-}
-static int pb_path_starts_with_ci(const char* path, const char* prefix) {
-    while (*prefix) {
-        unsigned char a = (unsigned char)*path;
-        unsigned char b = (unsigned char)*prefix;
-        if (!a) return 0;
-        if (a >= 'A' && a <= 'Z') a = (unsigned char)(a + ('a' - 'A'));
-        if (b >= 'A' && b <= 'Z') b = (unsigned char)(b + ('a' - 'A'));
-        if (a != b) return 0;
-        ++path; ++prefix;
-    }
-    return 1;
 }
 int pb_display_browse_full(void* parent, int x, int y, const char* title,
                            const char* initialdir, int flags, char** out) {
@@ -19261,58 +19295,15 @@ int pb_display_browse_full(void* parent, int x, int y, const char* title,
     char path[MAX_PATH] = {0};
     BROWSEINFOA bi = {0};
     bi.hwndOwner = (void*)parent;
-    /* PBWin's DISPLAY BROWSE uses the Explorer-style shell template
-       (BIF_NEWDIALOGSTYLE) but hides "Make New Folder" and roots the tree at
-       the user profile when the starting directory lives there.  Selecting
-       the first path component below that root reproduces PBWin's initial
-       scroll position. */
-    char profile[MAX_PATH] = {0};
-    char select_path[MAX_PATH] = {0};
-    void* root = NULL;
-    if (initialdir && initialdir[0] &&
-        SHGetFolderPathA(NULL, 0x0028 /* CSIDL_PROFILE */, NULL, 0, profile) == 0 &&
-        profile[0] && pb_path_starts_with_ci(initialdir, profile) &&
-        (initialdir[strlen(profile)] == '\0' || initialdir[strlen(profile)] == '\\')) {
-        SHGetFolderLocation(NULL, 0x0028 /* CSIDL_PROFILE */, NULL, 0, &root);
-        size_t plen = strlen(profile);
-        const char* rest = initialdir + plen;
-        while (*rest == '\\') ++rest;
-        const char* slash = rest;
-        while (*slash && *slash != '\\') ++slash;
-        size_t seg = (size_t)(slash - rest);
-        if (seg && plen + 1 + seg < MAX_PATH) {
-            memcpy(select_path, profile, plen);
-            select_path[plen] = '\\';
-            memcpy(select_path + plen + 1, rest, seg);
-            select_path[plen + 1 + seg] = '\0';
-        }
-    } else if (initialdir && initialdir[0] && initialdir[1] == ':' &&
-               initialdir[2] == '\\') {
-        select_path[0] = initialdir[0];
-        select_path[1] = ':';
-        select_path[2] = '\\';
-        select_path[3] = '\0';
-    }
-    g_browse_root_label[0] = '\0';
-    if (profile[0]) {
-        const char* base = strrchr(profile, '\\');
-        if (base && base[1]) {
-            size_t n = strlen(base + 1);
-            if (n >= sizeof(g_browse_root_label)) n = sizeof(g_browse_root_label) - 1;
-            memcpy(g_browse_root_label, base + 1, n);
-            g_browse_root_label[n] = '\0';
-        }
-    }
-    memcpy(g_browse_select, select_path, sizeof(g_browse_select));
-    g_browse_select[sizeof(g_browse_select) - 1] = '\0';
-    bi.pidlRoot = root;  /* PBWin roots the tree at the user profile */
+    bi.pidlRoot = NULL;
     bi.pszDisplayName = display_name;
     bi.lpszTitle = title && title[0] ? title : "Select Folder";
-    bi.lpfn = (void*)pb_browse_focus_cb;
-    bi.lParam = (long long)(size_t)select_path;
-    bi.ulFlags = (unsigned int)(flags ? flags : 0x00000001) | 0x00000040 /* BIF_NEWDIALOGSTYLE */;
+    bi.lpfn = (void*)pb_browse_init_cb;
+    bi.lParam = (long long)(size_t)initialdir;
+    bi.ulFlags = (unsigned int)(flags ? flags : 0x00000001) |
+                 0x00000001 /* BIF_RETURNONLYFSDIRS */ |
+                 0x00000040 /* BIF_NEWDIALOGSTYLE */;
     void* pidl = SHBrowseForFolderA(&bi);
-    if (root) CoTaskMemFree(root);
     if (pidl) {
         if (SHGetPathFromIDListA(pidl, path)) {
             *out = SysAllocStringByteLen(path, (unsigned int)strlen(path));
@@ -23151,6 +23142,7 @@ typedef long (__stdcall *pb_dlg_cb_fn)(void*, unsigned int, unsigned int, unsign
 /* Modal dialog: when DIALOG END is called, set this */
 static int pb_modal_result = 0;
 static int pb_modal_done = 0;
+static void* pb_modal_hwnd = 0;
 /* Active DIALOG NEW windows, used by DIALOG DOEVENTS TO count&. */
 static int pb_live_dialogs = 0;
 
@@ -23412,8 +23404,10 @@ static void pb_store_modeless_result(void* hWnd, int result) {
 }
 
 void pb_dialog_end(void* hWnd, int result) {
-    pb_modal_result = result;
-    pb_modal_done = 1;
+    if (!pb_modal_hwnd || hWnd == pb_modal_hwnd) {
+        pb_modal_result = result;
+        pb_modal_done = 1;
+    }
     pb_store_modeless_result(hWnd, result);
     if (pb_live_dialogs > 0) pb_live_dialogs--;
     DestroyWindow(hWnd);
@@ -23900,6 +23894,13 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
         r[1] += 26 + menuh;
         r[2] -= 3;
         r[3] -= 3;
+        /* A dialog with WS_VSCROLL / WS_HSCROLL reserves the standard
+           scrollbar strip out of its client area (PBWin's dialog manager
+           does this through DefWindowProc).  The hand-computed frame above
+           skipped it, so the client stayed 17 px too wide / tall and the
+           scrollbar never appeared. */
+        if (nstyle & 0x00200000L /* WS_VSCROLL */) r[2] -= GetSystemMetrics(2 /* SM_CXVSCROLL */);
+        if (nstyle & 0x00100000L /* WS_HSCROLL */) r[3] -= GetSystemMetrics(3 /* SM_CYHSCROLL */);
         return 0;
     }
     if (Msg == 0x0002) /* WM_DESTROY */ {
@@ -23908,7 +23909,8 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
         pb_dlg_info_forget(hWnd);
         pb_lastfocus_forget(hWnd);
         pb_dialog_cb_forget(hWnd);
-        PostQuitMessage(0);
+        /* ENDING A MODELESS SPLASH MUST NOT QUIT THE ACTIVE MODAL LOOP */
+        if (!pb_modal_hwnd || hWnd == pb_modal_hwnd) PostQuitMessage(0);
         return 0;
     }
     if (Msg == 0x0111) /* WM_COMMAND */ {
@@ -24467,7 +24469,10 @@ void* pb_window_new_dlg(const char* title, int x, int y, int w, int h,
         if (x == 0 && y == 0) dwStyle |= 0x800u;
     }
     /* batch 357: no WS_VISIBLE - PBWin creates the dialog hidden and only
-       DIALOG SHOW / SHOW MODAL / SHOW MODELESS makes it visible. */
+       DIALOG SHOW / SHOW MODAL / SHOW MODELESS makes it visible.  Strip
+       WS_VISIBLE even when the caller's style includes it: PBWin defers
+       visibility until WM_INITDIALOG returns. */
+    dwStyle &= ~0x10000000u;
     unsigned long dwEx = exstyle ? exstyle : 0x10100u;  /* WS_EX_WINDOWEDGE */
     /* DS_MODALFRAME is mirrored into WS_EX_DLGMODALFRAME (0x1).  PBWin does
        this for HelloDDT/ListView (DS_MODALFRAME present) but not for
@@ -24592,6 +24597,14 @@ static long long pb_gw_click[PB_GW_SLOTS];
 static int   pb_gw_cx[PB_GW_SLOTS];
 static int   pb_gw_cy[PB_GW_SLOTS];
 static void* pb_gw_cur = 0;              /* window created (selected) last */
+static void* pb_gw_hbar[PB_GW_SLOTS];
+static void* pb_gw_vbar[PB_GW_SLOTS];
+static void* pb_gw_corner[PB_GW_SLOTS];
+static int pb_gw_vw[PB_GW_SLOTS];
+static int pb_gw_vh[PB_GW_SLOTS];
+static unsigned long pb_gw_fore[PB_GW_SLOTS];
+static unsigned long pb_gw_back[PB_GW_SLOTS];
+static int pb_gw_overlap[PB_GW_SLOTS];
 
 __declspec(dllimport) void* __stdcall BeginPaint(void* hWnd, void* lpPaint);
 __declspec(dllimport) int   __stdcall EndPaint(void* hWnd, const void* lpPaint);
@@ -24627,6 +24640,14 @@ static int pb_gw_index_by_dc(void* dc, void* bmp) {
     }
     return -1;
 }
+static void pb_gw_sync_colors(void) {
+    int i = pb_gw_index_by_dc(g_gr_dc, g_gr_bmp);
+    if (i >= 0 && i < PB_GW_SLOTS) {
+        pb_gw_fore[i] = g_gr_fore;
+        pb_gw_back[i] = g_gr_back;
+        pb_gw_overlap[i] = g_gr_overlap;
+    }
+}
 
 /* GRAPHIC SET BITS / SET SIZE replace the bitmap selected into the target
    DC.  When that target is a GRAPHIC WINDOW, keep its slot pointing at the
@@ -24649,6 +24670,12 @@ static int pb_gw_find(void* h) {
 static int pb_graphic_attach_gw(void* h) {
     int i = pb_gw_find(h);
     if (i < 0 || !pb_gw_dc[i]) return 0;
+    { int oi = pb_gw_index_by_dc(g_gr_dc, g_gr_bmp);
+      if (oi >= 0 && oi < PB_GW_SLOTS) {
+          pb_gw_fore[oi] = g_gr_fore;
+          pb_gw_back[oi] = g_gr_back;
+          pb_gw_overlap[oi] = g_gr_overlap;
+      } }
     if (g_gr_dc != pb_gw_dc[i]) pb_graphic_release_current_dc();
     g_gr_ctl_hwnd = 0;
     g_gr_ctl_dc = 0;
@@ -24659,6 +24686,9 @@ static int pb_graphic_attach_gw(void* h) {
     g_gr_bmp = pb_gw_bmp[i];
     g_gr_dc = pb_gw_dc[i];
     g_gr_dc_win = 0;
+    g_gr_fore = pb_gw_fore[i];
+    g_gr_back = pb_gw_back[i];
+    g_gr_overlap = pb_gw_overlap[i];
     pb_gw_cur = h;
     if (!g_gr_font) g_gr_font = GetStockObject(12); /* SYSTEM_FONT */
     if (g_gr_font) SelectObject(g_gr_dc, g_gr_font);
@@ -24672,6 +24702,9 @@ static void pb_gw_free_slot(int i) {
     if (pb_gw_dc[i]) { SelectObject(pb_gw_dc[i], GetStockObject(5)); DeleteDC(pb_gw_dc[i]); }
     if (pb_gw_bmp[i]) DeleteObject(pb_gw_bmp[i]);
     pb_gw_win[i] = 0; pb_gw_dc[i] = 0; pb_gw_bmp[i] = 0;
+    pb_gw_hbar[i] = 0; pb_gw_vbar[i] = 0; pb_gw_corner[i] = 0;
+    pb_gw_vw[i] = 0; pb_gw_vh[i] = 0;
+    pb_gw_fore[i] = 0; pb_gw_back[i] = 0x00FFFFFFu; pb_gw_overlap[i] = 0;
     pb_gw_click[i] = 0; pb_gw_cx[i] = 0; pb_gw_cy[i] = 0;
 }
 
@@ -24938,6 +24971,20 @@ double pb_graphic_input_field_num(int idx) {
     return atof(buf);
 }
 
+/* Copy raw pixels out of a retained graphic-window DC.  BitBlt maps source
+   coordinates through the source DC's viewport origin, and GRAPHIC SET CLIP
+   installs a (left,top) viewport origin on that DC.  Blitting with origin
+   40,40 therefore cropped 40px off the top-left of every redraw and shifted
+   the whole image up/left.  Reset the origin only for the blit and restore. */
+static void pb_gw_blit_raw(void* dst, int dx, int dy, int w, int h,
+                           void* src, int sx, int sy) {
+    pb_pt old; old.x = 0; old.y = 0;
+    int had = GetViewportOrgEx(src, (void*)&old);
+    if (had && (old.x != 0 || old.y != 0)) SetViewportOrgEx(src, 0, 0, NULL);
+    BitBlt(dst, dx, dy, w, h, src, sx, sy, PB_GW_SRCCOPY);
+    if (had && (old.x != 0 || old.y != 0)) SetViewportOrgEx(src, old.x, old.y, NULL);
+}
+
 #if defined(_WIN64)
 static long long __stdcall pb_graphic_wndproc(void* hWnd, unsigned int Msg,
                                               unsigned long long wParam,
@@ -24949,6 +24996,12 @@ static long long __stdcall pb_graphic_wndproc(void* hWnd, unsigned int Msg,
 static long __stdcall pb_graphic_wndproc(void* hWnd, unsigned int Msg,
                                          unsigned int wParam, unsigned int lParam) {
 #endif
+    if (Msg == 0x0005) {                       /* WM_SIZE */
+        int i = pb_gw_find(hWnd);
+        if (i >= 0 && (pb_gw_vw[i] > 0 || pb_gw_vh[i] > 0))
+            pb_gw_build_scrollbars(i);
+        return 0;
+    }
     if (Msg == 0x000F) {                       /* WM_PAINT */
         unsigned char ps[64];
         for (int k = 0; k < 64; k++) ps[k] = 0;
@@ -24960,7 +25013,7 @@ static long __stdcall pb_graphic_wndproc(void* hWnd, unsigned int Msg,
             if (GetClientRect(hWnd, (void*)rc)) {
                 int x = 0, y = 0, w = 0, h = 0;
                 pb_gw_rect(rc, &x, &y, &w, &h);
-                BitBlt(dc, x, y, w, h, pb_gw_dc[i], x, y, PB_GW_SRCCOPY);
+                pb_gw_blit_raw(dc, x, y, w, h, pb_gw_dc[i], x, y);
             }
         }
         EndPaint(hWnd, (void*)ps);
@@ -24979,7 +25032,7 @@ static long __stdcall pb_graphic_wndproc(void* hWnd, unsigned int Msg,
             if (GetClientRect(hWnd, (void*)rc)) {
                 int x = 0, y = 0, w = 0, h = 0;
                 pb_gw_rect(rc, &x, &y, &w, &h);
-                BitBlt(dc, 0, 0, w, h, pb_gw_dc[i], 0, 0, PB_GW_SRCCOPY);
+                pb_gw_blit_raw(dc, 0, 0, w, h, pb_gw_dc[i], 0, 0);
             }
         }
         return 0;
@@ -25132,6 +25185,9 @@ static void* pb_gw_create(const char* cap, int x, int y, int w, int h,
     g_gr_fore = 0;
     g_gr_back = (unsigned long)GetSysColor(15 /* COLOR_BTNFACE */);
     g_gr_overlap = 0;
+    pb_gw_fore[i] = g_gr_fore;
+    pb_gw_back[i] = g_gr_back;
+    pb_gw_overlap[i] = g_gr_overlap;
     return hwnd;
 }
 
@@ -26025,6 +26081,8 @@ int pb_show_modal_to(void* hDlg) {
     pb_msg_t msg;
     /* batch 357: DIALOG NEW now creates the dialog hidden (PBWin semantics),
        so SHOW MODAL must reveal it before entering the message loop. */
+    void* prev_modal_hwnd = pb_modal_hwnd;
+    pb_modal_hwnd = hDlg;
     if (hDlg) {
         pb_dispatch_init(hDlg);
         /* Show first so the dialog's WM_SIZE handler (for example 0667's
@@ -26110,6 +26168,7 @@ int pb_show_modal_to(void* hDlg) {
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }
+    pb_modal_hwnd = prev_modal_hwnd;
     return pb_modal_result;
 }
 
@@ -26604,7 +26663,8 @@ void* pb_control_add_listbox_ex(void* parent, long id, void* items, long long co
                                 long style, long exstyle, void* fn) {
     int pixels = parent && pb_dlg_info_is_pixels(parent);
     pb_dlu_to_px_for(parent, &x, &y, &w, &h);
-    if (!pixels && !(style & 0x0100 /* LBS_NOINTEGRALHEIGHT */)) {
+    if (!pixels && !(style & 0x0100 /* LBS_NOINTEGRALHEIGHT */) &&
+        !(style & 0x0010 /* LBS_OWNERDRAWFIXED */)) {
         h -= 11;  /* integral-row snap, measured from the original SYNCLIST */
         if (h < 1) h = 1;
     }
@@ -26660,7 +26720,8 @@ void* pb_control_add_listbox_ex_w(void* parent, long id, void* items, long long 
                                   long style, long exstyle, void* fn) {
     int pixels = parent && pb_dlg_info_is_pixels(parent);
     pb_dlu_to_px_for(parent, &x, &y, &w, &h);
-    if (!pixels && !(style & 0x0100 /* LBS_NOINTEGRALHEIGHT */)) {
+    if (!pixels && !(style & 0x0100 /* LBS_NOINTEGRALHEIGHT */) &&
+        !(style & 0x0010 /* LBS_OWNERDRAWFIXED */)) {
         h -= 11;
         if (h < 1) h = 1;
     }
@@ -27942,6 +28003,76 @@ static void pb_graphic_build_scrollbars(PbGrCtlBuf* c) {
         SetScrollInfo(c->vbar, PB_SB_CTL, &si, 1);
     }
 }
+static void pb_gw_apply_virtual(int w, int h) {
+    int gi = pb_gw_index_by_dc(g_gr_dc, g_gr_bmp);
+    if (gi >= 0 && pb_gw_win[gi]) {
+        pb_gw_vw[gi] = w;
+        pb_gw_vh[gi] = h;
+        pb_gw_build_scrollbars(gi);
+    }
+}
+static void pb_gw_build_scrollbars(int i) {
+    if (i < 0 || i >= PB_GW_SLOTS) return;
+    void* win = pb_gw_win[i];
+    int vw = pb_gw_vw[i], vh = pb_gw_vh[i];
+    if (!win || vw <= 0 || vh <= 0) return;
+    pb_rect_t rc;
+    rc.left = rc.top = rc.right = rc.bottom = 0;
+    if (!GetClientRect(win, (void*)&rc) || rc.right <= 0 || rc.bottom <= 0) return;
+    int cw = (int)rc.right, ch = (int)rc.bottom;
+    int sw = GetSystemMetrics(2 /* SM_CXVSCROLL */);
+    int sh = GetSystemMetrics(3 /* SM_CYVSCROLL */);
+    int need_h = vw > cw;
+    int need_v = vh > ch;
+    if (!need_h && !need_v) return;
+    int cw_vis = cw - (need_v ? sw : 0);
+    int ch_vis = ch - (need_h ? sh : 0);
+    /* PBWin reserves the 17x17 size-grip corner beside a standalone virtual
+       scrollbar (019: vertical bar is 883 high inside a 900 client). */
+    if (need_v && !need_h) ch_vis = ch - sh;
+    if (need_h && !need_v) cw_vis = cw - sw;
+    if (need_h && !pb_gw_hbar[i]) {
+        pb_gw_hbar[i] = CreateWindowExA(0, "SCROLLBAR", "", 0x50000004u,
+                                        0, ch - sh, cw_vis, sh,
+                                        win, 0, GetModuleHandleA(0), 0);
+    } else if (need_h && pb_gw_hbar[i]) {
+        MoveWindow(pb_gw_hbar[i], 0, ch - sh, cw_vis, sh, 1);
+    }
+    if (need_v && !pb_gw_vbar[i]) {
+        pb_gw_vbar[i] = CreateWindowExA(0, "SCROLLBAR", "", 0x50000005u,
+                                        cw - sw, 0, sw, ch_vis,
+                                        win, 0, GetModuleHandleA(0), 0);
+    } else if (need_v && pb_gw_vbar[i]) {
+        MoveWindow(pb_gw_vbar[i], cw - sw, 0, sw, ch_vis, 1);
+    }
+    /* PBWin uses a SCROLLBAR-class size grip (style 0x...1C) in the corner. */
+    if (!pb_gw_corner[i]) {
+        pb_gw_corner[i] = CreateWindowExA(0, "SCROLLBAR", "", 0x5000001cu,
+                                          cw - sw, ch - sh, sw, sh,
+                                          win, 0, GetModuleHandleA(0), 0);
+    } else {
+        MoveWindow(pb_gw_corner[i], cw - sw, ch - sh, sw, sh, 1);
+    }
+    PB_SCROLLINFO si;
+    memset(&si, 0, sizeof(si));
+    si.cbSize = (unsigned int)sizeof(si);
+    si.fMask = PB_SIF_RANGE | PB_SIF_PAGE | PB_SIF_POS;
+    si.nTrackPos = 0;
+    if (pb_gw_hbar[i]) {
+        si.nMin = 0; si.nMax = vw; si.nPage = (unsigned int)cw; si.nPos = 0;
+        SetScrollInfo(pb_gw_hbar[i], PB_SB_CTL, &si, 1);
+    }
+    if (pb_gw_vbar[i]) {
+        si.nMin = 0; si.nMax = vh; si.nPage = (unsigned int)ch; si.nPos = 0;
+        SetScrollInfo(pb_gw_vbar[i], PB_SB_CTL, &si, 1);
+    }
+    if (pb_gw_corner[i]) {
+        memset(&si, 0, sizeof(si));
+        si.cbSize = (unsigned int)sizeof(si);
+        si.fMask = PB_SIF_RANGE | PB_SIF_PAGE | PB_SIF_POS;
+        SetScrollInfo(pb_gw_corner[i], PB_SB_CTL, &si, 1);
+    }
+}
 static void pb_graphic_set_scroll_pos(PbGrCtlBuf* c, int horizontal, int pos) {
     if (!c) return;
     if (horizontal) c->scroll_x = pos; else c->scroll_y = pos;
@@ -28418,8 +28549,15 @@ static int pb_ctl_default_bg_index(void* hCtl) {
         for (i = 0; cls[i]; i++) {
             if (cls[i] >= 'a' && cls[i] <= 'z') cls[i] = (char)(cls[i] - 32);
         }
-        if ((cls[0] == 'E' && cls[1] == 'D' && cls[2] == 'I' && cls[3] == 'T') ||
-            (cls[0] == 'L' && cls[1] == 'I' && cls[2] == 'S' && cls[3] == 'T') ||
+        if (cls[0] == 'E' && cls[1] == 'D' && cls[2] == 'I' && cls[3] == 'T') {
+            /* A read-only EDIT is painted through WM_CTLCOLORSTATIC and
+               uses the dialog face (COLOR_BTNFACE) as its background in
+               PBWin, not COLOR_WINDOW white. */
+            if (GetWindowLongA(hCtl, -16) & 0x00000800L /* ES_READONLY */)
+                return PB_COLOR_BTNFACE;
+            return PB_COLOR_WINDOW;
+        }
+        if ((cls[0] == 'L' && cls[1] == 'I' && cls[2] == 'S' && cls[3] == 'T') ||
             (cls[0] == 'S' && cls[1] == 'C' && cls[2] == 'R') ||
             (cls[0] == 'C' && cls[1] == 'O' && cls[2] == 'M' && cls[3] == 'B')) {
             return PB_COLOR_WINDOW;

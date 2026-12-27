@@ -574,7 +574,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (952 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 515 (v0.2.310). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 516 (v0.2.311). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 516 (v0.2.311): gsfsoftware/Tutorials batch 33 - 50 fresh samples; 39 identical, 3 nondeterministic, 2 pb64_extra, 1 environment_diff, 3 near, 2 source_oob; 0 diff / 0 size_mismatch / 0 no_pair / 0 unexplained; evidence MP4 and details in README.
 > batch 515 (v0.2.310): gsfsoftware/Tutorials batch 32 - 50 fresh samples; 35 identical, 8 nondeterministic, 3 pb64_extra, 1 environment_diff, 2 near, 1 source_oob; 0 diff / 0 size_mismatch / 0 no_pair / 0 unexplained; evidence MP4 and details in README.
 > batch 514 (v0.2.309): SQLite 3.55.0 dual-architecture bundle - source sqlite3.c plus verified x64 and x86 sqlite3.obj, sqlite3.lib, sqlite3.dll and sqlite3.def shipped under third_party\sqlite (SHA256SUMS.txt, README, public-domain notice); all four x64/i686 x dynamic/static SQLite probes PASS from a clean release ZIP extraction; CHM SQLite guide updated to use the bundled files; 64-bit hh.exe F1 help fix (32-bit JK-IDE no longer launches the WOW64 help viewer). Packaging and docs only; no statement coverage change (952 rows, 918 implemented).
 > batch 514 (v0.2.308): SQLite 3 support package - two include files under include\PB64Basic (dynamic sqlite3.dll and static sqlite3.obj) for a 20-function SQLite C API subset; handles are QUAD on x64 and DWORD on i686 via #IF %TARGET_64; verified matrix x64/i686 x dynamic/static with SQLite 3.55.0 (all PASS, 11-step probe each); new CHM page "SQLite with PB64Basic" (985 topic pages + index); examples/batch514_test.bas passes x64 and i686. No compiler/runtime change; no statement coverage change (952 rows, 918 implemented).
@@ -1420,6 +1421,25 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.311 (2026-12-27)
+
+**Batch 33 / batch 516**: 50 fresh samples from `gsfsoftware/Tutorials`, compiled and compared against original PB/Win 10 without editing the original BAS files.
+
+- **Reviewed results**: 39 identical, 3 nondeterministic, 2 pb64_extra, 1 environment_diff, 3 near, 2 source_oob; 0 diff, 0 size_mismatch, 0 no_pair, 0 unexplained.
+- **Parser**: `PLAY WAVE` accepts `SYNCH`, `NOSTOP`, `LOOP`, `YIELDMS(ms)` and `TO result&`; `CONTROL SEND` accepts an optional trailing comma before `TO`.
+- **Equates**: added standard `%SB_*`, `%SIF_*`, `%SBS_VERT`, `%WM_CHAR`, `%WM_MBUTTONDOWN`, `%WM_MOUSEWHEEL`, `%OFN_*` and `%NORMAL_PRIORITY_CLASS` constants.
+- **PLAY WAVE runtime**: new `pb_play_wave_ex` supports `SYNCH`, `NOSTOP`, `LOOP`, `YIELDMS` and a `1`/`0` result through `TO`; missing files now fail without the Windows default-sound fallback (`SND_NODEFAULT`).
+- **Fields and arrays**: `SPLIT`/field parsing uses BSTR length, so embedded NUL characters work as delimiters; `ARRAY SORT` tolerates NULL string-array elements.
+- **Dialogs**: `DIALOG NEW` no longer flashes `WS_VISIBLE` before show; only the active modal dialog writes the result and posts quit, so closing a modeless splash keeps the modal loop alive.
+- **Browse dialog**: `DISPLAY BROWSE` uses modern `SHBrowseForFolder`, selects `EXE.PATH$` and keeps Make New Folder.
+- **Ownerdraw listbox**: fixed-height ownerdraw listboxes no longer pre-subtract 11 pixels; live geometry 810x312 now matches PB/Win 10.
+- **Standalone GRAPHIC WINDOW**: virtual vertical and horizontal scrollbars plus the size-grip corner are built and rebuilt on `WM_SIZE`; the sample improved from 15.764% to a 0.002% antialias residual.
+- **GRAPHIC state**: clip-origin blitting is reset during `WM_PAINT`/`WM_PRINT`; wrapped `GRAPHIC PRINT` keeps spaces; per-window fore/back/overlap colors are saved and restored on window switch.
+- **Read-only EDIT**: uses `COLOR_BTNFACE` and reserves the scrollbar in `WM_NCCALCSIZE`.
+- **Self-check**: added `examples/batch516_test.bas`, covering the new equates, `PLAY WAVE ... TO` and NULL-safe `ARRAY SORT`; it passes headless.
+- **Gates**: cargo fmt clean, clippy clean, `pb` 19/19 tests, `pbcompiler` 11/11 tests; x64 and i686 compile-all both 585/0; all-headless 423 compiled, 419 ran, 0 failed, 4 no-exe.
+- **Evidence**: batch 33 comparison video attached to this release; every count comes from the reviewed summary CSV.
+
 ### v0.2.310 (2026-12-27)
 
 gsfsoftware/Tutorials batch 32: 50 fresh samples from the tutorial repository (658 `.bas`, 395 compile under PB/Win 10; none used in earlier batches). Final: 35 identical, 8 nondeterministic, 3 pb64_extra, 1 environment_diff, 2 near, 1 source_oob; 0 diff / 0 size_mismatch / 0 no_pair / 0 unexplained.

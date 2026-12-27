@@ -8384,6 +8384,12 @@ impl Compiler {
             .declare_function("pb_seteof", &IrType::I32, &[IrType::I32], false);
         self.module
             .declare_function("pb_play_wave", &IrType::I32, &[IrType::Ptr], false);
+        self.module.declare_function(
+            "pb_play_wave_ex",
+            &IrType::I32,
+            &[IrType::Ptr, IrType::I32, IrType::I32],
+            false,
+        );
         self.module
             .declare_function("pb_play_wave_end", &IrType::Void, &[], false);
         self.module.declare_function(
@@ -31421,10 +31427,48 @@ impl Compiler {
                 return Ok(());
             }
             "PLAY WAVE" => {
-                // PLAY WAVE "file.wav" — play synchronously via PlaySoundA
+                // PLAY WAVE spec$[, SYNCH|NOSTOP|LOOP|YIELDMS(ms) ...] [TO result&]
                 if let Some(arg) = call.args.first() {
                     let path = self.compile_expr(fb, arg)?;
-                    fb.call_void("pb_play_wave", &[path]);
+                    let mut flags: i32 = 0;
+                    let mut yield_val = fb.const_i32(-1);
+                    let mut to_target: Option<Expr> = None;
+                    for opt in &call.args[1..] {
+                        match opt {
+                            Expr::StringLit(s) if s == "\u{1}PB_PLAY_WAVE_SYNCH" => {
+                                flags |= 1;
+                            }
+                            Expr::StringLit(s) if s == "\u{1}PB_PLAY_WAVE_NOSTOP" => {
+                                flags |= 2;
+                            }
+                            Expr::StringLit(s) if s == "\u{1}PB_PLAY_WAVE_LOOP" => {
+                                flags |= 4;
+                            }
+                            Expr::FunctionCall(n, a)
+                                if n.eq_ignore_ascii_case("__PB_PLAY_WAVE_YIELDMS")
+                                    && !a.is_empty() =>
+                            {
+                                let ms = self.compile_expr(fb, &a[0])?;
+                                yield_val = self.to_i32(fb, &ms);
+                            }
+                            Expr::FunctionCall(n, a)
+                                if n.eq_ignore_ascii_case("__PB_PLAY_WAVE_TO") && !a.is_empty() =>
+                            {
+                                to_target = Some(a[0].clone());
+                            }
+                            _ => {}
+                        }
+                    }
+                    let res = fb.call(
+                        &IrType::I32,
+                        "pb_play_wave_ex",
+                        &[path, fb.const_i32(flags), yield_val],
+                    );
+                    if let Some(target) = to_target {
+                        let (ptr, pbty) = self.compile_lvalue_ptr(fb, &target)?;
+                        let value = self.convert_value(fb, &res, &IrType::Ptr, &pbty);
+                        fb.store(&value, &ptr);
+                    }
                 }
                 return Ok(());
             }
@@ -37658,6 +37702,12 @@ impl Compiler {
                     return self.compile_dir_next_filter(fb, args, true);
                 }
                 let name = normalize_name(name);
+                if raw_upper == "GRAPHIC$" {
+                    // GRAPHIC$(INKEY$) function form (CHW GRAPHIC_INKEY$):
+                    // reads the selected graphic target's keyboard buffer.
+                    // The INKEY$ argument is syntax, not a console read.
+                    return Ok(fb.call(&IrType::Ptr, "pb_graphic_inkey", &[]));
+                }
                 if raw_upper == "GRAPHIC_SIZE_X" || raw_upper == "GRAPHIC_SIZE_Y" {
                     let f = if raw_upper == "GRAPHIC_SIZE_X" {
                         "pb_graphic_size_x"

@@ -5,6 +5,25 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.311 (2026-12-27)
+
+**Batch 33 / batch 516**: 50 fresh samples from `gsfsoftware/Tutorials`, compiled and compared against original PB/Win 10 without editing the original BAS files.
+
+- **Reviewed results**: 39 identical, 3 nondeterministic, 2 pb64_extra, 1 environment_diff, 3 near, 2 source_oob; 0 diff, 0 size_mismatch, 0 no_pair, 0 unexplained.
+- **Parser**: `PLAY WAVE` accepts `SYNCH`, `NOSTOP`, `LOOP`, `YIELDMS(ms)` and `TO result&`; `CONTROL SEND` accepts an optional trailing comma before `TO`.
+- **Equates**: added standard `%SB_*`, `%SIF_*`, `%SBS_VERT`, `%WM_CHAR`, `%WM_MBUTTONDOWN`, `%WM_MOUSEWHEEL`, `%OFN_*` and `%NORMAL_PRIORITY_CLASS` constants.
+- **PLAY WAVE runtime**: new `pb_play_wave_ex` supports `SYNCH`, `NOSTOP`, `LOOP`, `YIELDMS` and a `1`/`0` result through `TO`; missing files now fail without the Windows default-sound fallback (`SND_NODEFAULT`).
+- **Fields and arrays**: `SPLIT`/field parsing uses BSTR length, so embedded NUL characters work as delimiters; `ARRAY SORT` tolerates NULL string-array elements.
+- **Dialogs**: `DIALOG NEW` no longer flashes `WS_VISIBLE` before show; only the active modal dialog writes the result and posts quit, so closing a modeless splash keeps the modal loop alive.
+- **Browse dialog**: `DISPLAY BROWSE` uses modern `SHBrowseForFolder`, selects `EXE.PATH$` and keeps Make New Folder.
+- **Ownerdraw listbox**: fixed-height ownerdraw listboxes no longer pre-subtract 11 pixels; live geometry 810x312 now matches PB/Win 10.
+- **Standalone GRAPHIC WINDOW**: virtual vertical and horizontal scrollbars plus the size-grip corner are built and rebuilt on `WM_SIZE`; the sample improved from 15.764% to a 0.002% antialias residual.
+- **GRAPHIC state**: clip-origin blitting is reset during `WM_PAINT`/`WM_PRINT`; wrapped `GRAPHIC PRINT` keeps spaces; per-window fore/back/overlap colors are saved and restored on window switch.
+- **Read-only EDIT**: uses `COLOR_BTNFACE` and reserves the scrollbar in `WM_NCCALCSIZE`.
+- **Self-check**: added `examples/batch516_test.bas`, covering the new equates, `PLAY WAVE ... TO` and NULL-safe `ARRAY SORT`; it passes headless.
+- **Gates**: cargo fmt clean, clippy clean, `pb` 19/19 tests, `pbcompiler` 11/11 tests; x64 and i686 compile-all both 585/0; all-headless 423 compiled, 419 ran, 0 failed, 4 no-exe.
+- **Evidence**: batch 33 comparison video attached to this release; every count comes from the reviewed summary CSV.
+
 ### v0.2.310 (2026-12-27)
 
 gsfsoftware/Tutorials batch 32: 50 fresh samples from the tutorial repository (658 `.bas`, 395 compile under PB/Win 10; none used in earlier batches). Final: 35 identical, 8 nondeterministic, 3 pb64_extra, 1 environment_diff, 2 near, 1 source_oob; 0 diff / 0 size_mismatch / 0 no_pair / 0 unexplained.

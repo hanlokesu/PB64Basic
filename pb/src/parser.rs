@@ -11340,9 +11340,58 @@ impl Parser {
                         }));
                     }
                     let mut args = vec![self.parse_expression()?];
-                    while self.peek() == &Token::Comma {
-                        self.advance();
-                        args.push(self.parse_expression()?);
+                    while matches!(self.peek(), Token::Comma | Token::To) {
+                        if self.peek() == &Token::To {
+                            self.advance(); // consume TO
+                            let target = self.parse_expression()?;
+                            args.push(Expr::FunctionCall(
+                                "__PB_PLAY_WAVE_TO".to_string(),
+                                vec![target],
+                            ));
+                            break;
+                        }
+                        self.advance(); // consume comma
+                        if self.peek() == &Token::Loop {
+                            self.advance();
+                            args.push(Expr::StringLit("\u{1}PB_PLAY_WAVE_LOOP".to_string()));
+                            continue;
+                        }
+                        let descriptor = match self.peek() {
+                            Token::Identifier(w) => w.to_uppercase(),
+                            other => {
+                                return Err(PbError::parser(
+                                    format!("PLAY WAVE descriptor expected, found {:?}", other),
+                                    None,
+                                    line,
+                                ));
+                            }
+                        };
+                        match descriptor.as_str() {
+                            "SYNCH" | "NOSTOP" => {
+                                self.advance();
+                                args.push(Expr::StringLit(format!(
+                                    "\u{1}PB_PLAY_WAVE_{}",
+                                    descriptor
+                                )));
+                            }
+                            "YIELDMS" => {
+                                self.advance();
+                                self.expect(&Token::LParen)?;
+                                let ms = self.parse_expression()?;
+                                self.expect(&Token::RParen)?;
+                                args.push(Expr::FunctionCall(
+                                    "__PB_PLAY_WAVE_YIELDMS".to_string(),
+                                    vec![ms],
+                                ));
+                            }
+                            _ => {
+                                return Err(PbError::parser(
+                                    format!("Unknown PLAY WAVE descriptor: {}", descriptor),
+                                    None,
+                                    line,
+                                ));
+                            }
+                        }
                     }
                     self.consume_to_eol();
                     return Ok(Statement::Call(CallStmt {
@@ -11898,6 +11947,13 @@ impl Parser {
                     self.expect(&Token::Comma)?;
                     let lp = self.parse_expression()?;
                     let mut args = vec![hd, id, msg, wp, lp];
+                    // PowerBASIC accepts an optional comma before the TO result
+                    // target (e.g. `CONTROL SEND ..., STRPTR(s), TO lRes`).
+                    if matches!(self.peek(), Token::Comma)
+                        && matches!(self.peek_at(1), Some(Token::To))
+                    {
+                        self.advance();
+                    }
                     if matches!(self.peek(), Token::To) {
                         self.advance();
                         args.push(self.parse_expression()?);
