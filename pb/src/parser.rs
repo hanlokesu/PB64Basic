@@ -2117,7 +2117,26 @@ impl Parser {
         if let Token::Identifier(s) = self.peek() {
             if s.eq_ignore_ascii_case("PTR") || s.eq_ignore_ascii_case("POINTER") {
                 self.advance();
-                return Ok(PbType::Pointer(Box::new(t)));
+                // PBWin's `STRING POINTER * N` / `STRING PTR * N` means a
+                // pointer to a fixed-length STRING of N bytes, not a plain
+                // pointer to BSTR.  Consume the trailing `* N` and keep the
+                // fixed-size pointed-to type so dereference/pointer stepping
+                // uses the right element size (batch32 019 Base32Str.inc).
+                let mut pointed = t;
+                if self.peek() == &Token::Star {
+                    self.advance();
+                    if let Some(n) = self.parse_type_length() {
+                        pointed = match pointed {
+                            PbType::String => PbType::FixedString(n),
+                            PbType::FixedString(_) => PbType::FixedString(n),
+                            PbType::WString => PbType::FixedWString(n, false),
+                            PbType::FixedWString(_, z) => PbType::FixedWString(n, z),
+                            PbType::AsciiZ(_) => PbType::AsciiZ(n),
+                            other => other,
+                        };
+                    }
+                }
+                return Ok(PbType::Pointer(Box::new(pointed)));
             }
         }
         // Bare PTR (already consumed as UserDefined("PTR"))
@@ -16560,6 +16579,12 @@ impl Parser {
                         }
                         args.push(self.parse_expression()?);
                     }
+                    // batch32 025: GET #f, pos, array() TO count — capture
+                    // the trailing count variable (PBWin reports records read).
+                    if name_upper == "GET" && self.peek() == &Token::To {
+                        self.advance();
+                        args.push(self.parse_expression()?);
+                    }
                     self.consume_to_eol();
                     return Ok(Statement::Call(CallStmt {
                         name: name_upper,
@@ -17222,28 +17247,90 @@ impl Parser {
                         return self.parse_assignment_tail(primary, line);
                     }
 
-                    // It's a sub call with parenthesized args
-                    if let Expr::FunctionCall(func_name, func_args) = primary {
-                        // Official statement form with a return target:
-                        //   SendMessage(...) TO lResult&
-                        // Desugar to an assignment so the return value flows through
-                        // the normal function-call path (gbs_0858).
-                        if self.peek() == &Token::To {
-                            self.advance();
-                            let target = self.parse_expression()?;
+                    // It's a sub call with parenthesized args, or a method
+                    // statement on an indexed receiver such as
+                    // `a_stbData(lngR).Add FORMAT$(...)` (batch32 014).
+                    match primary {
+                        Expr::MethodCall {
+                            base,
+                            name: mname,
+                            args: margs,
+                        } => {
+                            let mut call_args = Vec::with_capacity(margs.len() + 1);
+                            call_args.push(*base);
+                            call_args.extend(margs);
                             self.consume_to_eol();
-                            return Ok(Statement::Assign(AssignStmt {
-                                target,
-                                value: Expr::FunctionCall(func_name, func_args),
+                            return Ok(Statement::Call(CallStmt {
+                                name: format!(".{}", mname),
+                                args: call_args,
                                 line,
                             }));
                         }
-                        self.consume_to_eol();
-                        return Ok(Statement::Call(CallStmt {
-                            name: func_name,
-                            args: func_args,
-                            line,
-                        }));
+                        Expr::TypeMember(base, mname) => {
+                            let mut call_args = vec![*base];
+                            if !matches!(self.peek(), Token::Eol | Token::Eof | Token::Colon)
+                                && !self.at_eol_or_eof()
+                            {
+                                loop {
+                                    let mut hb = matches!(self.peek(), Token::Byval);
+                                    if hb {
+                                        self.advance();
+                                    }
+                                    if matches!(self.peek(), Token::Identifier(ref s) if s.eq_ignore_ascii_case("BYCOPY"))
+                                    {
+                                        hb = true;
+                                        self.advance();
+                                    }
+                                    let e = self.parse_expression()?;
+                                    call_args.push(if hb {
+                                        Expr::ByvalOverride(Box::new(e))
+                                    } else {
+                                        e
+                                    });
+                                    if self.peek() == &Token::Comma {
+                                        self.advance();
+                                        if matches!(
+                                            self.peek(),
+                                            Token::Comma | Token::Eol | Token::Eof | Token::Colon
+                                        ) {
+                                            call_args.push(Expr::Omitted);
+                                            continue;
+                                        }
+                                    } else {
+                                        break;
+                                    }
+                                }
+                            }
+                            self.consume_to_eol();
+                            return Ok(Statement::Call(CallStmt {
+                                name: format!(".{}", mname),
+                                args: call_args,
+                                line,
+                            }));
+                        }
+                        Expr::FunctionCall(func_name, func_args) => {
+                            // Official statement form with a return target:
+                            //   SendMessage(...) TO lResult&
+                            // Desugar to an assignment so the return value flows through
+                            // the normal function-call path (gbs_0858).
+                            if self.peek() == &Token::To {
+                                self.advance();
+                                let target = self.parse_expression()?;
+                                self.consume_to_eol();
+                                return Ok(Statement::Assign(AssignStmt {
+                                    target,
+                                    value: Expr::FunctionCall(func_name, func_args),
+                                    line,
+                                }));
+                            }
+                            self.consume_to_eol();
+                            return Ok(Statement::Call(CallStmt {
+                                name: func_name,
+                                args: func_args,
+                                line,
+                            }));
+                        }
+                        _ => {}
                     }
 
                     self.consume_to_eol();
@@ -22177,9 +22264,18 @@ impl Parser {
                     if w.eq_ignore_ascii_case("BIT") {
                         mode.push_str(":BIT");
                         self.advance();
+                        // PBWin accepts both `CHOOSE(BIT, index, ...)` and
+                        // `CHOOSE(BIT index, ...)`; the comma after the
+                        // selector modifier is optional (batch32 005).
+                        if self.peek() == &Token::Comma {
+                            self.advance();
+                        }
                     } else if w.eq_ignore_ascii_case("BITS") {
                         mode.push_str(":BITS");
                         self.advance();
+                        if self.peek() == &Token::Comma {
+                            self.advance();
+                        }
                     }
                 }
                 let mut args = Vec::new();
@@ -22632,7 +22728,12 @@ impl Parser {
                     // the official ListView_SetCheckState macro (batch306);
                     // batch 308 (I) adds the symmetric bare ISFALSE form,
                     // which previously fell through to a variable reference.
-                    Expr::FunctionCall(name.to_uppercase(), vec![self.parse_expression()?])
+                    // The operand binds tighter than AND/OR/comparison: in
+                    // `WHILE ISFALSE EOF(fh) AND q <= total` PBWin applies
+                    // ISFALSE only to EOF(fh), not to the whole AND chain
+                    // (batch32 024; parse_expression swallowed the AND and
+                    // made every record past the count execute forever).
+                    Expr::FunctionCall(name.to_uppercase(), vec![self.parse_unary()?])
                 } else {
                     // TXT pseudo-object value members.  Statement forms are
                     // intercepted in parse_statement; this branch covers the

@@ -5,6 +5,20 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.310 (2026-12-27)
+
+gsfsoftware/Tutorials batch 32: 50 fresh samples from the tutorial repository (658 `.bas`, 395 compile under PB/Win 10; none used in earlier batches). Final: 35 identical, 8 nondeterministic, 3 pb64_extra, 1 environment_diff, 2 near, 1 source_oob; 0 diff / 0 size_mismatch / 0 no_pair / 0 unexplained.
+
+* **MAT matrix algebra.** MAT statements now handle the matrix/vector forms used by the tutorial samples: 2-D * 1-D, 1-D * 2-D and 1-D dot products, with operands derived from the live array dimensions.
+* **UDT values and collections.** Whole-UDT comparisons follow PB/Win 10 field semantics; Queue (Count, Enqueue, Dequeue) and List collection operations exercised by the samples behave like PB/Win 10.
+* **Files, arrays and pointers.** Whole-array `GET #f, pos, arr()` / `PUT #f, pos, arr()` transfers are supported; RANDOM-mode read at or past EOF leaves an all-zero destination; `@pArray[i]` on a `STRING POINTER` array loads the string pointer instead of the slot address; empty PATHSPEC searches the bare name; RESET keeps an array's shape.
+* **Time, strings and built-in equates.** PowerTime date/time helpers, `%PB_COMPILETIME`, `HEX$` exact digit width, Base32 helpers, date-library calls and the compiler equates used by the samples match PB/Win 10.
+* **Threads and Windows.** `WaitForMultipleObjects` / `MsgWaitForMultipleObjects` handle arrays are widened on x64; `TXT.PRINT` statements from worker threads are serialized; status-bar text drawing, text-control tab handling, `PrintWindow` retained client content, edit-control margins and tooltip drawing match PB/Win 10.
+* **Parser and preprocessor.** Optional CHOOSE selector modifiers, parenthesized short-circuit conditions, `a_stbData(lngR).Add` method targets, `GET #f, pos, array() TO count`, macro and conditional-compilation edge cases are accepted as written.
+* **IMPORT ADDR writes only the destination width.** `pb_import_addr` now takes the byte width of each output variable and stores exactly that many bytes. A 4-byte LONG handle passed beside a 64-bit address no longer overwrites the adjacent stack slot (`batch182_test`'s `gpH` had clobbered the GetDC function pointer `dcA` and crashed with 0xC0000005). Verified on x64 and i686.
+* **Non-identical samples, all explained.** 8 nondeterministic: four live CPU-cycle readouts (008, 015, 026, 038), RANDOMIZE TIMER / RND data (012, 034, 035) and five-thread log interleaving (030). 3 pb64_extra: PB/Win 10 StringBuilderA.Insert corrupts a buffer byte in 014 (PB64 matches the documented semantics), and PB/Win 10 VARIANT$ transcodes UDT raw bytes through UTF-16 to CP936 in 031/032 while PB64 keeps the readable bytes; item operations match. 1 environment_diff: 021 the INI line truncates differently because the two build folders have different path lengths. 2 near: 024 (3 antialias pixels, max channel 10, pct 0.000) and 050 (13 pixels over threshold in a 493-pixel TextBox selection, pct 0.004). 1 source_oob: 004 reads one past a 16-record array; PB64 traps Error 9, PB/Win 10 does not check bounds.
+* **Batch 32 measurements.** Compile layer: PB64 x64 50/50, PB/Win 10 x64 50/50, PB64 i686 50/50. Run/semantic layer: 35 identical, 8 nondeterministic, 3 pb64_extra, 1 environment_diff, 2 near, 1 source_oob. `cargo test -p pb` 19/19, `cargo test --release -p pbcompiler` 11/11, fmt/clippy clean. `examples/batch515_test.bas` prints `BATCH515=ok FAILURES:0` and exits 0. Full `--compile-all`: x64 584 compiled / 0 failed; i686 584 compiled / 0 failed. `--all-headless`: 422 compiled / 418 ran ok / 0 failed / 4 no-exe. No statement coverage change (952 rows, 918 implemented).
+
 ### v0.2.309 (2026-12-26)
 
 SQLite 3.55.0 dual-architecture bundle and 64-bit help viewer fix. No compiler or runtime change; PB64Basic.exe is rebuilt with the new version stamp only.

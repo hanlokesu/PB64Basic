@@ -12,6 +12,39 @@
 /// without this, "%BS_DEFAULT OR %WS_TABSTOP" silently lost WS_TABSTOP
 /// (unknown equates resolved to 0).
 pub const PB_BUILTIN_EQUATES: &[(&str, i64)] = &[
+    /* PBWin compiler built-ins documented in Built-in_numeric_equates.htm.
+    Values measured by compiling a PBWin10 probe and printing each equate.
+    Missing entries were silently folded to 0, e.g. %SBT_OWNERDRAW made a
+    status bar draw plain text instead of owner-draw (batch32 044), and
+    %TVI_SORT / %LVM_SUBITEMHITTEST / %EN_SETFOCUS changed control logic
+    (batch32 046/048/049). */
+    ("%HWND_DESKTOP", 0),
+    ("%NORMAL", 0),
+    ("%HIDDEN", 2),
+    ("%SYSTEM", 4),
+    ("%VLABEL", 8),
+    ("%SBT_OWNERDRAW", 4096),
+    ("%SBT_NOBORDERS", 256),
+    ("%SBT_POPOUT", 512),
+    ("%SBT_RTLREADING", 1024),
+    ("%SBT_NOTABPARSING", 2048),
+    ("%TVI_ROOT", 4294901760),
+    ("%TVI_FIRST", 4294901761),
+    ("%TVI_LAST", 4294901762),
+    ("%TVI_SORT", 4294901763),
+    ("%WM_LBUTTONDBLCLK", 515),
+    ("%EN_SETFOCUS", 256),
+    ("%EN_KILLFOCUS", 512),
+    ("%EN_CHANGE", 768),
+    ("%EN_UPDATE", 1024),
+    ("%LVN_FIRST", -100),
+    ("%LVN_ITEMCHANGED", -101),
+    ("%LVN_COLUMNCLICK", -108),
+    ("%LVN_ITEMACTIVATE", -114),
+    ("%LVM_FIRST", 4096),
+    ("%LVM_HITTEST", 4114),
+    ("%LVM_GETCOUNTPERPAGE", 4136),
+    ("%LVM_SUBITEMHITTEST", 4153),
     /* PBWin compiler built-in GRAPHIC/XPRINT MIX modes (batch 21).
     PBWin10 probe: the equates are the 16 GDI ROP2 codes 1..16
     (R2_BLACK .. R2_WHITENESS), not ROP3 values; the runtime maps them

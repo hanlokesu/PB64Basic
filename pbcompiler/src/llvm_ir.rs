@@ -546,9 +546,11 @@ impl ModuleBuilder {
 /// inside the function is redirected (store + branch) to a single exit block
 /// that releases the SRW lock before performing the real return, so the lock
 /// is correctly released on every return path, including EXIT FUNCTION.
-pub struct LockGuard {
-    /// Operand name of the global SRWLOCK (e.g. "@foo.lock").
-    lock_name: String,
+pub struct ExitGuard {
+    /// Optional operand name of the global SRWLOCK (e.g. "@foo.lock").
+    lock_name: Option<String>,
+    /// Save/restore the statement-temporary string arena around this call.
+    temp_guard: bool,
     /// Unified exit block label.
     exit_label: String,
     /// Entry-block alloca that holds the value to return (None for void).
@@ -577,8 +579,8 @@ pub struct FunctionBuilder {
     pub current_label: String,
     /// Whether the current block has been terminated
     terminated: bool,
-    /// Optional THREADSAFE lock guard.
-    lock_guard: Option<LockGuard>,
+    /// Optional THREADSAFE lock / temporary-string arena exit guard.
+    exit_guard: Option<ExitGuard>,
     /// Emit the `noinline` attribute on the definition header.
     noinline: bool,
     /// Emit `internal` linkage so helper functions in separately linked
@@ -617,7 +619,7 @@ impl FunctionBuilder {
             label_counter: 0,
             current_label: "entry".to_string(),
             terminated: false,
-            lock_guard: None,
+            exit_guard: None,
             noinline: false,
             internal: false,
         };
@@ -1221,9 +1223,9 @@ impl FunctionBuilder {
         if self.terminated {
             return;
         }
-        if let Some(LockGuard { ref exit_label, .. }) = self.lock_guard {
-            // THREADSAFE: redirect to the unified exit block (releases the lock).
-            let label = exit_label.clone();
+        if let Some(guard) = &self.exit_guard {
+            // Unified exit block releases the lock / restores the string arena.
+            let label = guard.exit_label.clone();
             writeln!(self.body, "  br label %{}", label).unwrap();
             self.terminated = true;
         } else {
@@ -1237,13 +1239,13 @@ impl FunctionBuilder {
         if self.terminated {
             return;
         }
-        if let Some(LockGuard {
+        if let Some(ExitGuard {
             ref exit_label,
             exit_slot: Some(ref slot),
             ..
-        }) = self.lock_guard
+        }) = self.exit_guard
         {
-            // THREADSAFE: store the value, then branch to the exit block.
+            // Unified exit: store the value, then branch to the epilogue.
             writeln!(self.body, "  store {} {}, ptr {}", val.ty, val.name, slot).unwrap();
             writeln!(self.body, "  br label %{}", exit_label).unwrap();
             self.terminated = true;
@@ -1253,10 +1255,16 @@ impl FunctionBuilder {
         }
     }
 
-    /// Enable the THREADSAFE lock guard.  Must be called at the very start of
-    /// the function, before any user logic.  `lock_name` is the operand name
-    /// of the global zero-initialized SRWLOCK (e.g. "@foo.lock").
-    pub fn begin_lock_guard(&mut self, lock_name: &str, ret_ty: &IrType) {
+    /// Enable the unified exit guard.  `lock_name` adds a THREADSAFE SRW lock
+    /// around the procedure; `temp_guard` saves/restores the statement-scoped
+    /// temporary string arena so a callee's `pb_str_tmp_reset()` cannot clobber
+    /// temporary arguments still in use by its caller (and nested calls unwind
+    /// cleanly).  Must be called at the start of the function; every return
+    /// path then jumps to a single exit block.
+    pub fn begin_exit_guard(&mut self, lock_name: Option<&str>, temp_guard: bool, ret_ty: &IrType) {
+        if lock_name.is_none() && !temp_guard {
+            return;
+        }
         // Return-value slot in the entry block (non-void only).
         let exit_slot = if matches!(ret_ty, IrType::Void) {
             None
@@ -1266,26 +1274,27 @@ impl FunctionBuilder {
             writeln!(self.allocas, "  {} = alloca {}", r, ret_ty).unwrap();
             Some(r)
         };
-        let exit_label = self.next_label("lock.exit");
-        // Acquire the lock immediately (first body instruction).
-        writeln!(
-            self.body,
-            "  call void @pb_threadsafe_enter(ptr {})",
-            lock_name
-        )
-        .unwrap();
-        self.lock_guard = Some(LockGuard {
-            lock_name: lock_name.to_string(),
+        let exit_label = self.next_label("exit.guard");
+        if temp_guard {
+            writeln!(self.body, "  call void @pb_str_tmp_enter()").unwrap();
+        }
+        if let Some(lock) = lock_name {
+            writeln!(self.body, "  call void @pb_threadsafe_enter(ptr {})", lock).unwrap();
+        }
+        self.exit_guard = Some(ExitGuard {
+            lock_name: lock_name.map(|s| s.to_string()),
+            temp_guard,
             exit_label,
             exit_slot,
             ret_ty: ret_ty.clone(),
         });
     }
 
-    /// Emit the unified exit block: release the lock, then perform the real
-    /// return.  Called once after all function logic has been emitted.
-    pub fn end_lock_guard(&mut self) {
-        let guard = match self.lock_guard.take() {
+    /// Emit the unified exit block: release the lock, restore the temporary
+    /// string arena, then perform the real return.  Called once after all
+    /// function logic has been emitted.
+    pub fn end_exit_guard(&mut self) {
+        let guard = match self.exit_guard.take() {
             Some(g) => g,
             None => return,
         };
@@ -1297,12 +1306,12 @@ impl FunctionBuilder {
         }
         // Exit block.
         writeln!(self.body, "{}:", guard.exit_label).unwrap();
-        writeln!(
-            self.body,
-            "  call void @pb_threadsafe_leave(ptr {})",
-            guard.lock_name
-        )
-        .unwrap();
+        if guard.temp_guard {
+            writeln!(self.body, "  call void @pb_str_tmp_leave()").unwrap();
+        }
+        if let Some(ref lock) = guard.lock_name {
+            writeln!(self.body, "  call void @pb_threadsafe_leave(ptr {})", lock).unwrap();
+        }
         match guard.exit_slot {
             Some(slot) => {
                 let r = self.next_reg();

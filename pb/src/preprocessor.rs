@@ -1311,9 +1311,19 @@ impl Preprocessor {
             }
             // #RESOURCE VERSIONINFO / FILEVERSION / PRODUCTVERSION / STRINGINFO / VERSION$
             if upper_full.starts_with("#RESOURCE FILEVERSION") {
-                let nums: Vec<u32> = trimmed_full[19..]
+                let nums: Vec<u32> = trimmed_full[21..]
                     .split(',')
-                    .filter_map(|x| x.trim().parse().ok())
+                    .filter_map(|x| {
+                        let t = x.trim();
+                        if let Some(name) = t.strip_prefix('%') {
+                            self.constants
+                                .get(&format!("%{}", name.trim().to_uppercase()))
+                                .copied()
+                                .map(|v| v as u32)
+                        } else {
+                            t.parse().ok()
+                        }
+                    })
                     .collect();
                 if nums.len() >= 4 {
                     self.version_info.file_version = (nums[0], nums[1], nums[2], nums[3]);
@@ -1322,9 +1332,19 @@ impl Preprocessor {
                 continue;
             }
             if upper_full.starts_with("#RESOURCE PRODUCTVERSION") {
-                let nums: Vec<u32> = trimmed_full[22..]
+                let nums: Vec<u32> = trimmed_full[24..]
                     .split(',')
-                    .filter_map(|x| x.trim().parse().ok())
+                    .filter_map(|x| {
+                        let t = x.trim();
+                        if let Some(name) = t.strip_prefix('%') {
+                            self.constants
+                                .get(&format!("%{}", name.trim().to_uppercase()))
+                                .copied()
+                                .map(|v| v as u32)
+                        } else {
+                            t.parse().ok()
+                        }
+                    })
                     .collect();
                 if nums.len() >= 4 {
                     self.version_info.product_version = (nums[0], nums[1], nums[2], nums[3]);
@@ -1333,21 +1353,21 @@ impl Preprocessor {
                 continue;
             }
             if upper_full.starts_with("#RESOURCE STRINGINFO") {
-                let _q: Vec<Option<String>> = [trimmed_full[19..].trim()]
+                let _q: Vec<Option<String>> = [trimmed_full[20..].trim()]
                     .iter()
                     .map(|s| extract_string(s))
                     .collect();
-                // Parse two quoted strings: "0409", "04B0"
+                // Parse two quoted strings: "0409", "04B0" = LANGID, CODEPAGE.
                 let mut strs: Vec<String> = Vec::new();
-                for part in trimmed_full[19..].split(',') {
+                for part in trimmed_full[20..].split(',') {
                     if let Some(v) = extract_string(part.trim()) {
                         strs.push(v);
                     }
                 }
                 if strs.len() >= 2 {
-                    self.version_info.lang_id = u16::from_str_radix(&strs[1], 16).unwrap_or(0x04B0);
+                    self.version_info.lang_id = u16::from_str_radix(&strs[0], 16).unwrap_or(0x0409);
                     self.version_info.codepage =
-                        u16::from_str_radix(&strs[0], 16).unwrap_or(0x0409);
+                        u16::from_str_radix(&strs[1], 16).unwrap_or(0x04B0);
                 }
                 i += 1;
                 continue;
