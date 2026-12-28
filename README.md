@@ -14,7 +14,7 @@
 
 PB64Basic is an open-source PowerBASIC-to-LLVM compiler for 64-bit and 32-bit Windows. It is written in Rust with zero external crate dependencies.
 
-**Current coverage:** 920 official PowerBASIC keywords available — 918 implemented by this project, 2 established in the official documentation, and **0 official keywords not implemented**. The full matrix is maintained in [`docs/statement-coverage.md`](docs/statement-coverage.md).
+**Current coverage:** 922 official PowerBASIC keywords available — 920 implemented by this project, 2 established in the official documentation, and **0 official keywords not implemented**. The full matrix is maintained in [`docs/statement-coverage.md`](docs/statement-coverage.md).
 
 Prebuilt Windows binaries are on the [Releases page](https://github.com/hanlokesu/PB64Basic/releases). New users can start with [Getting Started](#getting-started-new-users); JK-IDE integration, the PB64Basic help file, and the Android build path are documented below.
 
@@ -1324,7 +1324,7 @@ pattern (AllocConsole/WriteFile) exactly like the batch 234 examples.
 ## Known Limitations and Platform Boundaries
 
 The statement catalogue in `docs/statement-coverage.csv` is the current source of
-truth: 952 rows.  Of the 920 official PB/Win keywords, 918 are **Implemented**
+truth: 954 rows.  Of the 922 official PB/Win keywords, 920 are **Implemented**
 and 2 are **Established** (documented PB behaviour that has no separate runtime
 path); the remaining 32 rows are fork extensions.  No official PB/Win statement
 or function-class keyword listed in that catalogue is still deferred, and no row
