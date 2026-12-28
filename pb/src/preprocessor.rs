@@ -2305,6 +2305,30 @@ impl Preprocessor {
                 // rejected it.  Never expand an identifier immediately
                 // preceded by the PB constant prefix.
                 let prefixed_by_percent = start > 0 && bytes[start - 1] == b'%';
+                // `$SERVICE_DESCRIPTION` is a named string equate, not the macro
+                // SERVICE_DESCRIPTION from WinSvc.inc (which aliases to
+                // SERVICE_DESCRIPTIONA).  Expanding the macro here turned the
+                // equate reference into `$SERVICE_DESCRIPTIONA` and broke
+                // samples 014/018.  Never expand an identifier preceded by `$`.
+                let prefixed_by_dollar = start > 0 && bytes[start - 1] == b'$';
+                // A declared name followed by AS (TYPE field, LOCAL/DIM/GLOBAL
+                // variable, parameter) is not a macro reference: `NMHeader AS
+                // NMHDR` in MLG.INC was renamed to NMHEADERW by CommCtrl.inc's
+                // `MACRO NMHEADER = NMHEADERW`, while `@g.NMHeader` after a dot
+                // stayed NMHeader, so codegen reported Unknown field (sample 028).
+                let followed_by_as = {
+                    let mut j = i;
+                    while j < bytes.len() && (bytes[j] as char).is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    let mut k = j;
+                    while k < bytes.len()
+                        && ((bytes[k] as char).is_ascii_alphanumeric() || bytes[k] == b'_')
+                    {
+                        k += 1;
+                    }
+                    k > j && result[j..k].eq_ignore_ascii_case("AS")
+                };
                 // `pWindow.CreateWindow(...)` is a member call, not the
                 // WinAPI function: WinUser.inc defines
                 // `MACRO CreateWindow = CreateWindowW` and expanding it across
@@ -2340,7 +2364,12 @@ impl Preprocessor {
                         )
                     }
                 };
-                let hit = if prefixed_by_percent || declaration_name || preceded_by_dot {
+                let hit = if prefixed_by_percent
+                    || prefixed_by_dollar
+                    || declaration_name
+                    || followed_by_as
+                    || preceded_by_dot
+                {
                     None
                 } else {
                     macros.get(&key).filter(|d| {
@@ -3914,5 +3943,55 @@ mod if_condition_tests {
         // bitwise, while a float round-trip can lose the low bits.
         assert!(p.evaluate_if_condition("&H1000000000000000"));
         assert!(!p.evaluate_if_condition("&H1000000000000000 AND &H0FFFFFFFFFFFFFFF"));
+    }
+}
+
+#[cfg(test)]
+mod batch35_macro_tests {
+    use super::*;
+
+    fn alias_macro(name: &str, target: &str) -> MacroDef {
+        MacroDef {
+            name: name.to_string(),
+            params: Vec::new(),
+            body: vec![target.to_string()],
+            temps: Vec::new(),
+            kind: MacroKind::Regular,
+            return_expr: None,
+        }
+    }
+
+    /// Batch 35 (samples 014/018): `$SERVICE_DESCRIPTION` is a string equate,
+    /// not the WinSvc.inc `SERVICE_DESCRIPTION -> SERVICE_DESCRIPTIONA` macro.
+    #[test]
+    fn dollar_prefixed_name_is_not_macro_expanded() {
+        let mut macros = HashMap::new();
+        macros.insert(
+            "SERVICE_DESCRIPTION".to_string(),
+            alias_macro("SERVICE_DESCRIPTION", "SERVICE_DESCRIPTIONA"),
+        );
+        let src = "pbsInit 0, $SERVICE_NAME, $SERVICE_DESCRIPTION";
+        let (out, _) = Preprocessor::expand_single_macros_once(src, &macros);
+        assert_eq!(out, src);
+        // A bare macro reference still expands.
+        let (out2, changed) =
+            Preprocessor::expand_single_macros_once("x = SERVICE_DESCRIPTION", &macros);
+        assert!(changed);
+        assert_eq!(out2, "x = SERVICE_DESCRIPTIONA");
+    }
+
+    /// Batch 35 (sample 028): a field/variable name followed by AS is a
+    /// declaration name, so CommCtrl's `NMHEADER -> NMHEADERW` alias must not
+    /// rename `NMHeader AS NMHDR` while `@p.NMHeader` stays untouched.
+    #[test]
+    fn declared_name_before_as_is_not_macro_expanded() {
+        let mut macros = HashMap::new();
+        macros.insert("NMHEADER".to_string(), alias_macro("NMHEADER", "NMHEADERW"));
+        let src = "NMHeader AS NMHDR\n@p.NMHeader.idFrom";
+        let (out, _) = Preprocessor::expand_single_macros_once(src, &macros);
+        assert_eq!(out, src);
+        let (bare, changed) = Preprocessor::expand_single_macros_once("x = NMHeader", &macros);
+        assert!(changed);
+        assert_eq!(bare, "x = NMHEADERW");
     }
 }

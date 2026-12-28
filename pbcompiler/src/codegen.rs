@@ -11406,6 +11406,7 @@ impl Compiler {
                 is_optional: false,
                 is_array: false,
                 is_any: false,
+                is_wstringz: false,
             });
             effective_params.push(Param {
                 name: "uMsg".to_string(),
@@ -11415,6 +11416,7 @@ impl Compiler {
                 is_optional: false,
                 is_array: false,
                 is_any: false,
+                is_wstringz: false,
             });
             effective_params.push(Param {
                 name: "wParam".to_string(),
@@ -11424,6 +11426,7 @@ impl Compiler {
                 is_optional: false,
                 is_array: false,
                 is_any: false,
+                is_wstringz: false,
             });
             effective_params.push(Param {
                 name: "lParam".to_string(),
@@ -11433,6 +11436,7 @@ impl Compiler {
                 is_optional: false,
                 is_array: false,
                 is_any: false,
+                is_wstringz: false,
             });
         }
         // Window/dialog procedures are called by USER32 with the Win64 ABI:
@@ -13326,7 +13330,8 @@ impl Compiler {
         self.current_fn_retval_ptr = Some(retval_ptr);
 
         // Bind parameters
-        self.bind_params(&mut fb, &info.params);
+        let wstring_slot = !info.is_external && !info.is_callback;
+        self.bind_params(&mut fb, &info.params, wstring_slot);
         // A CALLBACK FUNCTION is entered directly by USER32.  Publish the four
         // callback arguments into the runtime's CB.HNDL/CB.MSG/CB.WPARAM/
         // CB.LPARAM slots before the body's SELECT CASE reads them.
@@ -13340,7 +13345,7 @@ impl Compiler {
         }
         // batch258d: CALLSTK$/CALLSTK parameter snapshot (entry block)
         if !hot_comparator && !self.no_callstk {
-            self.emit_callstk_args(&mut fb, &info.params);
+            self.emit_callstk_args(&mut fb, &info.params, wstring_slot);
         }
 
         // Set up GOSUB context (must happen before compile_body)
@@ -13479,10 +13484,11 @@ impl Compiler {
         self.symbols.clear_locals();
 
         // Bind parameters
-        self.bind_params(&mut fb, &info.params);
+        let wstring_slot = !info.is_external && !info.is_callback;
+        self.bind_params(&mut fb, &info.params, wstring_slot);
         // batch258d: CALLSTK$/CALLSTK parameter snapshot (entry block)
         if !self.no_callstk {
-            self.emit_callstk_args(&mut fb, &info.params);
+            self.emit_callstk_args(&mut fb, &info.params, wstring_slot);
         }
 
         // Set up GOSUB context
@@ -13558,7 +13564,7 @@ impl Compiler {
         }
     }
 
-    fn bind_params(&mut self, fb: &mut FunctionBuilder, params: &[ParamInfo]) {
+    fn bind_params(&mut self, fb: &mut FunctionBuilder, params: &[ParamInfo], wstring_slot: bool) {
         for p in params {
             if p.is_array {
                 // `BYREF a() AS T`: the caller passes a pb_dyn_array
@@ -13609,6 +13615,36 @@ impl Compiler {
                 // (`load ptr, ptr %TXT`) and assignments behave like every
                 // other string variable.
                 if matches!(p.pb_type, PbType::WString) {
+                    if wstring_slot {
+                        // Internal PB procedure: a BYREF WSTRING parameter is
+                        // the address of the caller's BSTR slot (char**), just
+                        // like BYREF STRING.  Writes through the parameter then
+                        // update the caller variable; the old raw-pointer ABI
+                        // only updated a private callee copy (batch35 015/020/026).
+                        let raw = Val::new(format!("%{}", p.name), IrType::Ptr);
+                        let slot_name = if p.is_optional {
+                            let slot = fb.alloca(&IrType::Ptr);
+                            fb.store(
+                                &Val::new(self.empty_string_name.clone(), IrType::Ptr),
+                                &slot,
+                            );
+                            let is_null =
+                                fb.icmp("eq", &raw, &Val::new("null".to_string(), IrType::Ptr));
+                            let chosen = fb.select(&is_null, &slot, &raw);
+                            chosen.name
+                        } else {
+                            raw.name
+                        };
+                        self.symbols.insert_local(
+                            p.name.clone(),
+                            slot_name,
+                            IrType::Ptr,
+                            p.pb_type.clone(),
+                        );
+                        continue;
+                    }
+                    // External DECLARE LIB / CALLBACK: the caller passes the
+                    // UTF-16 character pointer itself (Win32 LPWSTR convention).
                     let ptr = fb.alloca(&IrType::Ptr);
                     fb.store(&Val::new(format!("%{}", p.name), IrType::Ptr), &ptr);
                     self.symbols.insert_local(
@@ -13718,7 +13754,12 @@ impl Compiler {
     /// UDT → decimal representation of the target (address here; CHW says
     /// "offset of the target value" — addresses are the 64-bit equivalent,
     /// pending PBWin verification).
-    fn emit_callstk_args(&mut self, fb: &mut FunctionBuilder, params: &[ParamInfo]) {
+    fn emit_callstk_args(
+        &mut self,
+        fb: &mut FunctionBuilder,
+        params: &[ParamInfo],
+        wstring_slot: bool,
+    ) {
         if params.is_empty() {
             return;
         }
@@ -13742,11 +13783,18 @@ impl Compiler {
                     fb.call(&IrType::Ptr, "pb_callstk_quote", &[pv])
                 }
                 PbType::WString => {
-                    // WSTRING / bare WSTRINGZ parameters carry the UTF-16
-                    // character pointer directly (literal, fixed buffer, or
-                    // BSTR data), so quote the parameter itself rather than
-                    // dereferencing its slot.
-                    fb.call(&IrType::Ptr, "pb_callstk_quote", &[pv])
+                    if wstring_slot && !p.is_byval {
+                        // Internal BYREF WSTRING parameter holds the address of
+                        // the caller's BSTR slot; quote the BSTR pointer stored
+                        // in that slot.
+                        let empty = Val::new(self.empty_string_name.clone(), IrType::Ptr);
+                        let sp = self.null_safe_load(fb, &IrType::Ptr, &pv, &empty);
+                        fb.call(&IrType::Ptr, "pb_callstk_quote", &[sp])
+                    } else {
+                        // BYVAL/internal or external WSTRING / bare WSTRINGZ
+                        // parameters carry the UTF-16 character pointer directly.
+                        fb.call(&IrType::Ptr, "pb_callstk_quote", &[pv])
+                    }
                 }
                 PbType::String => {
                     // string content: byval → pv is the BSTR ptr; byref → load it
@@ -17384,7 +17432,17 @@ impl Compiler {
                 // `BYREF x AS WSTRINGZ` (LPCWSTR in the IDL) must pass that
                 // pointer value, not the address of the slot holding it.
                 let wide_str = matches!(p.pb_type, PbType::WString | PbType::FixedWString(_, _));
-                let is_ptr = (!p.is_byval || p.is_any) && !wide_str;
+                // `BYREF x AS WSTRING` in an INTERFACE METHOD is an out BSTR*
+                // (OAIdl.inc IErrorInfo.GetDescription: `__out BSTR *`), so the
+                // callee must receive the address of the WSTRING slot to store
+                // the returned BSTR pointer.  Headers also spell LPOLESTR
+                // in-parameters as `BYREF x AS WSTRINGZ`; those carry the
+                // character pointer value itself, as do BYVAL WSTRING BSTRs.
+                let is_ptr = if wide_str {
+                    matches!(p.pb_type, PbType::WString) && !p.is_wstringz && !p.is_byval
+                } else {
+                    !p.is_byval || p.is_any
+                };
                 v.push(is_ptr);
                 tv.push((is_ptr, p.pb_type.clone()));
             }
@@ -17482,8 +17540,29 @@ impl Compiler {
                 let pty = &specs[idx].1;
                 let target_ir = Self::ir_type_for(pty);
                 let src_pb = self.expr_pb_type(a);
+                // 32-bit PBWin headers (ObjIdl.inc IStream::Read/Write pv,
+                // etc.) spell pointer parameters as BYVAL DWORD.  On x64,
+                // truncating a STRPTR/VARPTR/pointer-local expression to i32
+                // makes the callee dereference a bogus low address (batch35
+                // 026 crashed in IStream::Read).  Windows x64 passes every
+                // integer argument in a 64-bit register/stack slot, so keep
+                // the full pointer as i64 for those DWORD/LONG parameters;
+                // a true 32-bit value still reads only the low dword.
+                let arg_is_pointer_source =
+                    Self::expr_is_pointer_source(a, &self.current_pointer_locals);
                 let raw = self.compile_expr(fb, a)?;
-                if target_ir == IrType::Ptr {
+                if !self.module.is_32bit()
+                    && arg_is_pointer_source
+                    && matches!(pty, PbType::Dword | PbType::Long)
+                {
+                    if raw.ty == IrType::Ptr {
+                        fb.ptrtoint64(&raw)
+                    } else if raw.ty == IrType::I64 {
+                        raw
+                    } else {
+                        self.to_i64(fb, &raw)
+                    }
+                } else if target_ir == IrType::Ptr {
                     if raw.ty == IrType::Ptr {
                         raw
                     } else {
@@ -18587,11 +18666,76 @@ impl Compiler {
                         }
                     }
                     Statement::Block(b) => collect_types(b, map),
+                    Statement::If(s) => {
+                        collect_types(&s.then_body, map);
+                        for c in &s.elseif_clauses {
+                            collect_types(&c.body, map);
+                        }
+                        collect_types(&s.else_body, map);
+                    }
+                    Statement::For(s) => collect_types(&s.body, map),
+                    Statement::ForEach(s) => collect_types(&s.body, map),
+                    Statement::DoLoop(s) => collect_types(&s.body, map),
+                    Statement::WhileWend(s) => collect_types(&s.body, map),
+                    Statement::SelectCase(s) => {
+                        collect_types(&s.pre_body, map);
+                        for c in &s.cases {
+                            collect_types(&c.body, map);
+                        }
+                        collect_types(&s.else_body, map);
+                    }
+                    Statement::Try(s) => {
+                        collect_types(&s.body, map);
+                        collect_types(&s.catch, map);
+                        collect_types(&s.finally, map);
+                    }
                     _ => {}
                 }
             }
         }
         collect_types(body, &mut elem_types);
+
+        // STATIC arrays own module-backed storage and are registered when their
+        // DIM statement is compiled (declare_static_dynamic_array / the fixed
+        // STATIC path).  Pre-allocating a stack local for a REDIM nested in an
+        // IF would make the later STATIC declaration see an existing array and
+        // skip the module descriptor, losing persistence (batch426).
+        fn collect_static_arrays(stmts: &[Statement], set: &mut HashSet<String>) {
+            for st in stmts {
+                match st {
+                    Statement::Dim(d) if d.scope == DimScope::Static && d.is_array => {
+                        set.insert(normalize_name(&d.name));
+                    }
+                    Statement::Block(b) => collect_static_arrays(b, set),
+                    Statement::If(s) => {
+                        collect_static_arrays(&s.then_body, set);
+                        for c in &s.elseif_clauses {
+                            collect_static_arrays(&c.body, set);
+                        }
+                        collect_static_arrays(&s.else_body, set);
+                    }
+                    Statement::For(s) => collect_static_arrays(&s.body, set),
+                    Statement::ForEach(s) => collect_static_arrays(&s.body, set),
+                    Statement::DoLoop(s) => collect_static_arrays(&s.body, set),
+                    Statement::WhileWend(s) => collect_static_arrays(&s.body, set),
+                    Statement::SelectCase(s) => {
+                        collect_static_arrays(&s.pre_body, set);
+                        for c in &s.cases {
+                            collect_static_arrays(&c.body, set);
+                        }
+                        collect_static_arrays(&s.else_body, set);
+                    }
+                    Statement::Try(s) => {
+                        collect_static_arrays(&s.body, set);
+                        collect_static_arrays(&s.catch, set);
+                        collect_static_arrays(&s.finally, set);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut static_arrays: HashSet<String> = HashSet::new();
+        collect_static_arrays(body, &mut static_arrays);
 
         // Pass 2: max element count per array across all REDIM statements.
         let mut max_total: HashMap<String, (PbType, usize)> = HashMap::new();
@@ -18636,11 +18780,37 @@ impl Compiler {
                         }
                     }
                     Statement::Block(b) => collect_dims(b, elem_types, map, compiler),
+                    Statement::If(s) => {
+                        collect_dims(&s.then_body, elem_types, map, compiler);
+                        for c in &s.elseif_clauses {
+                            collect_dims(&c.body, elem_types, map, compiler);
+                        }
+                        collect_dims(&s.else_body, elem_types, map, compiler);
+                    }
+                    Statement::For(s) => collect_dims(&s.body, elem_types, map, compiler),
+                    Statement::ForEach(s) => collect_dims(&s.body, elem_types, map, compiler),
+                    Statement::DoLoop(s) => collect_dims(&s.body, elem_types, map, compiler),
+                    Statement::WhileWend(s) => collect_dims(&s.body, elem_types, map, compiler),
+                    Statement::SelectCase(s) => {
+                        collect_dims(&s.pre_body, elem_types, map, compiler);
+                        for c in &s.cases {
+                            collect_dims(&c.body, elem_types, map, compiler);
+                        }
+                        collect_dims(&s.else_body, elem_types, map, compiler);
+                    }
+                    Statement::Try(s) => {
+                        collect_dims(&s.body, elem_types, map, compiler);
+                        collect_dims(&s.catch, elem_types, map, compiler);
+                        collect_dims(&s.finally, elem_types, map, compiler);
+                    }
                     _ => {}
                 }
             }
         }
         collect_dims(body, &elem_types, &mut max_total, self);
+        for name in &static_arrays {
+            max_total.remove(name);
+        }
 
         let mut dynamic_names: HashSet<String> = HashSet::new();
 
@@ -18697,11 +18867,37 @@ impl Compiler {
                         }
                     }
                     Statement::Block(b) => collect_dynamic_names(b, set, compiler),
+                    Statement::If(s) => {
+                        collect_dynamic_names(&s.then_body, set, compiler);
+                        for c in &s.elseif_clauses {
+                            collect_dynamic_names(&c.body, set, compiler);
+                        }
+                        collect_dynamic_names(&s.else_body, set, compiler);
+                    }
+                    Statement::For(s) => collect_dynamic_names(&s.body, set, compiler),
+                    Statement::ForEach(s) => collect_dynamic_names(&s.body, set, compiler),
+                    Statement::DoLoop(s) => collect_dynamic_names(&s.body, set, compiler),
+                    Statement::WhileWend(s) => collect_dynamic_names(&s.body, set, compiler),
+                    Statement::SelectCase(s) => {
+                        collect_dynamic_names(&s.pre_body, set, compiler);
+                        for c in &s.cases {
+                            collect_dynamic_names(&c.body, set, compiler);
+                        }
+                        collect_dynamic_names(&s.else_body, set, compiler);
+                    }
+                    Statement::Try(s) => {
+                        collect_dynamic_names(&s.body, set, compiler);
+                        collect_dynamic_names(&s.catch, set, compiler);
+                        collect_dynamic_names(&s.finally, set, compiler);
+                    }
                     _ => {}
                 }
             }
         }
         collect_dynamic_names(body, &mut dynamic_names, self);
+        for name in &static_arrays {
+            dynamic_names.remove(name);
+        }
 
         fn shape_of(
             d: &DimStatement,
@@ -18747,6 +18943,66 @@ impl Compiler {
                     }
                     Statement::Block(b) => {
                         if let Some(shape) = find_shape(b, target, elem_types, compiler) {
+                            return Some(shape);
+                        }
+                    }
+                    Statement::If(s) => {
+                        if let Some(shape) = find_shape(&s.then_body, target, elem_types, compiler)
+                        {
+                            return Some(shape);
+                        }
+                        for c in &s.elseif_clauses {
+                            if let Some(shape) = find_shape(&c.body, target, elem_types, compiler) {
+                                return Some(shape);
+                            }
+                        }
+                        if let Some(shape) = find_shape(&s.else_body, target, elem_types, compiler)
+                        {
+                            return Some(shape);
+                        }
+                    }
+                    Statement::For(s) => {
+                        if let Some(shape) = find_shape(&s.body, target, elem_types, compiler) {
+                            return Some(shape);
+                        }
+                    }
+                    Statement::ForEach(s) => {
+                        if let Some(shape) = find_shape(&s.body, target, elem_types, compiler) {
+                            return Some(shape);
+                        }
+                    }
+                    Statement::DoLoop(s) => {
+                        if let Some(shape) = find_shape(&s.body, target, elem_types, compiler) {
+                            return Some(shape);
+                        }
+                    }
+                    Statement::WhileWend(s) => {
+                        if let Some(shape) = find_shape(&s.body, target, elem_types, compiler) {
+                            return Some(shape);
+                        }
+                    }
+                    Statement::SelectCase(s) => {
+                        if let Some(shape) = find_shape(&s.pre_body, target, elem_types, compiler) {
+                            return Some(shape);
+                        }
+                        for c in &s.cases {
+                            if let Some(shape) = find_shape(&c.body, target, elem_types, compiler) {
+                                return Some(shape);
+                            }
+                        }
+                        if let Some(shape) = find_shape(&s.else_body, target, elem_types, compiler)
+                        {
+                            return Some(shape);
+                        }
+                    }
+                    Statement::Try(s) => {
+                        if let Some(shape) = find_shape(&s.body, target, elem_types, compiler) {
+                            return Some(shape);
+                        }
+                        if let Some(shape) = find_shape(&s.catch, target, elem_types, compiler) {
+                            return Some(shape);
+                        }
+                        if let Some(shape) = find_shape(&s.finally, target, elem_types, compiler) {
                             return Some(shape);
                         }
                     }
@@ -33949,6 +34205,35 @@ impl Compiler {
                 }
                 if !param.is_byval && !is_byval_override && matches!(param.pb_type, PbType::WString)
                 {
+                    // Internal PB procedures use a slot ABI for BYREF WSTRING
+                    // (char**, same as BYREF STRING) so writes/assignments
+                    // inside the callee update the caller's BSTR slot
+                    // (batch35 015/020/026).  External DECLARE LIB and
+                    // CALLBACK procedures keep the raw UTF-16 pointer ABI below.
+                    if !func_info.is_external && !func_info.is_callback {
+                        let is_wstring_lvalue =
+                            matches!(self.expr_pb_type(inner_arg), Some(PbType::WString));
+                        if is_wstring_lvalue {
+                            if let Some((ptr, _ir, pb_ty)) = self.lvalue_ptr(fb, inner_arg) {
+                                if matches!(pb_ty, PbType::WString) {
+                                    compiled.push(ptr);
+                                    continue;
+                                }
+                            }
+                        }
+                        // Literal / temporary / converted value: store the
+                        // UTF-16 pointer in a temporary slot and pass its address.
+                        let val = self.compile_expr(fb, inner_arg)?;
+                        let wide = if self.expr_is_wstring(inner_arg) {
+                            val
+                        } else {
+                            fb.call(&IrType::Ptr, "pb_ansi_to_wide", std::slice::from_ref(&val))
+                        };
+                        let tmp = fb.alloca(&IrType::Ptr);
+                        fb.store(&wide, &tmp);
+                        compiled.push(tmp);
+                        continue;
+                    }
                     // Bare WSTRINGZ parameters are represented as WSTRING
                     // (parser.rs batch294).  A wide literal/variable already
                     // carries a NUL-terminated UTF-16 pointer and can be
@@ -34040,6 +34325,45 @@ impl Compiler {
                                 compiled.push(val);
                             } else {
                                 compiled.push(Val::new(ptr_name, IrType::Ptr));
+                            }
+                        }
+                        Expr::TypeMember(_, _) | Expr::ArrayAccess(_, _) => {
+                            // batch35 036: `GetModuleFileNameEx(..., Proc.szExeFile, ...)`
+                            // through `CALL DWORD hProc USING GetModuleFileNameEx(...)`.
+                            // A fixed ASCIIZ field/element is an inline lvalue buffer;
+                            // compile_expr would materialise a short temporary BSTR and
+                            // the API would write 260 bytes into that tiny allocation
+                            // (0xC0000374 heap corruption).  Pass the storage address.
+                            let direct =
+                                self.lvalue_ptr(fb, inner_arg)
+                                    .and_then(|(ptr, _ir, pb_ty)| {
+                                        let compatible = match &param.pb_type {
+                                            PbType::FixedWString(_, _) => {
+                                                matches!(pb_ty, PbType::FixedWString(_, _))
+                                            }
+                                            _ => matches!(
+                                                pb_ty,
+                                                PbType::AsciiZ(_) | PbType::FixedString(_)
+                                            ),
+                                        };
+                                        compatible.then_some(ptr)
+                                    });
+                            if let Some(ptr) = direct {
+                                compiled.push(ptr);
+                            } else {
+                                let val = self.compile_expr(fb, inner_arg)?;
+                                let need_wide = matches!(param.pb_type, PbType::FixedWString(_, _))
+                                    && !self.expr_is_wstring(inner_arg);
+                                if need_wide {
+                                    let wide = fb.call(
+                                        &IrType::Ptr,
+                                        "pb_ansi_to_wide",
+                                        std::slice::from_ref(&val),
+                                    );
+                                    compiled.push(wide);
+                                } else {
+                                    compiled.push(val);
+                                }
                             }
                         }
                         _ => {

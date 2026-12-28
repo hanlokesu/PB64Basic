@@ -3000,7 +3000,7 @@ char* pb_acode(const char* wide, int codepage) {
     int wchars, need, got;
     char* buf;
     char* out;
-    if (!wide) wide = "";
+    if (!wide) return pb_bstr_alloc("", 0);
     if (cp < 0) cp = (int)pb_ucodepage_cur;
     /* two bytes per wide character */
     wchars = pb_str_len(wide) / 2;
@@ -16709,6 +16709,7 @@ int pb_graphic_copy_bmp(long long src_handle, int id, int dx, int dy, int mix) {
            restore never erased the previous frame. */
         if (h < 0) h = -h;
     }
+    pb_gr_map_xy(&dx, &dy);
     int ok = pb_gr_blt_source(src, 0, 0, w, h, dx, dy, mix);
     if (ok) pb_graphic_present_ctl();
     return ok ? 1 : 0;
@@ -16724,6 +16725,7 @@ int pb_graphic_copy_bmp_rect(long long src_handle, int id, int sx1, int sy1,
     int w = sx2 - sx1 + 1;
     int h = sy2 - sy1 + 1;
     if (w <= 0 || h <= 0) return 0;
+    pb_gr_map_xy(&dx, &dy);
     int ok = pb_gr_blt_source(src, sx1, sy1, w, h, dx, dy, mix);
     if (ok) pb_graphic_present_ctl();
     return ok ? 1 : 0;
@@ -17278,6 +17280,7 @@ int pb_graphic_print_tab(int col) {
 
 int pb_graphic_get_pixel(int x, int y, unsigned long* out) {
     if (!g_gr_dc || !g_gr_bmp) return 0;
+    pb_gr_map_xy(&x, &y);
     int w = 0, h = 0;
     if (!gr_bmp_dim(g_gr_bmp, &w, &h)) return 0;
     if (x < 0 || y < 0 || x >= w || y >= h) return 0;
@@ -20774,7 +20777,7 @@ void* pb_com_new(int mode, const char* progid, const char* clsid, const char* li
     if (progid && progid[0] && (!clsid || !clsid[0])) {
         if (pb_pt_eq(progid, "PowerTime")) {
             PB_POWERTIME* pt = (PB_POWERTIME*)calloc(1, sizeof(PB_POWERTIME));
-            if (pt) { pt->magic = PB_PT_MAGIC; pt->refs = 1; pt->ft = pb_pt_ft_now_local(); }
+            if (pt) { pt->magic = PB_PT_MAGIC; pt->refs = 1; pt->ft = 0; }
             return pt;
         }
         if (pb_pt_eq(progid, "PowerCollection")) {
@@ -22092,6 +22095,7 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
                                           nargs, presult, rtype, wflags);
         pb_com_hresult = handled ? pb_pt_last_hr : (long)0x80020003L; /* DISP_E_MEMBERNOTFOUND */
         if (!handled) pb_com_clear_result(rtype, presult);
+        if (!handled || pb_com_hresult < 0) pb_err = 99; /* trappable Object error */
         return pb_com_hresult;
     }
     if (d && ((PB_POWERCOLLECTION*)d)->magic == PB_PC_MAGIC) {
@@ -22102,6 +22106,7 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
         } else {
             pb_com_hresult = (rc == 2) ? (long)0x80004005L : (long)0x80020003L;
             pb_com_clear_result(rtype, presult);
+            pb_err = 99; /* trappable Object error */
         }
         return pb_com_hresult;
     }
@@ -22109,21 +22114,21 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
         int handled = pb_linklistcollection_invoke((PB_LINKLISTCOLLECTION*)d, mname, pargs,
                                                    ptypes, nargs, presult, rtype);
         pb_com_hresult = handled ? 0 : (long)0x80020003L;
-        if (!handled) pb_com_clear_result(rtype, presult);
+        if (!handled) { pb_com_clear_result(rtype, presult); pb_err = 99; }
         return pb_com_hresult;
     }
     if (d && ((PB_QUEUECOLLECTION*)d)->magic == PB_QC_MAGIC) {
         int handled = pb_queuecollection_invoke((PB_QUEUECOLLECTION*)d, mname, pargs,
                                                 ptypes, nargs, presult, rtype);
         pb_com_hresult = handled ? 0 : (long)0x80020003L;
-        if (!handled) pb_com_clear_result(rtype, presult);
+        if (!handled) { pb_com_clear_result(rtype, presult); pb_err = 99; }
         return pb_com_hresult;
     }
     if (d && ((PB_STRINGBUILDERA*)d)->magic == PB_SB_MAGIC) {
         int handled = pb_stringbuildera_invoke((PB_STRINGBUILDERA*)d, mname, pargs,
                                                ptypes, nargs, presult, rtype);
         pb_com_hresult = handled ? 0 : (long)0x80020003L;
-        if (!handled) pb_com_clear_result(rtype, presult);
+        if (!handled) { pb_com_clear_result(rtype, presult); pb_err = 99; }
         return pb_com_hresult;
     }
     if (!d) {
@@ -22154,6 +22159,7 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
         if (hr != 0) {
             pb_com_clear_result(rtype, presult);
             pb_com_hresult = hr;
+            pb_err = 99; /* trappable Object error */
             return hr;
         }
     } else {
@@ -22248,6 +22254,7 @@ long pb_com_invoke(void* disp, const char* mname, void** pargs, const int* ptype
                                (unsigned short)wflags, &dp, &vresult, NULL, &argerr);
     }
     pb_com_hresult = hr;
+    if (hr < 0) pb_err = 99; /* trappable Object error, matches PBWin automation calls */
     if (hr == 0 && presult) {
         pb_com_coerce_result(&vresult, rtype, presult);
     } else if (presult) {
@@ -27301,16 +27308,41 @@ int pb_control_set_image(void* parent, long id, const char* name,
     long st = GetWindowLongA(hwnd, -16);                 /* %GWL_STYLE */
     /* The help restricts a replacement to the format already displayed, so the
        format is read back off the control rather than discovered again. */
-    unsigned int type;
-    if (is_button) type = (st & 0x40) ? 1 : 0;           /* %BS_ICON  else %BS_BITMAP */
-    else type = ((st & 0x1F) == 0x03) ? 1 : 0;           /* %SS_ICON  else %SS_BITMAP */
+    unsigned int type = 0;
+    int no_fmt = 0;
+    if (is_button) {
+        if (st & 0x40) type = 1;                        /* %BS_ICON */
+        else if (st & 0x80) type = 0;                   /* %BS_BITMAP */
+        else no_fmt = 1;
+    } else {
+        unsigned long fmt = st & 0x1F;                  /* %SS_TYPEMASK */
+        if (fmt == 0x03) type = 1;
+        else if (fmt == 0x0E) type = 0;
+        else no_fmt = 1;
+    }
     int cx = 0, cy = 0;
     if (is_x) {
         long rc[4];
         if (GetClientRect(hwnd, rc)) { cx = (int)(rc[2] - rc[0]); cy = (int)(rc[3] - rc[1]); }
     }
     int owned = 0;
-    void* img = pb_il_load_name(name, type, cx, cy, &owned);
+    void* img = 0;
+    if (no_fmt) {
+        /* CONTROL ADD IMGBUTTON creates an empty BUTTON with only WS_TABSTOP:
+           DDT discovers the format when CONTROL SET IMGBUTTON names the first
+           image.  Reading the style back before any image was set found no
+           BS_ICON bit, treated the icon resource as a bitmap, failed to load
+           it and left the button blank (batch35 041).  Probe icon then bitmap
+           and record the discovered style bit, the same way CONTROL ADD does. */
+        img = pb_image_probe(name, &type, cx, cy);
+        if (img) {
+            unsigned long bit = is_button ? ((type == 1) ? 0x40 : 0x80)
+                                          : ((type == 1) ? 0x03 : 0x0E);
+            SetWindowLongA(hwnd, -16, (long)(st | bit));
+        }
+    } else {
+        img = pb_il_load_name(name, type, cx, cy, &owned);
+    }
     if (!img) return 0;
     void* old = (void*)SendMessageA(hwnd, is_button ? 0xF7 : 0x172,
                                     (pb_wparam_t)type, (pb_lparam_t)(intptr_t)img);

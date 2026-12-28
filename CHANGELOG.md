@@ -5,6 +5,20 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.315 (2026-12-28)
+
+**Batch 35 / batch 520**: 50 fresh `gsfsoftware/Tutorials` samples verified through compile, run and semantic layers; original BAS files unchanged. Reviewed outcomes: 20 identical, 6 environment_diff, 5 near, 2 nondeterministic, 2 pb64_extra, 2 PB/DLL string-ABI, 3 no-window, 5 DLL-only, 5 compile_failed; 0 unexplained diff.
+
+- **Compile layer**: PB64 x64 45/50 and i686 45/50; PB/Win 10 50/50. The five PB64 failures (007, 030, 034, 040, 045) are samples whose original source links 32-bit-only ZE SLL or MLG-lite libraries; no 64-bit source exists to rebuild.
+- **Preprocessor**: `$SERVICE_DESCRIPTION` is no longer expanded as a macro, and a declaration name followed by `AS` (NMHeader/NMHDR) is not macro-expanded.
+- **Parser**: accepts `BYREF INOUT` parameters, bare `PRINT #lngFile`, and tracks `Param.is_wstringz`.
+- **Codegen**: BYREF ASCIIZ/FixedString/FixedWString members use lvalue addresses; recursive REDIM prescan covers all control flow and skips STATIC arrays so their module-backed storage is not shadowed by a stack local; internal PB BYREF WSTRING slots follow PB/Win; COM typed BYVAL pointers keep i64 and COM BYREF WSTRING BSTR slots distinguish is_wstringz. An experimental external BYREF STRING char pointer change was rolled back after MLG i686 crashed.
+- **Runtime**: `ACODE$(NULL)` returns an empty BSTR; PowerTime sets ft=0; DLU-to-pixel mapping for GRAPHIC COPY bitmap/rect and GRAPHIC GET PIXEL; failed COM HRESULT sets error 99; `CONTROL SET IMGBUTTON/IMGBUTTONX` probes and records BS_ICON/BS_BITMAP when the button has no format bit, fixing four blank toolbar icons in sample 041.
+- **Harness**: short-lived windows are captured without blocking SetWindowPos/force_foreground calls while wait_idle is active; the i686 witness script records 32-bit results for architecture-bound samples.
+- **Self-check**: new `examples/batch520_test.bas` passes on x64 and i686 with `BATCH520=ok FAILURES:0`. Unit tests: pb 23/23 and pbcompiler 11/11.
+- **Gates**: fmt and clippy clean; compile-all x64 589/0 and i686 589/0; all-headless 426 compiled, 422 ran ok, 0 failed, 4 no-exe (matches the v0.2.314 baseline; both regressions from the first pass are fixed).
+- **Evidence**: batch 35 comparison video (81.0 s, 1215 frames, 1920x1080) attached to the release; i686 witness screenshots and per-sample result JSON are retained locally.
+
 ### v0.2.314 (2026-12-28)
 
 **Issue #14 fix / batch 519**: HIINT and LOINT are now builtin functions, matching PB/Win 10.

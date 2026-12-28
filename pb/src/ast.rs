@@ -399,6 +399,11 @@ pub struct Param {
     /// Declared `AS ANY`: PowerBASIC passes numeric/pointer scalars by value
     /// and strings/UDTs by address unless BYREF is explicit.
     pub is_any: bool,
+    /// Parameter declared with the WSTRINGZ keyword.  WSTRINGZ maps to
+    /// PbType::WString storage-wise, but COM headers use `BYREF x AS WSTRINGZ`
+    /// for LPOLESTR in-parameters (pass the character pointer itself), while
+    /// `BYREF x AS WSTRING` is an out BSTR* (pass the address of the BSTR slot).
+    pub is_wstringz: bool,
 }
 
 /// Calling convention for a DECLARE (CHW DECLARE statement descriptors).

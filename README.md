@@ -574,7 +574,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (954 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 519 (v0.2.314). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 520 (v0.2.315). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 520 (v0.2.315): gsfsoftware/Tutorials batch 35 - 50 fresh samples; 20 identical, 6 environment_diff, 5 near, 2 nondeterministic, 2 pb64_extra, 2 PB/DLL string-ABI, 3 no-window, 5 DLL-only, 5 compile_failed; 0 unexplained diff; compile layer PB64 x64 45/50, i686 45/50, PB/Win 10 50/50; root-cause fixes in preprocessor, parser, codegen and runtime; evidence MP4.
 > batch 519 (v0.2.314): issue #14 fix - HIINT and LOINT builtins matching PB/Win 10, plus PB/Win 10 builtin equates %SC_MONITORPOWER and %SC_SCREENSAVE; batch519_test self-check; coverage +2 rows (954 rows, 920 implemented, 922 available).
 > batch 518 (v0.2.313): batch34 follow-up fixes - CONTROL ADD scalar i32, SUB REDIM prescan and bare REDIM type inheritance, SHELL message-pump wait; 32 identical, 10 nondeterministic, 1 environment_diff, 2 semantic_equivalent_no_window, 2 dll_no_run, 1 near, 1 source_defect, 1 source_oob; 0 diff / 0 size_mismatch / 0 no_pair / 0 unexplained.
 > batch 517 (v0.2.312): gsfsoftware/Tutorials batch 34 - 50 fresh samples; 32 identical, 9 nondeterministic, 2 environment_diff, 2 semantic_equivalent_no_window, 2 dll_no_run, 1 near, 1 source_defect, 1 source_oob; 0 diff / 0 size_mismatch / 0 no_pair / 0 unexplained; evidence MP4 and details in README.
@@ -1425,6 +1426,20 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.315 (2026-12-28)
+
+**Batch 35 / batch 520**: 50 fresh `gsfsoftware/Tutorials` samples verified through compile, run and semantic layers; original BAS files unchanged. Reviewed outcomes: 20 identical, 6 environment_diff, 5 near, 2 nondeterministic, 2 pb64_extra, 2 PB/DLL string-ABI, 3 no-window, 5 DLL-only, 5 compile_failed; 0 unexplained diff.
+
+- **Compile layer**: PB64 x64 45/50 and i686 45/50; PB/Win 10 50/50. The five PB64 failures (007, 030, 034, 040, 045) are samples whose original source links 32-bit-only ZE SLL or MLG-lite libraries; no 64-bit source exists to rebuild.
+- **Preprocessor**: `$SERVICE_DESCRIPTION` is no longer expanded as a macro, and a declaration name followed by `AS` (NMHeader/NMHDR) is not macro-expanded.
+- **Parser**: accepts `BYREF INOUT` parameters, bare `PRINT #lngFile`, and tracks `Param.is_wstringz`.
+- **Codegen**: BYREF ASCIIZ/FixedString/FixedWString members use lvalue addresses; recursive REDIM prescan covers all control flow and skips STATIC arrays so their module-backed storage is not shadowed by a stack local; internal PB BYREF WSTRING slots follow PB/Win; COM typed BYVAL pointers keep i64 and COM BYREF WSTRING BSTR slots distinguish is_wstringz. An experimental external BYREF STRING char pointer change was rolled back after MLG i686 crashed.
+- **Runtime**: `ACODE$(NULL)` returns an empty BSTR; PowerTime sets ft=0; DLU-to-pixel mapping for GRAPHIC COPY bitmap/rect and GRAPHIC GET PIXEL; failed COM HRESULT sets error 99; `CONTROL SET IMGBUTTON/IMGBUTTONX` probes and records BS_ICON/BS_BITMAP when the button has no format bit, fixing four blank toolbar icons in sample 041.
+- **Harness**: short-lived windows are captured without blocking SetWindowPos/force_foreground calls while wait_idle is active; the i686 witness script records 32-bit results for architecture-bound samples.
+- **Self-check**: new `examples/batch520_test.bas` passes on x64 and i686 with `BATCH520=ok FAILURES:0`. Unit tests: pb 23/23 and pbcompiler 11/11.
+- **Gates**: fmt and clippy clean; compile-all x64 589/0 and i686 589/0; all-headless 426 compiled, 422 ran ok, 0 failed, 4 no-exe (matches the v0.2.314 baseline; both regressions from the first pass are fixed).
+- **Evidence**: batch 35 comparison video (81.0 s, 1215 frames, 1920x1080) attached to the release; i686 witness screenshots and per-sample result JSON are retained locally.
+
 ### v0.2.314 (2026-12-28)
 
 **Issue #14 fix / batch 519**: HIINT and LOINT are now builtin functions, matching PB/Win 10.

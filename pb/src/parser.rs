@@ -3025,6 +3025,7 @@ impl Parser {
                     is_optional: false,
                     is_array: false,
                     is_any: false,
+                    is_wstringz: false,
                 },
             );
         }
@@ -3131,6 +3132,7 @@ impl Parser {
                     is_optional: false,
                     is_array: false,
                     is_any: false,
+                    is_wstringz: false,
                 },
             );
         }
@@ -3524,6 +3526,17 @@ impl Parser {
                         is_byref = true;
                         self.advance(); // BYREF is default
                     }
+                    // PB/Win's COM method headers spell the in/out direction
+                    // modifier after BYREF: `BYREF INOUT Cancel AS INTEGER`
+                    // (PB_Excel.inc).  Consume it as a pass-mode modifier instead
+                    // of treating INOUT as the parameter name.
+                    Token::Identifier(s)
+                        if s.eq_ignore_ascii_case("INOUT")
+                            && self.peek_at(1) != Some(&Token::As) =>
+                    {
+                        is_byref = true;
+                        self.advance();
+                    }
                     _ => break,
                 }
             }
@@ -3595,14 +3608,19 @@ impl Parser {
                 false
             };
 
+            let mut is_wstringz = false;
             let (pb_type, is_any) = if self.peek() == &Token::As {
                 self.advance();
+                if let Token::Identifier(s) = self.peek() {
+                    is_wstringz = s.eq_ignore_ascii_case("WSTRINGZ");
+                }
                 let is_any = matches!(
                     self.peek(),
                     Token::Identifier(s) if s.eq_ignore_ascii_case("ANY")
                 );
                 (self.parse_type()?, is_any)
             } else if unnamed {
+                is_wstringz = name.eq_ignore_ascii_case("WSTRINGZ");
                 // The bare type keyword itself was consumed as the parameter
                 // name (`BYVAL BYTE PTR`): finish the pointer suffix here,
                 // because there is no `AS` clause for parse_type() to do it.
@@ -3626,6 +3644,7 @@ impl Parser {
                 is_optional,
                 is_array,
                 is_any,
+                is_wstringz,
             });
 
             if self.peek() == &Token::Comma {
@@ -19446,7 +19465,11 @@ impl Parser {
         if self.peek() == &Token::Hash {
             self.advance();
             let file_num = self.parse_expression()?;
-            self.expect(&Token::Comma)?;
+            // PBWin accepts a bare `PRINT #f` as a newline-only write (no
+            // comma or items); PB_MLG_Utilities.inc line 115 uses that form.
+            if !self.at_eol_or_eof() {
+                self.expect(&Token::Comma)?;
+            }
             let (args, separators, trailing) = self.parse_print_file_args()?;
             self.consume_to_eol();
             return Ok(Statement::PrintFile(PrintFileStmt {
@@ -23251,6 +23274,50 @@ mod tests {
             .expect("DECLARE not parsed");
         assert_eq!(ds.alias.as_deref(), Some("RealName"));
         assert_eq!(ds.raw_name.as_deref(), Some("Foo"));
+    }
+
+    /// Batch 35 (samples 024/048): PB_Excel.inc spells COM method parameters
+    /// `BYREF INOUT Cancel AS INTEGER`; INOUT is a pass-mode modifier, not the
+    /// parameter name.
+    #[test]
+    fn declare_accepts_byref_inout_modifier() {
+        let src = "DECLARE FUNCTION Foo LIB \"x.dll\" (BYREF INOUT Cancel AS INTEGER) AS LONG\n";
+        let mut lexer = Lexer::new(src, None);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse().unwrap();
+        let ds = program
+            .items
+            .iter()
+            .find_map(|i| match i {
+                TopLevel::DeclareStmt(d) => Some(d),
+                _ => None,
+            })
+            .expect("DECLARE with BYREF INOUT not parsed");
+        assert_eq!(ds.params.len(), 1);
+        assert_eq!(ds.params[0].name, "CANCEL");
+        assert!(ds.params[0].is_byref);
+    }
+
+    /// Batch 35 (sample 045): `PRINT #lngFile` with no comma or item writes a
+    /// bare newline (PB_MLG_Utilities.inc line 115).
+    #[test]
+    fn print_file_without_arguments_parses() {
+        let src = "FUNCTION PBMAIN() AS LONG\n    PRINT #1\nEND FUNCTION\n";
+        let mut lexer = Lexer::new(src, None);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse().expect("PRINT #1 should parse");
+        let has_print_file = program.items.iter().any(|i| match i {
+            TopLevel::FunctionDecl(fd) => fd.body.iter().any(|stmt| {
+                matches!(
+                    stmt,
+                    Statement::PrintFile(pf) if pf.args.is_empty() && pf.trailing.is_none()
+                )
+            }),
+            _ => false,
+        });
+        assert!(has_print_file);
     }
 
     /// `BYREF pv AS ANY` must record the explicit BYREF.  AS ANY normally
