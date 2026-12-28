@@ -13488,6 +13488,13 @@ impl Compiler {
         // Set up GOSUB context
         self.setup_gosub_context(&mut fb, &sd.body);
 
+        // Allocate REDIM'd arrays at their max size before compiling the body.
+        // SUBs are compiled through this path, not compile_function; without
+        // the prescan a re-REDIM'd array kept only its first (often 1-element)
+        // allocation and the second REDIM silently wrote out of bounds
+        // (batch34 041 RMChart: aData/aColor overflowed into neighbours).
+        self.prescan_redim_arrays(&mut fb, &sd.body)?;
+
         // CHW per-procedure DATA scope: activate this SUB's local list.
         fb.call_void(
             "pb_data_activate",
@@ -18598,10 +18605,15 @@ impl Compiler {
                 match st {
                     Statement::Redim(d) if !d.bounds.is_empty() => {
                         let n = normalize_name(&d.name);
-                        let pb_type = if matches!(d.pb_type, PbType::Variant) {
-                            elem_types.get(&n).cloned().unwrap_or(PbType::Long)
+                        // A bare REDIM (no AS clause) must NOT clobber the
+                        // element type already known for this array: keep the
+                        // explicit type from an earlier REDIM/DIM.  Taking
+                        // Long for the Variant form turned `REDIM a(0) AS
+                        // DOUBLE : REDIM a(3)` into a [4 x i32] buffer.
+                        let explicit = if matches!(d.pb_type, PbType::Variant) {
+                            None
                         } else {
-                            d.pb_type.clone()
+                            Some(d.pb_type.clone())
                         };
                         let mut total = 1usize;
                         for b in &d.bounds {
@@ -18609,10 +18621,18 @@ impl Compiler {
                             let up = compiler.eval_const_expr(&b.upper).unwrap_or(0);
                             total *= (up - lo + 1) as usize;
                         }
-                        let pt = pb_type.clone();
-                        let e = map.entry(n).or_insert_with(|| (pt.clone(), 0));
+                        let e = map.entry(n.clone()).or_insert_with(|| {
+                            let pt = explicit
+                                .clone()
+                                .or_else(|| elem_types.get(&n).cloned())
+                                .unwrap_or(PbType::Long);
+                            (pt, 0)
+                        });
+                        if let Some(pt) = explicit {
+                            e.0 = pt;
+                        }
                         if total > e.1 {
-                            *e = (pt, total);
+                            e.1 = total;
                         }
                     }
                     Statement::Block(b) => collect_dims(b, elem_types, map, compiler),
@@ -24748,13 +24768,18 @@ impl Compiler {
                     if hwnd.ty != IrType::Ptr {
                         hwnd = fb.inttoptr(&hwnd);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                     let text_is_wide = self.expr_is_wstring(&call.args[2]);
                     let text = self.compile_expr(fb, &call.args[2])?;
-                    let x = self.compile_expr(fb, &call.args[3])?;
-                    let y = self.compile_expr(fb, &call.args[4])?;
-                    let w = self.compile_expr(fb, &call.args[5])?;
-                    let h = self.compile_expr(fb, &call.args[6])?;
+                    let x_v = self.compile_expr(fb, &call.args[3])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[4])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[5])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[6])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let target = if call.args.len() == 8 {
                         // legacy IR: args[7] was the TO target, no style/callback
                         Some(call.args[7].clone())
@@ -24769,8 +24794,11 @@ impl Compiler {
                         };
                         fb.call(&IrType::Ptr, fname, &[hwnd, id, text, x, y, w, h])
                     } else {
-                        let style = self.compile_expr(fb, &call.args[7])?;
-                        let exstyle = self.compile_expr(fb, &call.args[8])?;
+                        let style_v = self.compile_expr(fb, &call.args[7])?;
+                        let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
+                        let exstyle_v = self.compile_expr(fb, &call.args[8])?;
+                        let exstyle =
+                            self.convert_value(fb, &exstyle_v, &IrType::I32, &PbType::Long);
                         let cb = self.compile_control_callback(fb, &call.args[9])?;
                         let fname = if text_is_wide {
                             "pb_control_add_button_ex_w"
@@ -24812,12 +24840,17 @@ impl Compiler {
                     if hwnd.ty != IrType::Ptr {
                         hwnd = fb.inttoptr(&hwnd);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                     let text = self.compile_expr(fb, &call.args[2])?;
-                    let x = self.compile_expr(fb, &call.args[3])?;
-                    let y = self.compile_expr(fb, &call.args[4])?;
-                    let w = self.compile_expr(fb, &call.args[5])?;
-                    let h = self.compile_expr(fb, &call.args[6])?;
+                    let x_v = self.compile_expr(fb, &call.args[3])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[4])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[5])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[6])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     // batch 249: full official syntax (mirrors BUTTON)
                     let target = if call.args.len() == 8 {
                         Some(call.args[7].clone())
@@ -24831,8 +24864,11 @@ impl Compiler {
                             &[hwnd, id, text, x, y, w, h],
                         )
                     } else {
-                        let style = self.compile_expr(fb, &call.args[7])?;
-                        let exstyle = self.compile_expr(fb, &call.args[8])?;
+                        let style_v = self.compile_expr(fb, &call.args[7])?;
+                        let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
+                        let exstyle_v = self.compile_expr(fb, &call.args[8])?;
+                        let exstyle =
+                            self.convert_value(fb, &exstyle_v, &IrType::I32, &PbType::Long);
                         let cb = self.compile_control_callback(fb, &call.args[9])?;
                         fb.call(
                             &IrType::Ptr,
@@ -24866,7 +24902,8 @@ impl Compiler {
                 if hwnd.ty != IrType::Ptr {
                     hwnd = fb.inttoptr(&hwnd);
                 }
-                let id = self.compile_expr(fb, &call.args[1])?;
+                let id_v = self.compile_expr(fb, &call.args[1])?;
+                let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                 let items_is_wide = match call.args.get(2) {
                     Some(Expr::FunctionCall(arr_name, args)) if args.is_empty() => self
                         .array_elem_pb_type(arr_name)
@@ -24893,12 +24930,18 @@ impl Compiler {
                         let v = self.compile_expr(fb, &call.args[2])?;
                         (v, 0)
                     };
-                let x = self.compile_expr(fb, &call.args[3])?;
-                let y = self.compile_expr(fb, &call.args[4])?;
-                let w = self.compile_expr(fb, &call.args[5])?;
-                let h = self.compile_expr(fb, &call.args[6])?;
-                let style = self.compile_expr(fb, &call.args[7])?;
-                let exstyle = self.compile_expr(fb, &call.args[8])?;
+                let x_v = self.compile_expr(fb, &call.args[3])?;
+                let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                let y_v = self.compile_expr(fb, &call.args[4])?;
+                let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                let w_v = self.compile_expr(fb, &call.args[5])?;
+                let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                let h_v = self.compile_expr(fb, &call.args[6])?;
+                let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
+                let style_v = self.compile_expr(fb, &call.args[7])?;
+                let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
+                let exstyle_v = self.compile_expr(fb, &call.args[8])?;
+                let exstyle = self.convert_value(fb, &exstyle_v, &IrType::I32, &PbType::Long);
                 let cb = self.compile_control_callback(fb, &call.args[9])?;
                 let add_fn = if items_is_wide {
                     "pb_control_add_combobox_ex_w"
@@ -26932,11 +26975,16 @@ impl Compiler {
 
                 if call.args.len() >= 7 {
                     let parent = self.compile_expr(fb, &call.args[0])?;
-                    let id = self.compile_expr(fb, &call.args[1])?;
-                    let x = self.compile_expr(fb, &call.args[2])?;
-                    let y = self.compile_expr(fb, &call.args[3])?;
-                    let w = self.compile_expr(fb, &call.args[4])?;
-                    let h = self.compile_expr(fb, &call.args[5])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
+                    let x_v = self.compile_expr(fb, &call.args[2])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[3])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[4])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[5])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let hc = fb.call(
                         &IrType::Ptr,
                         "pb_control_add_hscrollbar",
@@ -26963,16 +27011,21 @@ impl Compiler {
 
                 if call.args.len() >= 7 {
                     let parent = self.compile_expr(fb, &call.args[0])?;
-                    let id = self.compile_expr(fb, &call.args[1])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                     // batch 253: official CONTROL ADD SCROLLBAR (CHW
                     // control_add_scrollbar.htm) has a text$ slot right after
                     // id&: parent,id,text,x,y,w,h,style,exstyle,cb,target (11).
                     // The 7/10-arg legacy forms carry no text (x starts at 2).
                     let has_text = call.args.len() >= 11;
-                    let x = self.compile_expr(fb, &call.args[if has_text { 3 } else { 2 }])?;
-                    let y = self.compile_expr(fb, &call.args[if has_text { 4 } else { 3 }])?;
-                    let w = self.compile_expr(fb, &call.args[if has_text { 5 } else { 4 }])?;
-                    let h = self.compile_expr(fb, &call.args[if has_text { 6 } else { 5 }])?;
+                    let x_v = self.compile_expr(fb, &call.args[if has_text { 3 } else { 2 }])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[if has_text { 4 } else { 3 }])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[if has_text { 5 } else { 4 }])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[if has_text { 6 } else { 5 }])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let target = if call.args.len() == 7 {
                         Some(call.args[6].clone())
                     } else if has_text {
@@ -26988,8 +27041,11 @@ impl Compiler {
                         )
                     } else if has_text {
                         let text = self.compile_str_payload(fb, &call.args[2])?;
-                        let style = self.compile_expr(fb, &call.args[7])?;
-                        let exstyle = self.compile_expr(fb, &call.args[8])?;
+                        let style_v = self.compile_expr(fb, &call.args[7])?;
+                        let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
+                        let exstyle_v = self.compile_expr(fb, &call.args[8])?;
+                        let exstyle =
+                            self.convert_value(fb, &exstyle_v, &IrType::I32, &PbType::Long);
                         let cb = self.compile_control_callback(fb, &call.args[9])?;
                         fb.call(
                             &IrType::Ptr,
@@ -26999,8 +27055,11 @@ impl Compiler {
                     } else {
                         // legacy 10-arg (no text slot): pass NULL window text
                         let text = fb.inttoptr(&fb.const_i64(0));
-                        let style = self.compile_expr(fb, &call.args[6])?;
-                        let exstyle = self.compile_expr(fb, &call.args[7])?;
+                        let style_v = self.compile_expr(fb, &call.args[6])?;
+                        let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
+                        let exstyle_v = self.compile_expr(fb, &call.args[7])?;
+                        let exstyle =
+                            self.convert_value(fb, &exstyle_v, &IrType::I32, &PbType::Long);
                         let cb = self.compile_control_callback(fb, &call.args[8])?;
                         fb.call(
                             &IrType::Ptr,
@@ -27031,13 +27090,18 @@ impl Compiler {
 
                 if call.args.len() >= 8 {
                     let parent = self.compile_expr(fb, &call.args[0])?;
-                    let id = self.compile_expr(fb, &call.args[1])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                     let text_is_wide = self.expr_is_wstring(&call.args[2]);
                     let text = self.compile_expr(fb, &call.args[2])?;
-                    let x = self.compile_expr(fb, &call.args[3])?;
-                    let y = self.compile_expr(fb, &call.args[4])?;
-                    let w = self.compile_expr(fb, &call.args[5])?;
-                    let h = self.compile_expr(fb, &call.args[6])?;
+                    let x_v = self.compile_expr(fb, &call.args[3])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[4])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[5])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[6])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     // batch 249: full official syntax (mirrors BUTTON)
                     let target = if call.args.len() == 8 {
                         Some(call.args[7].clone())
@@ -27052,8 +27116,11 @@ impl Compiler {
                         };
                         fb.call(&IrType::Ptr, fname, &[parent, id, text, x, y, w, h])
                     } else {
-                        let style = self.compile_expr(fb, &call.args[7])?;
-                        let exstyle = self.compile_expr(fb, &call.args[8])?;
+                        let style_v = self.compile_expr(fb, &call.args[7])?;
+                        let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
+                        let exstyle_v = self.compile_expr(fb, &call.args[8])?;
+                        let exstyle =
+                            self.convert_value(fb, &exstyle_v, &IrType::I32, &PbType::Long);
                         let cb = self.compile_control_callback(fb, &call.args[9])?;
                         let fname = if text_is_wide {
                             "pb_control_add_label_ex_w"
@@ -27090,12 +27157,17 @@ impl Compiler {
 
                 if call.args.len() >= 8 {
                     let parent = self.compile_expr(fb, &call.args[0])?;
-                    let id = self.compile_expr(fb, &call.args[1])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                     let text = self.compile_expr(fb, &call.args[2])?;
-                    let x = self.compile_expr(fb, &call.args[3])?;
-                    let y = self.compile_expr(fb, &call.args[4])?;
-                    let w = self.compile_expr(fb, &call.args[5])?;
-                    let h = self.compile_expr(fb, &call.args[6])?;
+                    let x_v = self.compile_expr(fb, &call.args[3])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[4])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[5])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[6])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let hc = fb.call(
                         &IrType::Ptr,
                         "pb_control_add_progressbar",
@@ -27125,11 +27197,16 @@ impl Compiler {
                     if parent.ty != IrType::Ptr {
                         parent = fb.inttoptr(&parent);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
-                    let x = self.compile_expr(fb, &call.args[2])?;
-                    let y = self.compile_expr(fb, &call.args[3])?;
-                    let w = self.compile_expr(fb, &call.args[4])?;
-                    let h = self.compile_expr(fb, &call.args[5])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
+                    let x_v = self.compile_expr(fb, &call.args[2])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[3])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[4])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[5])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let hc = fb.call(
                         &IrType::Ptr,
                         "pb_control_add_monthcal",
@@ -27159,11 +27236,16 @@ impl Compiler {
                     if parent.ty != IrType::Ptr {
                         parent = fb.inttoptr(&parent);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
-                    let x = self.compile_expr(fb, &call.args[2])?;
-                    let y = self.compile_expr(fb, &call.args[3])?;
-                    let w = self.compile_expr(fb, &call.args[4])?;
-                    let h = self.compile_expr(fb, &call.args[5])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
+                    let x_v = self.compile_expr(fb, &call.args[2])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[3])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[4])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[5])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let hc = fb.call(
                         &IrType::Ptr,
                         "pb_control_add_animate",
@@ -27193,11 +27275,16 @@ impl Compiler {
                     if parent.ty != IrType::Ptr {
                         parent = fb.inttoptr(&parent);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
-                    let x = self.compile_expr(fb, &call.args[2])?;
-                    let y = self.compile_expr(fb, &call.args[3])?;
-                    let w = self.compile_expr(fb, &call.args[4])?;
-                    let h = self.compile_expr(fb, &call.args[5])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
+                    let x_v = self.compile_expr(fb, &call.args[2])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[3])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[4])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[5])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let hc = fb.call(
                         &IrType::Ptr,
                         "pb_control_add_richedit",
@@ -27227,11 +27314,16 @@ impl Compiler {
                     if parent.ty != IrType::Ptr {
                         parent = fb.inttoptr(&parent);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
-                    let x = self.compile_expr(fb, &call.args[2])?;
-                    let y = self.compile_expr(fb, &call.args[3])?;
-                    let w = self.compile_expr(fb, &call.args[4])?;
-                    let h = self.compile_expr(fb, &call.args[5])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
+                    let x_v = self.compile_expr(fb, &call.args[2])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[3])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[4])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[5])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let hc = fb.call(
                         &IrType::Ptr,
                         "pb_control_add_trackbar",
@@ -27261,11 +27353,16 @@ impl Compiler {
                     if parent.ty != IrType::Ptr {
                         parent = fb.inttoptr(&parent);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
-                    let x = self.compile_expr(fb, &call.args[2])?;
-                    let y = self.compile_expr(fb, &call.args[3])?;
-                    let w = self.compile_expr(fb, &call.args[4])?;
-                    let h = self.compile_expr(fb, &call.args[5])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
+                    let x_v = self.compile_expr(fb, &call.args[2])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[3])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[4])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[5])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let hc = fb.call(
                         &IrType::Ptr,
                         "pb_control_add_updown",
@@ -27295,11 +27392,16 @@ impl Compiler {
                     if parent.ty != IrType::Ptr {
                         parent = fb.inttoptr(&parent);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
-                    let x = self.compile_expr(fb, &call.args[2])?;
-                    let y = self.compile_expr(fb, &call.args[3])?;
-                    let w = self.compile_expr(fb, &call.args[4])?;
-                    let h = self.compile_expr(fb, &call.args[5])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
+                    let x_v = self.compile_expr(fb, &call.args[2])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[3])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[4])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[5])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let hc = fb.call(
                         &IrType::Ptr,
                         "pb_control_add_hotkey",
@@ -27329,11 +27431,16 @@ impl Compiler {
                     if parent.ty != IrType::Ptr {
                         parent = fb.inttoptr(&parent);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
-                    let x = self.compile_expr(fb, &call.args[2])?;
-                    let y = self.compile_expr(fb, &call.args[3])?;
-                    let w = self.compile_expr(fb, &call.args[4])?;
-                    let h = self.compile_expr(fb, &call.args[5])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
+                    let x_v = self.compile_expr(fb, &call.args[2])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[3])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[4])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[5])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let hc = fb.call(
                         &IrType::Ptr,
                         "pb_control_add_ipaddress",
@@ -27363,16 +27470,21 @@ impl Compiler {
                     if parent.ty != IrType::Ptr {
                         parent = fb.inttoptr(&parent);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                     // batch 253: official CONTROL ADD TAB (CHW
                     // CONTROL_ADD_TAB_statement.htm) has a text$ slot right
                     // after id&: parent,id,text,x,y,w,h,style,exstyle,cb,target (11).
                     // The 7/10-arg legacy forms carry no text (x starts at 2).
                     let has_text = call.args.len() >= 11;
-                    let x = self.compile_expr(fb, &call.args[if has_text { 3 } else { 2 }])?;
-                    let y = self.compile_expr(fb, &call.args[if has_text { 4 } else { 3 }])?;
-                    let w = self.compile_expr(fb, &call.args[if has_text { 5 } else { 4 }])?;
-                    let h = self.compile_expr(fb, &call.args[if has_text { 6 } else { 5 }])?;
+                    let x_v = self.compile_expr(fb, &call.args[if has_text { 3 } else { 2 }])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[if has_text { 4 } else { 3 }])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[if has_text { 5 } else { 4 }])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[if has_text { 6 } else { 5 }])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let target = if call.args.len() == 7 {
                         Some(call.args[6].clone())
                     } else if has_text {
@@ -27388,8 +27500,11 @@ impl Compiler {
                         )
                     } else if has_text {
                         let text = self.compile_str_payload(fb, &call.args[2])?;
-                        let style = self.compile_expr(fb, &call.args[7])?;
-                        let exstyle = self.compile_expr(fb, &call.args[8])?;
+                        let style_v = self.compile_expr(fb, &call.args[7])?;
+                        let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
+                        let exstyle_v = self.compile_expr(fb, &call.args[8])?;
+                        let exstyle =
+                            self.convert_value(fb, &exstyle_v, &IrType::I32, &PbType::Long);
                         let cb = self.compile_control_callback(fb, &call.args[9])?;
                         fb.call(
                             &IrType::Ptr,
@@ -27399,8 +27514,11 @@ impl Compiler {
                     } else {
                         // legacy 10-arg (no text slot): pass NULL window text
                         let text = fb.inttoptr(&fb.const_i64(0));
-                        let style = self.compile_expr(fb, &call.args[6])?;
-                        let exstyle = self.compile_expr(fb, &call.args[7])?;
+                        let style_v = self.compile_expr(fb, &call.args[6])?;
+                        let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
+                        let exstyle_v = self.compile_expr(fb, &call.args[7])?;
+                        let exstyle =
+                            self.convert_value(fb, &exstyle_v, &IrType::I32, &PbType::Long);
                         let cb = self.compile_control_callback(fb, &call.args[8])?;
                         fb.call(
                             &IrType::Ptr,
@@ -27434,13 +27552,18 @@ impl Compiler {
                     if parent.ty != IrType::Ptr {
                         parent = fb.inttoptr(&parent);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
-                    let x = self.compile_expr(fb, &call.args[2])?;
-                    let y = self.compile_expr(fb, &call.args[3])?;
-                    let w = self.compile_expr(fb, &call.args[4])?;
-                    let h = self.compile_expr(fb, &call.args[5])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
+                    let x_v = self.compile_expr(fb, &call.args[2])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[3])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[4])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[5])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     // args: hwnd,id,x,y,w,h[,style[,exstyle]],target
-                    let (mut style, exstyle, target_idx) = if call.args.len() >= 9 {
+                    let (style_raw, exstyle_raw, target_idx) = if call.args.len() >= 9 {
                         (
                             self.compile_expr(fb, &call.args[6])?,
                             self.compile_expr(fb, &call.args[7])?,
@@ -27451,6 +27574,10 @@ impl Compiler {
                     } else {
                         (fb.const_i32(0), fb.const_i32(0), 6)
                     };
+                    // style&/exstyle& are numeric expressions (may be x86_fp80 or
+                    // i64); the runtime prototype takes i32.
+                    let mut style = self.convert_value(fb, &style_raw, &IrType::I32, &PbType::Long);
+                    let exstyle = self.convert_value(fb, &exstyle_raw, &IrType::I32, &PbType::Long);
                     /* %LVS_ICON is zero, so an explicit style of
                     %WS_VISIBLE Or %LVS_ICON is indistinguishable from a
                     style with no LVS type bits.  PBWin keeps icon mode in
@@ -27480,7 +27607,8 @@ impl Compiler {
                     if parent.ty != IrType::Ptr {
                         parent = fb.inttoptr(&parent);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                     /* Layout: [hDlg, id, text, x, y, w, h, target, style, exstyle].
                     The pre-text 9-operand layout is still accepted for any
                     hand-built AST. */
@@ -27492,10 +27620,14 @@ impl Compiler {
                             2usize,
                         )
                     };
-                    let x = self.compile_expr(fb, &call.args[base])?;
-                    let y = self.compile_expr(fb, &call.args[base + 1])?;
-                    let w = self.compile_expr(fb, &call.args[base + 2])?;
-                    let h = self.compile_expr(fb, &call.args[base + 3])?;
+                    let x_v = self.compile_expr(fb, &call.args[base])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[base + 1])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[base + 2])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[base + 3])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     // Optional style&/exstyle& occupy the two slots after the
                     // target. 0 means "omitted", which selects the documented
                     // default in the runtime.
@@ -30103,12 +30235,17 @@ impl Compiler {
                     if parent.ty != IrType::Ptr {
                         parent = fb.inttoptr(&parent);
                     }
-                    let id = self.compile_expr(fb, &call.args[2])?;
+                    let id_v = self.compile_expr(fb, &call.args[2])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                     let text = self.compile_expr(fb, &call.args[3])?;
-                    let x = self.compile_expr(fb, &call.args[4])?;
-                    let y = self.compile_expr(fb, &call.args[5])?;
-                    let w = self.compile_expr(fb, &call.args[6])?;
-                    let h = self.compile_expr(fb, &call.args[7])?;
+                    let x_v = self.compile_expr(fb, &call.args[4])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[5])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[6])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[7])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let style_v = self.compile_expr(fb, &call.args[8])?;
                     let exstyle_v = self.compile_expr(fb, &call.args[9])?;
                     let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
@@ -30677,7 +30814,8 @@ impl Compiler {
                 if hwnd.ty != IrType::Ptr {
                     hwnd = fb.inttoptr(&hwnd);
                 }
-                let id = self.compile_expr(fb, &call.args[1])?;
+                let id_v = self.compile_expr(fb, &call.args[1])?;
+                let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                 let items_is_wide = match call.args.get(2) {
                     Some(Expr::FunctionCall(arr_name, args)) if args.is_empty() => self
                         .array_elem_pb_type(arr_name)
@@ -30705,12 +30843,18 @@ impl Compiler {
                         let v = self.compile_expr(fb, &call.args[2])?;
                         (v, 0)
                     };
-                let x = self.compile_expr(fb, &call.args[3])?;
-                let y = self.compile_expr(fb, &call.args[4])?;
-                let w = self.compile_expr(fb, &call.args[5])?;
-                let h = self.compile_expr(fb, &call.args[6])?;
-                let style = self.compile_expr(fb, &call.args[7])?;
-                let exstyle = self.compile_expr(fb, &call.args[8])?;
+                let x_v = self.compile_expr(fb, &call.args[3])?;
+                let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                let y_v = self.compile_expr(fb, &call.args[4])?;
+                let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                let w_v = self.compile_expr(fb, &call.args[5])?;
+                let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                let h_v = self.compile_expr(fb, &call.args[6])?;
+                let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
+                let style_v = self.compile_expr(fb, &call.args[7])?;
+                let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
+                let exstyle_v = self.compile_expr(fb, &call.args[8])?;
+                let exstyle = self.convert_value(fb, &exstyle_v, &IrType::I32, &PbType::Long);
                 let cb = self.compile_control_callback(fb, &call.args[9])?;
                 let add_fn = if items_is_wide {
                     "pb_control_add_listbox_ex_w"
@@ -30758,13 +30902,18 @@ impl Compiler {
                     if hwnd.ty != IrType::Ptr {
                         hwnd = fb.inttoptr(&hwnd);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                     let text_is_wide = self.expr_is_wstring(&call.args[2]);
                     let text = self.compile_expr(fb, &call.args[2])?;
-                    let x = self.compile_expr(fb, &call.args[3])?;
-                    let y = self.compile_expr(fb, &call.args[4])?;
-                    let w = self.compile_expr(fb, &call.args[5])?;
-                    let h = self.compile_expr(fb, &call.args[6])?;
+                    let x_v = self.compile_expr(fb, &call.args[3])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[4])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[5])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[6])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     // batch 249: full official syntax (mirrors BUTTON)
                     let target = if call.args.len() == 8 {
                         Some(call.args[7].clone())
@@ -30779,8 +30928,11 @@ impl Compiler {
                         };
                         fb.call(&IrType::Ptr, fname, &[hwnd, id, text, x, y, w, h])
                     } else {
-                        let style = self.compile_expr(fb, &call.args[7])?;
-                        let exstyle = self.compile_expr(fb, &call.args[8])?;
+                        let style_v = self.compile_expr(fb, &call.args[7])?;
+                        let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
+                        let exstyle_v = self.compile_expr(fb, &call.args[8])?;
+                        let exstyle =
+                            self.convert_value(fb, &exstyle_v, &IrType::I32, &PbType::Long);
                         let cb = self.compile_control_callback(fb, &call.args[9])?;
                         let fname = if text_is_wide {
                             "pb_control_add_checkbox_ex_w"
@@ -30818,13 +30970,18 @@ impl Compiler {
                     if hwnd.ty != IrType::Ptr {
                         hwnd = fb.inttoptr(&hwnd);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                     let text_is_wide = self.expr_is_wstring(&call.args[2]);
                     let text = self.compile_expr(fb, &call.args[2])?;
-                    let x = self.compile_expr(fb, &call.args[3])?;
-                    let y = self.compile_expr(fb, &call.args[4])?;
-                    let w = self.compile_expr(fb, &call.args[5])?;
-                    let h = self.compile_expr(fb, &call.args[6])?;
+                    let x_v = self.compile_expr(fb, &call.args[3])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[4])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[5])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[6])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     // batch 249: full official syntax (mirrors BUTTON)
                     let target = if call.args.len() == 8 {
                         Some(call.args[7].clone())
@@ -30839,8 +30996,11 @@ impl Compiler {
                         };
                         fb.call(&IrType::Ptr, fname, &[hwnd, id, text, x, y, w, h])
                     } else {
-                        let style = self.compile_expr(fb, &call.args[7])?;
-                        let exstyle = self.compile_expr(fb, &call.args[8])?;
+                        let style_v = self.compile_expr(fb, &call.args[7])?;
+                        let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
+                        let exstyle_v = self.compile_expr(fb, &call.args[8])?;
+                        let exstyle =
+                            self.convert_value(fb, &exstyle_v, &IrType::I32, &PbType::Long);
                         let cb = self.compile_control_callback(fb, &call.args[9])?;
                         let fname = if text_is_wide {
                             "pb_control_add_radiobutton_ex_w"
@@ -30877,13 +31037,18 @@ impl Compiler {
                     if hwnd.ty != IrType::Ptr {
                         hwnd = fb.inttoptr(&hwnd);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                     let text_is_wide = self.expr_is_wstring(&call.args[2]);
                     let mut text = self.compile_expr(fb, &call.args[2])?;
-                    let x = self.compile_expr(fb, &call.args[3])?;
-                    let y = self.compile_expr(fb, &call.args[4])?;
-                    let w = self.compile_expr(fb, &call.args[5])?;
-                    let h = self.compile_expr(fb, &call.args[6])?;
+                    let x_v = self.compile_expr(fb, &call.args[3])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[4])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[5])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[6])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let (fname, fname_ex) = if call.name == "CONTROL_ADD_OPTION" {
                         if text_is_wide {
                             ("pb_control_add_option_w", "pb_control_add_option_ex_w")
@@ -30932,8 +31097,11 @@ impl Compiler {
                     let hctrl = if call.args.len() == 8 {
                         fb.call(&IrType::Ptr, fname, &[hwnd, id, text, x, y, w, h])
                     } else {
-                        let style = self.compile_expr(fb, &call.args[7])?;
-                        let exstyle = self.compile_expr(fb, &call.args[8])?;
+                        let style_v = self.compile_expr(fb, &call.args[7])?;
+                        let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
+                        let exstyle_v = self.compile_expr(fb, &call.args[8])?;
+                        let exstyle =
+                            self.convert_value(fb, &exstyle_v, &IrType::I32, &PbType::Long);
                         let cb = self.compile_control_callback(fb, &call.args[9])?;
                         fb.call(
                             &IrType::Ptr,
@@ -30995,26 +31163,35 @@ impl Compiler {
                     if hwnd.ty != IrType::Ptr {
                         hwnd = fb.inttoptr(&hwnd);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                     let image = self.compile_expr(fb, &call.args[2])?;
-                    let x = self.compile_expr(fb, &call.args[3])?;
-                    let y = self.compile_expr(fb, &call.args[4])?;
-                    let w = self.compile_expr(fb, &call.args[5])?;
-                    let h = self.compile_expr(fb, &call.args[6])?;
+                    let x_v = self.compile_expr(fb, &call.args[3])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[4])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[5])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[6])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     let is_button = if call.name.contains("IMGBUTTON") {
                         1
                     } else {
                         0
                     };
                     let is_x = if call.name.ends_with('X') { 1 } else { 0 };
-                    let style = match call.args.get(7) {
+                    let style_raw = match call.args.get(7) {
                         Some(e) => self.compile_expr(fb, e)?,
                         None => fb.const_i32(-1),
                     };
-                    let exstyle = match call.args.get(8) {
+                    let exstyle_raw = match call.args.get(8) {
                         Some(e) => self.compile_expr(fb, e)?,
                         None => fb.const_i32(-1),
                     };
+                    // Numeric expressions may be x86_fp80 or i64; the runtime
+                    // prototype takes i32 for every scalar slot.
+                    let style = self.convert_value(fb, &style_raw, &IrType::I32, &PbType::Long);
+                    let exstyle = self.convert_value(fb, &exstyle_raw, &IrType::I32, &PbType::Long);
                     let flag_button = fb.const_i32(is_button);
                     let flag_x = fb.const_i32(is_x);
                     let hc = fb.call(
@@ -31088,13 +31265,18 @@ impl Compiler {
                     if hwnd.ty != IrType::Ptr {
                         hwnd = fb.inttoptr(&hwnd);
                     }
-                    let id = self.compile_expr(fb, &call.args[1])?;
+                    let id_v = self.compile_expr(fb, &call.args[1])?;
+                    let id = self.convert_value(fb, &id_v, &IrType::I32, &PbType::Long);
                     let text_is_wide = self.expr_is_wstring(&call.args[2]);
                     let text = self.compile_expr(fb, &call.args[2])?;
-                    let x = self.compile_expr(fb, &call.args[3])?;
-                    let y = self.compile_expr(fb, &call.args[4])?;
-                    let w = self.compile_expr(fb, &call.args[5])?;
-                    let h = self.compile_expr(fb, &call.args[6])?;
+                    let x_v = self.compile_expr(fb, &call.args[3])?;
+                    let x = self.convert_value(fb, &x_v, &IrType::I32, &PbType::Long);
+                    let y_v = self.compile_expr(fb, &call.args[4])?;
+                    let y = self.convert_value(fb, &y_v, &IrType::I32, &PbType::Long);
+                    let w_v = self.compile_expr(fb, &call.args[5])?;
+                    let w = self.convert_value(fb, &w_v, &IrType::I32, &PbType::Long);
+                    let h_v = self.compile_expr(fb, &call.args[6])?;
+                    let h = self.convert_value(fb, &h_v, &IrType::I32, &PbType::Long);
                     // batch 249: full official syntax (mirrors BUTTON)
                     let target = if call.args.len() == 8 {
                         Some(call.args[7].clone())
@@ -31109,8 +31291,11 @@ impl Compiler {
                         };
                         fb.call(&IrType::Ptr, fname, &[hwnd, id, text, x, y, w, h])
                     } else {
-                        let style = self.compile_expr(fb, &call.args[7])?;
-                        let exstyle = self.compile_expr(fb, &call.args[8])?;
+                        let style_v = self.compile_expr(fb, &call.args[7])?;
+                        let style = self.convert_value(fb, &style_v, &IrType::I32, &PbType::Long);
+                        let exstyle_v = self.compile_expr(fb, &call.args[8])?;
+                        let exstyle =
+                            self.convert_value(fb, &exstyle_v, &IrType::I32, &PbType::Long);
                         let cb = self.compile_control_callback(fb, &call.args[9])?;
                         let fname = if text_is_wide {
                             "pb_control_add_groupbox_ex_w"

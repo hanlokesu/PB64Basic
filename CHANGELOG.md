@@ -5,6 +5,20 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.313 (2026-12-28)
+
+**Batch 34 follow-up / batch 518**: three root-cause fixes found while reviewing the batch 34 samples, re-verified over the same 50 `gsfsoftware/Tutorials` samples without editing the original BAS files.
+
+- **Reviewed results (v0.2.313 rerun)**: 32 identical, 10 nondeterministic, 1 environment_diff, 2 semantic_equivalent_no_window, 2 dll_no_run, 1 near, 1 source_defect, 1 source_oob; 0 diff, 0 size_mismatch, 0 no_pair, 0 unexplained. Against v0.2.312: sample 016 and sample 034 are now identical; samples 033 and 046 are reclassified nondeterministic after forced reruns.
+- **DDT CONTROL ADD scalar arguments normalized to i32**: every CONTROL ADD handler now converts its scalar arguments (position, size, id, style) to 32-bit integers before the runtime call. A floating-point geometry expression such as `(nWidth / 2) - 85` arrived as x86_fp80 and mis-aligned the argument slots: i686 crashed with 0xC000041D and x64 created a zero-height button with a NULL callback. The sample 041 i686 witness is pixel-identical.
+- **REDIM inside SUB**: `compile_sub` now runs the REDIM prescan just like functions do, allocating each REDIM'd array at its max size before the body is compiled. Sample 041 re-REDIMs `aData` and `aColor` inside a SUB; the second REDIM used to write past the one-element allocation. A bare REDIM (no AS clause) now keeps the element type of the earlier typed REDIM or DIM instead of reverting to LONG, so `REDIM a(0) AS DOUBLE` followed by `REDIM a(3)` stays a 4-element DOUBLE array.
+- **Synchronous SHELL pumps messages**: `pb_shell_sync` now waits with MsgWaitForMultipleObjects and dispatches the thread queue while the child process runs, matching PB/Win 10. Before, the UI thread froze for the whole shell (Not Responding, no repaint, cross-process SendMessage or PrintWindow deadlocked). A WM_QUIT seen while waiting is re-posted and ends the wait. Sample 016 (SHELL of Notepad through the Windows 11 packaged stub) is now pixel-identical.
+- **Non-identical samples, all explained**: 10 nondeterministic from time-seeded RND, live clocks or progress timing (011, 015, 027, 032, 033, 035, 039, 044, 046, 049); 1 environment_diff from the x86-only `rmchart.dll` (041, whose i686 witness is identical 0.0); 2 no-window programs (004 COM3 unavailable, 013 browser only); 2 compile-only DLL samples (020, 026); 1 source out-of-bounds index (010); 1 malformed source string literal (021); 1 low-amplitude near raster (025, pct 0.0).
+- **Comparison harness**: added a hung-window guard (SendMessage timeout) and per-sample settle times for two timing-sensitive samples (001 short-lived window, 012 long SAPI speech), so a slow capture no longer hangs the batch runner.
+- **Self-check**: added `examples/batch518_test.bas`, covering REDIM re-dimension and type inheritance inside a SUB plus floating-point geometry passed to CONTROL ADD; it runs headless with zero failures on x64 and i686.
+- **Gates**: cargo fmt clean, clippy clean, `pb` 19/19 tests, `pbcompiler` 11/11 tests; x64 and i686 compile-all both 587/0; all-headless 425 compiled, 421 ran ok, 0 failed, 4 no-exe.
+- **Evidence**: batch 34 comparison video attached to this release; every count comes from the reviewed summary CSV.
+
 ### v0.2.312 (2026-12-28)
 
 **Batch 34 / batch 517**: 50 fresh samples from `gsfsoftware/Tutorials`, compiled and compared against original PB/Win 10 without editing the original BAS files.

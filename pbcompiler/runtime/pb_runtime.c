@@ -9544,6 +9544,13 @@ __declspec(dllimport) int __stdcall CreateProcessA(const char*, char*, void*, vo
 __declspec(dllimport) unsigned long __stdcall WaitForSingleObject(void* h, unsigned long ms);
 __declspec(dllimport) int __stdcall GetExitCodeProcess(void* h, unsigned long* code);
 __declspec(dllimport) int __stdcall CloseHandle(void* h);
+/* batch 518: message-pump wait needs the queue APIs (same prototypes as the
+ * pb_sleep / DOEVENTS blocks further down this file). */
+__declspec(dllimport) unsigned long __stdcall MsgWaitForMultipleObjects(unsigned long nCount, const void* pHandles, int fWaitAll, unsigned long dwMilliseconds, unsigned long dwWakeMask);
+__declspec(dllimport) long __stdcall PeekMessageA(void*, void*, unsigned long, unsigned long, unsigned long);
+__declspec(dllimport) int __stdcall TranslateMessage(const void* lpMsg);
+__declspec(dllimport) unsigned long __stdcall DispatchMessageA(const void* lpMsg);
+__declspec(dllimport) void __stdcall PostQuitMessage(int nExitCode);
 #endif
 long pb_shell_sync(char* cmd, int mode, long* exit_out) {
     if (exit_out) *exit_out = 0;
@@ -9566,7 +9573,40 @@ long pb_shell_sync(char* cmd, int mode, long* exit_out) {
                             create_flags, NULL, NULL, &si, &pi);
     free(cmdmut);
     if (!ok) { if (exit_out) *exit_out = -1; return 0; }
-    WaitForSingleObject(pi.hProcess, 0xFFFFFFFFUL /* INFINITE */);
+    /* batch 518: PB/Win 10 keeps pumping the SHELLing thread's message queue
+     * while the synchronous SHELL waits for its child - the window keeps
+     * painting ("list file created") and answers cross-thread messages
+     * (WM_GETTEXT verified live on PB/Win 10, sample 016 v016_shell).  A raw
+     * WaitForSingleObject freezes the UI thread: the window is flagged
+     * Not Responding, never repaints, and any synchronous SendMessage /
+     * PrintWindow from another process deadlocks that process forever.
+     * Sample 016 shells Notepad through the Windows 11 packaged-Notepad stub,
+     * which stays alive while the app window is open, so the wait lasts
+     * indefinitely and the capture harness hung inside SendMessage.
+     * Wait with MsgWaitForMultipleObjects and dispatch like pb_sleep does; a
+     * WM_QUIT fetched while waiting is re-posted and ends the wait so the
+     * outer message loop can exit. */
+    for (;;) {
+        unsigned long w = MsgWaitForMultipleObjects(1, &pi.hProcess, 0 /*FALSE*/,
+                                                    0xFFFFFFFFUL, 0x04FF /* QS_ALLINPUT */);
+        if (w == 1) {                       /* input available: pump it */
+            unsigned long long mbuf[8];     /* MSG fits: 48 B on x64, 28 B on x86 */
+            int quit = 0;
+            while (PeekMessageA(mbuf, 0, 0, 0, 1 /* PM_REMOVE */)) {
+                /* MSG.message offset: 8 (HWND) on x64, 4 on x86 */
+                unsigned msgid = ((unsigned*)mbuf)[sizeof(void*) == 8 ? 2 : 1];
+                if (msgid == 0x0012 /* WM_QUIT */) { quit = 1; continue; }
+                TranslateMessage(mbuf);
+                DispatchMessageA(mbuf);
+            }
+            if (quit) { PostQuitMessage(0); break; }
+            continue;
+        }
+        if (w != 0) {                       /* wait failed: blocking fallback */
+            WaitForSingleObject(pi.hProcess, 0xFFFFFFFFUL /* INFINITE */);
+        }
+        break;                              /* child process exited (or fallback done) */
+    }
     unsigned long code = 0;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
