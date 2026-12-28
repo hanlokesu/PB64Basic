@@ -1,4 +1,4 @@
-# Last updated from batch 518 (v0.2.313) - 2026-12-28,,,,
+# Last updated from batch 519 (v0.2.314) - 2026-12-28,,,,
 "# Status key: Implemented=this project emits real code. Established=mature in the OFFICIAL PB docs (NOT ""implemented by upstream""). Not implemented=official keyword this fork does not implement yet. FORK EXTENSION=implemented here but not an official PB keyword.",,,
 #ALIGN,STATEMENT,PB/Win only,Implemented
 #BLOAT,STATEMENT,PB/Win only,Implemented
@@ -463,6 +463,7 @@ HEADER SET ITEM,STATEMENT,PB/Win only,Implemented
 HEX,FUNCTION,codegen builtin,Implemented
 HEX$,FUNCTION,Win32,Implemented
 HI,FUNCTION,Win32,Implemented
+HIINT,FUNCTION,codegen builtin,Implemented
 HIWRD,FUNCTION,codegen builtin,Implemented
 HOST ADDR,STATEMENT,PB/Win + PB/CC,Implemented
 HOST NAME,STATEMENT,PB/Win + PB/CC,Implemented
@@ -582,6 +583,7 @@ LOG,FUNCTION,LLVM intrinsic,Implemented
 LOG10,FUNCTION,LLVM intrinsic,Implemented
 LOG1P,FORK EXTENSION,C runtime (MSVCRT),Implemented
 LOG2,FUNCTION,LLVM intrinsic,Implemented
+LOINT,FUNCTION,codegen builtin,Implemented
 LONG,FUNCTION,codegen builtin,Implemented
 LOWRD,FUNCTION,codegen builtin,Implemented
 LPRINT,STATEMENT,PB/Win + PB/CC,Implemented

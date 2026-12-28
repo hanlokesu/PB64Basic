@@ -42061,6 +42061,47 @@ impl Compiler {
                     fb.and(&shifted, &mask)
                 }))
             }
+            "HIINT" | "LOINT" => {
+                // issue #14 (Erol-2022, Arcball.bas): PB/Win 10 ships
+                // HIINT/LOINT as builtins, so a source that uses them fell
+                // through to an anonymous external call here and lld-link
+                // reported `undefined symbol: HIINT`.  Semantics measured
+                // against PB/Win 10 with scripts/probe_hiint/p_hiint.bas:
+                //   HIINT(&H80000000) = -32768, LOINT(&H8001) = -32767
+                //   HIINT(INTEGER -32768) = -1  (INTEGER widens by sign)
+                //   HIINT(WORD &H8000)    =  0  (WORD widens by zero)
+                //   HIINT(196613) = 3, LOINT(196613) = 5
+                // The result is an INTEGER: take bits 31..16 (HIINT) or
+                // 15..0 (LOINT) of the 32-bit value and sign-extend that
+                // 16-bit field.  Widen the operand by ITS OWN signedness
+                // first, otherwise an INTEGER operand turns into 0x00008000
+                // and HIINT wrongly returns 0.
+                if args.len() != 1 {
+                    return Some(Err(PbError::runtime("HIINT/LOINT requires 1 argument")));
+                }
+                let src_pb = self.expr_pb_type(&args[0]);
+                let v = self.compile_expr(fb, &args[0]);
+                Some(v.map(|v| {
+                    let v64 = self.convert_value_from(
+                        fb,
+                        &v,
+                        &IrType::I64,
+                        &PbType::Quad,
+                        src_pb.as_ref(),
+                    );
+                    let shifted = if name == "HIINT" {
+                        fb.lshr(&v64, &fb.const_i64(16))
+                    } else {
+                        v64
+                    };
+                    let masked = fb.and(&shifted, &fb.const_i64(0xFFFF));
+                    let sign_bit = fb.const_i64(0x8000);
+                    let neg_base = fb.const_i64(0x10000);
+                    let is_neg = fb.icmp("uge", &masked, &sign_bit);
+                    let rneg = fb.sub(&masked, &neg_base);
+                    fb.select(&is_neg, &rneg, &masked)
+                }))
+            }
             "MAKDWD" | "MAK" | "MAKLNG" => {
                 // CHW: MAK(ReturnType, LowWord, HighWord) packs two 16-bit
                 // halves into a 32-bit value: (HighWord << 16) | LowWord.

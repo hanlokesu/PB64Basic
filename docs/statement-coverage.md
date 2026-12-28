@@ -1,28 +1,28 @@
 # PB64Basic — Official Statement Coverage Matrix
 
-> **Last updated from batch 518 (v0.2.313)** — 2026-12-28. All statements through batch 518 are reflected in this matrix.
+> **Last updated from batch 519 (v0.2.314)** — 2026-12-28. All statements through batch 519 are reflected in this matrix.
 
 Ground truth: **PowerBASIC official documentation** (MIT license, 735 keywords / 1282 topic pages, PB/Win 10+11 / PB/CC 6+7).
 
 > **Status-column key**: `Implemented` = this project generates real code. `Established` = a keyword that is *mature in the official PB documentation* - it is **NOT** a claim that upstream benstopics/powerbasilisk implemented it. `Not implemented` = an official keyword this project does not implement yet. `FORK EXTENSION` = implemented by this project but **not** an official PB keyword. This matrix does not publish a count of upstream's own keyword set.
 
-- Rows in this matrix: **952** (14 BLOCK, 287 FUNCTION, 5 OPERATOR, 613 STATEMENT, 32 FORK EXTENSION).
-- **920** official keywords currently available (✅ Implemented by this project + ✅ Established in the official PB docs).
+- Rows in this matrix: **954** (14 BLOCK, 289 FUNCTION, 5 OPERATOR, 613 STATEMENT, 32 FORK EXTENSION).
+- **922** official keywords currently available (✅ Implemented by this project + ✅ Established in the official PB docs).
 - **0** documented keywords still not implemented; **0** Tier-3 DDT GUI items deferred; **32** fork extension (implemented here, not an official PB keyword).
 
 ## Summary
 
 | Status | Count | Notes |
 |--------|-------|-------|
-| ✅ Implemented (this project) | 918 | Real codegen added by this project (Win32 calls / runtime helpers / control flow) |
+| ✅ Implemented (this project) | 920 | Real codegen added by this project (Win32 calls / runtime helpers / control flow) |
 | ✅ Established | 2 | Mature in the official PB documentation (not a claim about upstream's shipped set) |
-| ✅ **Total available** | **920** | Implemented + Established |
+| ✅ **Total available** | **922** | Implemented + Established |
 | ❌ Not implemented | 0 | Official PB keywords this project does not implement yet |
 | 🔧 Fork extension | 32 | Implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$) |
 | 🔲 Proposed (not yet implemented) | 0 | Documented upstream, no codegen evidence yet |
 | 🛠 Tier-3 DDT (deferred) | 0 | DDT GUI / window-callback framework, high effort, deferred |
 
-## All keywords (952 rows)
+## All keywords (954 rows)
 
 |---------|------|----------|--------|
 | ABS | FUNCTION | LLVM intrinsic | Implemented |
@@ -468,6 +468,7 @@ Ground truth: **PowerBASIC official documentation** (MIT license, 735 keywords /
 | HEX | FUNCTION | codegen builtin | Implemented |
 | HEX$ | FUNCTION | Win32 | Implemented |
 | HI | FUNCTION | Win32 | Implemented |
+| HIINT | FUNCTION | codegen builtin | Implemented |
 | HIWRD | FUNCTION | codegen builtin | Implemented |
 | HOST ADDR | STATEMENT | PB/Win + PB/CC | Implemented |
 | HOST NAME | STATEMENT | PB/Win + PB/CC | Implemented |
@@ -585,6 +586,7 @@ Ground truth: **PowerBASIC official documentation** (MIT license, 735 keywords /
 | LOG10 | FUNCTION | LLVM intrinsic | Implemented |
 | LOG1P | FORK EXTENSION | C runtime (MSVCRT) | Implemented |
 | LOG2 | FUNCTION | LLVM intrinsic | Implemented |
+| LOINT | FUNCTION | codegen builtin | Implemented |
 | LONG | FUNCTION | codegen builtin | Implemented |
 | LOWRD | FUNCTION | codegen builtin | Implemented |
 | LPRINT | STATEMENT | PB/Win + PB/CC | Implemented |

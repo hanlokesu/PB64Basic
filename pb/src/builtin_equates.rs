@@ -309,6 +309,13 @@ pub const PB_BUILTIN_EQUATES: &[(&str, i64)] = &[
     ("%NORMAL_PRIORITY_CLASS", 0x00000020),
     ("%SC_CLOSE", 0x0000F060),
     ("%SC_RESTORE", 0x0000F120),
+    /* PB/Win 10 compiler built-ins (issue #14, ARCBALL.BAS uses both; a probe
+    compiled and run with PBWIN.EXE, with and without WIN32API.INC, printed
+    %SC_MONITORPOWER = 61808 = &HF170 and %SC_SCREENSAVE = 61760 = &HF140).
+    Without them the preprocessor folded %SC_MONITORPOWER to 0 with an
+    "unknown equate" warning. */
+    ("%SC_MONITORPOWER", 0x0000F170),
+    ("%SC_SCREENSAVE", 0x0000F140),
     ("%SW_MINIMIZE", 6),
     ("%SW_NORMAL", 1),
     ("%SW_RESTORE", 9),

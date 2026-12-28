@@ -5,6 +5,18 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.314 (2026-12-28)
+
+**Issue #14 fix / batch 519**: HIINT and LOINT are now builtin functions, matching PB/Win 10.
+
+- **HIINT / LOINT builtins**: `HIINT(x)` returns bits 31..16 and `LOINT(x)` returns bits 15..0 of x as a signed INTEGER, exactly as PB/Win 10 does. Each argument is widened by its own type first: INTEGER and LONG sign-extend, BYTE, WORD and DWORD zero-extend, so `HIINT(vInt)` with `vInt = &H8000` is -1 while `HIINT(vWord)` with `vWord = &H8000` is 0. v0.2.313 had no builtin branch for the two names, so the call fell through to an external symbol and the link failed with `lld-link: undefined symbol: HIINT` on the issue #14 source (ARCBALL.BAS, José Roca forum).
+- **Builtin equates %SC_MONITORPOWER and %SC_SCREENSAVE**: PB/Win 10 defines both as builtins (values 0xF170 and 0xF140 read from a live PB/Win 10 compile). ARCBALL.BAS uses `%SC_MONITORPOWER`; the compiler no longer logs an "unknown equate" warning for it and the build of that source is warning-free.
+- **Issue #14 second symptom**: `HI(x)` with one argument is not a PB64Basic defect. PB/Win 10 rejects `HI(vLong)` with Error 477 (syntax error) as well; `HI` and `LO` are the two-argument `HI(datatype, value)` family.
+- **Self-check**: added `examples/batch519_test.bas`, covering HIINT and LOINT over signed and unsigned arguments, sign extension, signed compare and arithmetic, the HIWRD/LOWRD/HIBYT/LOBYT and HI(INTEGER)/LO(INTEGER) relatives, and the two new SC equates; it runs headless with zero failures on x64 and i686.
+- **Coverage**: HIINT and LOINT rows added to the statement coverage matrix; 954 rows, 920 implemented, 922 available.
+- **Gates**: cargo fmt clean, clippy clean, `pb` 19/19 tests, `pbcompiler` 11/11 tests; x64 and i686 compile-all both 588/0; all-headless 426 compiled, 422 ran ok, 0 failed, 4 no-exe.
+- **Evidence**: HIINT/LOINT and HI/LO probe output from PB/Win 10, PB64Basic x64 and PB64Basic i686 is line-for-line identical. No comparison video for this issue-fix release (same as the v0.2.292 issue fix).
+
 ### v0.2.313 (2026-12-28)
 
 **Batch 34 follow-up / batch 518**: three root-cause fixes found while reviewing the batch 34 samples, re-verified over the same 50 `gsfsoftware/Tutorials` samples without editing the original BAS files.
