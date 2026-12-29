@@ -13,6 +13,7 @@ The first entry is also shown in the [README](README.md#changelog).
 - **Run / semantic layer**: 11 identical, 14 near (0.275%-2.055%; frame, border and focus raster), 5 nondeterministic (random maps and timer animations), 3 environment_diff (x86-only `rmchart.dll`; i686 witnesses render all charts), 2 PB/DLL array and string-ABI (`MLG.DLL`; i686 witnesses render grids, old PB/DLL layout differs), 1 source_oob (sample 001 reads `g_aUButtons(-2)`), 1 no-window (sample 015 exits 0 in both compilers), 2 DLL-only projects.
 - **Evidence**: batch 37 comparison video attached to the release; i686 witness screenshots and per-sample result JSON retained locally.
 - **Gates**: no compiler change; fmt, clippy, unit tests, compile-all x64/i686 and all-headless rerun before release; `verify_coverage_docs.py` passes (954 rows, 920 implemented, 922 available).
+- **Self-check**: new `examples/batch522_test.bas` passes on PB64 x64 and PB64 i686 with `BATCH522=ok FAILURES:0` (array bounds, FOR/NEXT, STR$, HIINT/LOINT).
 
 ### v0.2.316 (2026-12-29)
 
