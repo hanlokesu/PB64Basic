@@ -574,7 +574,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (954 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 521 (v0.2.316). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 522 (v0.2.317). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 522 (v0.2.317): gsfsoftware/Tutorials batch 37 - 50 fresh samples; 11 identical, 14 near, 5 nondeterministic, 3 environment_diff, 2 PB/DLL array and string-ABI, 1 no-window, 1 source_oob, 2 DLL-only, 11 compile_failed; 0 unexplained diff; compile layer PB64 x64 39/50, i686 39/50, PB/Win 10 50/50; no compiler or runtime source change; evidence MP4.
 > batch 521 (v0.2.316): gsfsoftware/Tutorials batch 36 - 50 fresh samples; 13 identical, 8 near, 8 nondeterministic, 3 environment_diff, 2 PB/DLL string-ABI, 2 no-window, 1 source_oob, 8 DLL-only, 5 compile_failed; 0 unexplained diff; compile layer PB64 x64 45/50, i686 45/50, PB/Win 10 50/50; root-cause fixes in preprocessor, parser, codegen, runtime and builtin equates; evidence MP4.
 > batch 520 (v0.2.315): gsfsoftware/Tutorials batch 35 - 50 fresh samples; 20 identical, 6 environment_diff, 5 near, 2 nondeterministic, 2 pb64_extra, 2 PB/DLL string-ABI, 3 no-window, 5 DLL-only, 5 compile_failed; 0 unexplained diff; compile layer PB64 x64 45/50, i686 45/50, PB/Win 10 50/50; root-cause fixes in preprocessor, parser, codegen and runtime; evidence MP4.
 > batch 519 (v0.2.314): issue #14 fix - HIINT and LOINT builtins matching PB/Win 10, plus PB/Win 10 builtin equates %SC_MONITORPOWER and %SC_SCREENSAVE; batch519_test self-check; coverage +2 rows (954 rows, 920 implemented, 922 available).
@@ -1427,6 +1428,15 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.317 (2026-12-29)
+
+**Batch 37 validation sweep**: 50 fresh `gsfsoftware/Tutorials` samples verified through compile, run and semantic layers; original BAS files unchanged. Reviewed outcomes: 11 identical, 14 near, 5 nondeterministic, 3 environment_diff, 2 PB/DLL array and string-ABI, 1 semantic_equivalent_no_window, 1 source_oob, 2 DLL-only, 11 compile_failed; 0 unexplained diff. No compiler or runtime source changes.
+
+- **Compile layer**: PB64 x64 39/50 and i686 39/50; PB/Win 10 50/50. The 11 PB64 failures (016-019, 035-041) set `%MLGSLL=1` and link the 32-bit-only `MLG.SLL`; DLL declarations are skipped, so PB64 reports unknown `MLG_INIT`. No 64-bit SLL source exists.
+- **Run / semantic layer**: 11 identical, 14 near (0.275%-2.055%; frame, border and focus raster), 5 nondeterministic (random maps and timer animations), 3 environment_diff (x86-only `rmchart.dll`; i686 witnesses render all charts), 2 PB/DLL array and string-ABI (`MLG.DLL`; i686 witnesses render grids, old PB/DLL layout differs), 1 source_oob (sample 001 reads `g_aUButtons(-2)`), 1 no-window (sample 015 exits 0 in both compilers), 2 DLL-only projects.
+- **Evidence**: batch 37 comparison video attached to the release; i686 witness screenshots and per-sample result JSON retained locally.
+- **Gates**: no compiler change; fmt, clippy, unit tests, compile-all x64/i686 and all-headless rerun before release; `verify_coverage_docs.py` passes (954 rows, 920 implemented, 922 available).
+
 ### v0.2.316 (2026-12-29)
 
 **Batch 36 / batch 521**: 50 fresh `gsfsoftware/Tutorials` samples verified through compile, run and semantic layers; original BAS files unchanged. Reviewed outcomes: 13 identical, 8 near, 8 nondeterministic, 3 environment_diff, 2 PB/DLL string-ABI, 2 semantic_equivalent_no_window, 1 source_oob, 8 DLL-only, 5 compile_failed; 0 unexplained diff.

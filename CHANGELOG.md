@@ -5,6 +5,29 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.317 (2026-12-29)
+
+**Batch 37 validation sweep**: 50 fresh `gsfsoftware/Tutorials` samples verified through compile, run and semantic layers; original BAS files unchanged. Reviewed outcomes: 11 identical, 14 near, 5 nondeterministic, 3 environment_diff, 2 PB/DLL array and string-ABI, 1 semantic_equivalent_no_window, 1 source_oob, 2 DLL-only, 11 compile_failed; 0 unexplained diff. No compiler or runtime source changes.
+
+- **Compile layer**: PB64 x64 39/50 and i686 39/50; PB/Win 10 50/50. The 11 PB64 failures (016-019, 035-041) set `%MLGSLL=1` and link the 32-bit-only `MLG.SLL`; DLL declarations are skipped, so PB64 reports unknown `MLG_INIT`. No 64-bit SLL source exists.
+- **Run / semantic layer**: 11 identical, 14 near (0.275%-2.055%; frame, border and focus raster), 5 nondeterministic (random maps and timer animations), 3 environment_diff (x86-only `rmchart.dll`; i686 witnesses render all charts), 2 PB/DLL array and string-ABI (`MLG.DLL`; i686 witnesses render grids, old PB/DLL layout differs), 1 source_oob (sample 001 reads `g_aUButtons(-2)`), 1 no-window (sample 015 exits 0 in both compilers), 2 DLL-only projects.
+- **Evidence**: batch 37 comparison video attached to the release; i686 witness screenshots and per-sample result JSON retained locally.
+- **Gates**: no compiler change; fmt, clippy, unit tests, compile-all x64/i686 and all-headless rerun before release; `verify_coverage_docs.py` passes (954 rows, 920 implemented, 922 available).
+
+### v0.2.316 (2026-12-29)
+
+**Batch 36 / batch 521**: 50 fresh `gsfsoftware/Tutorials` samples verified through compile, run and semantic layers; original BAS files unchanged. Reviewed outcomes: 13 identical, 8 near, 8 nondeterministic, 3 environment_diff, 2 PB/DLL string-ABI, 2 semantic_equivalent_no_window, 1 source_oob, 8 DLL-only, 5 compile_failed; 0 unexplained diff.
+
+- **Compile layer**: PB64 x64 45/50 and i686 45/50; PB/Win 10 50/50. The five PB64 failures (020, 021, 022, 030, 031) set `%MLGSLL=1` and link the 32-bit-only `MLG.SLL`; DLL declarations are skipped, so PB64 reports unknown `MLG_INIT`. No 64-bit SLL source exists.
+- **Preprocessor**: `%DEF(...)` expands as a compile-time test in ordinary statements (for example `IF %DEF(%DEBUG) THEN`), while a quoted `"%DEF(%DEBUG)"` stays literal.
+- **Parser**: accepts `COM INTERFACE` `METHOD`/`PROPERTY` declarations with `dispid`, indented `(n).field` statements inside `PREFIX`, and a colon statement separator after `DIALOG DOEVENTS`.
+- **Codegen**: late-bound COM `PROPERTY GET` results use the declared return type (for example `AS WSTRING`).
+- **Runtime**: a program `WM_CTLCOLORSTATIC` callback runs before the built-in LABEL color fallback, so a dialog handler applies to LABEL controls that have no registered `CONTROL SET COLOR` slot (sample 008 banner).
+- **Builtin equates**: `%DS_NOFAILCREATE` corrected from `0x00000800` to `0x00000010`, matching PB/Win 10 and separating it from `%DS_CENTER`.
+- **Self-check**: new `examples/batch521_test.bas` passes on PB64 x64, PB64 i686 and PB/Win 10 with `BATCH521=ok FAILURES:0`. Unit tests: pb 26/26 and pbcompiler 11/11.
+- **Gates**: fmt and clippy clean; compile-all x64 590/0 and i686 590/0; all-headless 426 compiled / 422 ran ok / 0 failed / 0 timed out / 4 no-exe.
+- **Evidence**: batch 36 comparison video (92.0 s, 1380 frames, 1920x1080) attached to the release; i686 witness screenshots and per-sample result JSON are retained locally.
+
 ### v0.2.315 (2026-12-28)
 
 **Batch 35 / batch 520**: 50 fresh `gsfsoftware/Tutorials` samples verified through compile, run and semantic layers; original BAS files unchanged. Reviewed outcomes: 20 identical, 6 environment_diff, 5 near, 2 nondeterministic, 2 pb64_extra, 2 PB/DLL string-ABI, 3 no-window, 5 DLL-only, 5 compile_failed; 0 unexplained diff.
