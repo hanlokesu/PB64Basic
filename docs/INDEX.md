@@ -17,6 +17,10 @@ Use this page when you need one task-specific entry point.
 - [Usage and command-line examples](../README.md#usage)
 - [Statement coverage matrix](statement-coverage.md)
 
+## Database
+
+- [SQLite with PB64Basic](../README.md#sqlite-with-pb64basic) — bundled SQLite 3.55.0 for x64 and i686: dynamic `sqlite3.dll` and static `sqlite3.obj` routes, 20-function API subset, 11-step probe verified in all four x64/i686 × dynamic/static combinations.
+
 ## IDE and help
 
 - [JK-IDE integration](../jkide/README-jkide.md)
