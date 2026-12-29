@@ -1060,9 +1060,9 @@ pattern (AllocConsole/WriteFile) exactly like the batch 234 examples.
 | CSTR | GRAPHIC INPUT FLUSH | LTRIM | TAB GET IMAGE |  |
 | CULNG | GRAPHIC INSTAT | LTRIM$ | TAB GET PAGE |  |
 
-## **Newly** implemented by this project
+## Official keywords implemented by this project
 
-> **920 official keywords implemented by this project** (every official keyword this project added or completed). Verified via live compilation and testing. Listed alphabetically below.
+> **920 official keywords implemented by this project** - together with 2 keywords established in the official PB documentation, that makes **922 official keywords currently available for use**. Verified via live compilation and testing. The 920 keywords implemented by this project are listed alphabetically below.
 
 **The keywords implemented by this project (alphabetical):**
 
