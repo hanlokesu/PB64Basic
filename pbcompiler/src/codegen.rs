@@ -17372,9 +17372,36 @@ impl Compiler {
         };
         let mn = normalize_name(method);
         for (i, m) in d.methods.iter().enumerate() {
-            if m.name == mn {
+            if m.name == mn && !m.is_property {
                 return Some((base + i, m));
             }
+        }
+        None
+    }
+
+    /// Declared COM return type for late-bound result coercion.  Dispatch
+    /// interfaces (`INHERIT IDispatch`) have no early-bound vtable path here,
+    /// but their header still spells `PROPERTY GET responseText ... AS WSTRING`
+    /// / `AS LONG` / `AS IDispatch`.  pb_com_invoke otherwise defaults to LONG
+    /// and rejects e.g. `strInput = oXml.ResponseText` as a numeric result
+    /// (batch36 007).  Search the interface and its INHERIT chain.
+    fn iface_decl_return_type(&self, iface: &str, method: &str) -> Option<PbType> {
+        let mut cur = Some(normalize_name(iface));
+        let mn = normalize_name(method);
+        for _ in 0..32 {
+            let name = cur?;
+            if name == "IUNKNOWN" || name == "IDISPATCH" {
+                break;
+            }
+            let d = self.iface_decls.get(&name)?;
+            if let Some(m) = d
+                .methods
+                .iter()
+                .find(|m| m.name == mn && m.return_type.is_some())
+            {
+                return m.return_type.clone();
+            }
+            cur = d.parent.as_ref().map(|p| normalize_name(p));
         }
         None
     }
@@ -17764,6 +17791,25 @@ impl Compiler {
                     | "TEXT"
             );
         let is_quad_result = norm == "FILETIME";
+        let declared_result: Option<(i32, IrType)> = if rtype_override.is_none() {
+            let declared = match self.expr_pb_type(base) {
+                Some(PbType::Interface(ref iface)) => self.iface_decl_return_type(iface, name),
+                _ => None,
+            };
+            match declared {
+                Some(PbType::String)
+                | Some(PbType::WString)
+                | Some(PbType::FixedString(_))
+                | Some(PbType::FixedWString(_, _))
+                | Some(PbType::AsciiZ(_)) => Some((2, IrType::Ptr)),
+                Some(PbType::Interface(_)) => Some((11, IrType::Ptr)),
+                Some(PbType::Variant) => Some((10, IrType::Array(24, Box::new(IrType::I8)))),
+                Some(PbType::Quad) => Some((7, IrType::I64)),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let (rtype, result_ir) = if let Some(rt) = rtype_override {
             let ir = if rt == 2 || rt == 11 {
                 IrType::Ptr
@@ -17772,6 +17818,8 @@ impl Compiler {
             } else {
                 IrType::I32
             };
+            (rt, ir)
+        } else if let Some((rt, ir)) = declared_result {
             (rt, ir)
         } else if is_string_result {
             (2, IrType::Ptr)

@@ -107,6 +107,10 @@ pub struct InterfaceMethod {
     pub name: String, // uppercase
     pub params: Vec<Param>,
     pub return_type: Option<PbType>,
+    /// `PROPERTY GET/SET name <dispid> (...)`: kept for IDispatch return-type
+    /// inference, but never early-bound through compile_com_early_call (that
+    /// path does not synthesise the hidden `__retval_out` parameter).
+    pub is_property: bool,
     pub line: usize,
 }
 

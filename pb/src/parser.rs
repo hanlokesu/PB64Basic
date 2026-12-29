@@ -1446,8 +1446,22 @@ impl Parser {
                                 line_start = true;
                                 continue;
                             }
-                            if kw.eq_ignore_ascii_case("METHOD") {
-                                self.advance(); // METHOD
+                            if kw.eq_ignore_ascii_case("METHOD")
+                                || kw.eq_ignore_ascii_case("PROPERTY")
+                            {
+                                let is_property = kw.eq_ignore_ascii_case("PROPERTY");
+                                self.advance(); // METHOD / PROPERTY
+                                if is_property {
+                                    // PROPERTY GET name <dispid> (...) [AS type]
+                                    // PROPERTY SET name <dispid> (...)
+                                    if matches!(self.peek(), Token::Identifier(pk)
+                                        if pk.eq_ignore_ascii_case("GET")
+                                            || pk.eq_ignore_ascii_case("SET")
+                                            || pk.eq_ignore_ascii_case("LET"))
+                                    {
+                                        self.advance();
+                                    }
+                                }
                                 let mline = self.current_line();
                                 let mname = if self.peek_identifier().is_some() {
                                     self.consume_identifier()?
@@ -1460,6 +1474,26 @@ impl Parser {
                                 } else {
                                     String::new()
                                 };
+                                // COM interface headers carry a dispatch id between
+                                // the member name and the parameter list:
+                                // `METHOD open <1> (...)` or `PROPERTY GET status <7> (...)`.
+                                // Without skipping it the parameter list and return
+                                // type were swallowed by consume_to_eol, leaving the
+                                // member with no signature (batch36 007 responseText).
+                                if self.peek() == &Token::Lt {
+                                    let mut j = 1;
+                                    if matches!(self.peek_at(j), Some(Token::Minus)) {
+                                        j += 1;
+                                    }
+                                    if matches!(self.peek_at(j), Some(Token::IntegerLiteral(_)))
+                                        && matches!(self.peek_at(j + 1), Some(Token::Gt))
+                                    {
+                                        // Lt, optional Minus, the number, Gt.
+                                        for _ in 0..j + 2 {
+                                            self.advance();
+                                        }
+                                    }
+                                }
                                 let params = if self.peek() == &Token::LParen {
                                     self.advance();
                                     let p = self.parse_params()?;
@@ -1482,6 +1516,7 @@ impl Parser {
                                         name: mname.to_uppercase(),
                                         params,
                                         return_type,
+                                        is_property,
                                         line: mline,
                                     });
                                 }
@@ -14969,14 +15004,20 @@ impl Parser {
                     // The official statement accepts an optional sleep
                     // argument and an optional TO count result.  The old
                     // branch consumed both silently.
-                    let sleep = if matches!(self.peek(), Token::Eol | Token::Eof | Token::To)
-                        || (self.peek() == &Token::Comma && self.peek_at(1) == Some(&Token::To))
-                    {
+                    let sleep = if matches!(
+                        self.peek(),
+                        Token::Eol | Token::Eof | Token::To | Token::Colon
+                    ) || matches!(
+                        (self.peek(), self.peek_at(1)),
+                        (Token::Comma, Some(Token::To)) | (Token::Comma, Some(Token::Colon))
+                    ) {
                         Expr::IntegerLit(1)
                     } else {
                         self.parse_expression()?
                     };
-                    if self.peek() == &Token::Comma && self.peek_at(1) == Some(&Token::To) {
+                    if self.peek() == &Token::Comma
+                        && matches!(self.peek_at(1), Some(Token::To | Token::Colon))
+                    {
                         self.advance();
                     }
                     let target = if self.peek() == &Token::To {
@@ -23401,5 +23442,50 @@ mod tests {
         let tokens = lexer.tokenize().unwrap();
         let mut parser = Parser::new(tokens);
         parser.parse().expect("must parse");
+    }
+
+    /// Batch 36 (007): COM dual-interface headers put a dispatch id between
+    /// the member name and its parameter list, and declare [propget] members
+    /// with `PROPERTY GET`.  Both must be parsed so late-bound result coercion
+    /// can see `responseText AS WSTRING`.
+    #[test]
+    fn interface_property_get_with_dispid_parses_return_type() {
+        let src = "INTERFACE IServerXMLHTTPRequest2\n  INHERIT IDispatch\n  METHOD open <1> (BYVAL bstrMethod AS WSTRING)\n  PROPERTY GET responseText <10> () AS WSTRING\nEND INTERFACE\n";
+        let mut lexer = Lexer::new(src, None);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse().expect("interface header must parse");
+        let id = program
+            .interfaces
+            .iter()
+            .find(|i| i.name == "ISERVERXMLHTTPREQUEST2")
+            .expect("interface not parsed");
+        let open = id
+            .methods
+            .iter()
+            .find(|m| m.name == "OPEN")
+            .expect("METHOD open not parsed");
+        assert_eq!(open.params.len(), 1, "dispid must be skipped before params");
+        assert!(!open.is_property);
+        let prop = id
+            .methods
+            .iter()
+            .find(|m| m.name == "RESPONSETEXT")
+            .expect("PROPERTY GET responseText not parsed");
+        assert!(prop.is_property);
+        assert_eq!(prop.return_type, Some(PbType::WString));
+    }
+
+    /// Batch 36 (008): a colon statement separator right after `DIALOG DOEVENTS`
+    /// must not be treated as the start of the optional sleep expression.
+    #[test]
+    fn dialog_doevents_before_colon_parses() {
+        let src = "FUNCTION PBMAIN() AS LONG\n  DIALOG DOEVENTS : DIALOG DOEVENTS\nEND FUNCTION\n";
+        let mut lexer = Lexer::new(src, None);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        parser
+            .parse()
+            .expect("DIALOG DOEVENTS before colon must parse");
     }
 }

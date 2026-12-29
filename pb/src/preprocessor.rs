@@ -1591,8 +1591,21 @@ impl Preprocessor {
                     emitted_text = format!("{}{}{}", indent, stmt, rest);
                 }
             }
+            // `%DEF(name)` is not limited to `#IF` guards: ordinary source
+            // statements such as `IF %DEF(%DEBUG) THEN` evaluate it to PB
+            // truth (-1 defined, 0 not defined) before the parser sees them
+            // (batch36 021).
+            emitted_text = rewrite_def_calls(&emitted_text, &self.defined_this_pass);
             if let Some(p) = &prefix {
-                emitted_text = format!("{}{}", p, emitted_text);
+                // Keep the source line's leading indentation before the prefix
+                // text.  `PREFIX "a_lngLocations"` followed by `    (1).X = ...`
+                // must become `    a_lngLocations(1).X = ...`; prepending the
+                // prefix ahead of the spaces produced `a_lngLocations    (1).X`
+                // and the parser treated it as a function call followed by a
+                // stray dot (batch36 024).
+                let body = emitted_text.trim_start();
+                let indent_len = emitted_text.len() - body.len();
+                emitted_text = format!("{}{}{}", &emitted_text[..indent_len], p, body);
             }
             for piece in emitted_text.split('\n') {
                 lines.push(SourceLine {
@@ -3433,6 +3446,65 @@ fn strip_comment(s: &str) -> String {
     s.trim().to_string()
 }
 
+/// Replace ordinary-source `%DEF(%NAME)` / `%DEF(NAME)` calls with `-1` when
+/// the equate was defined so far in this pass (including SDK built-ins) and
+/// `0` otherwise.  Strings and trailing `'` comments are copied untouched.
+fn rewrite_def_calls(text: &str, defined: &HashSet<String>) -> String {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+    let mut in_string = false;
+    while i < len {
+        let b = bytes[i];
+        if in_string {
+            let ch = text[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            if b == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if b == b'\'' {
+            // Comment to end of line: leave the rest verbatim.
+            out.push_str(&text[i..]);
+            break;
+        }
+        if b == b'%' && i + 4 <= len && text[i..i + 4].eq_ignore_ascii_case("%DEF") {
+            let mut j = i + 4;
+            while j < len && bytes[j].is_ascii_whitespace() && bytes[j] != b'\n' {
+                j += 1;
+            }
+            if j < len && bytes[j] == b'(' {
+                if let Some(rel) = text[j + 1..].find(')') {
+                    let close = j + 1 + rel;
+                    let name = text[j + 1..close].trim();
+                    if !name.is_empty() {
+                        let bare = name.trim_start_matches('%');
+                        let is_defined = defined
+                            .iter()
+                            .any(|k| k.trim_start_matches('%').eq_ignore_ascii_case(bare));
+                        out.push_str(if is_defined { "-1" } else { "0" });
+                        i = close + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 /// Rewrite a `DATA ...` line so every *unquoted* item becomes a quoted string
 /// literal, keeping its text verbatim (CHW DATA_statement.htm: unquoted items
 /// are trimmed of leading/trailing spaces but otherwise preserved).  The
@@ -3993,5 +4065,32 @@ mod batch35_macro_tests {
         let (bare, changed) = Preprocessor::expand_single_macros_once("x = NMHeader", &macros);
         assert!(changed);
         assert_eq!(bare, "x = NMHEADERW");
+    }
+}
+
+#[cfg(test)]
+mod batch36_def_tests {
+    use super::*;
+
+    /// Batch 36 (021): `%DEF(%DEBUG)` also appears in ordinary statements,
+    /// not just `#IF` guards.  Defined equates become PB truth -1, missing
+    /// ones 0; strings and trailing comments stay verbatim.
+    #[test]
+    fn rewrite_def_calls_in_ordinary_statements() {
+        let defined: HashSet<String> = ["%DEBUG".to_string()].into_iter().collect();
+        assert_eq!(
+            rewrite_def_calls("  IF %DEF(%DEBUG) THEN", &defined),
+            "  IF -1 THEN"
+        );
+        assert_eq!(
+            rewrite_def_calls("  IF NOT %DEF(%DEBUG) THEN", &defined),
+            "  IF NOT -1 THEN"
+        );
+        assert_eq!(
+            rewrite_def_calls("  IF %DEF(MISSING) THEN", &defined),
+            "  IF 0 THEN"
+        );
+        let untouched = "  s = \"%DEF(%DEBUG)\" ' %DEF(%DEBUG)";
+        assert_eq!(rewrite_def_calls(untouched, &defined), untouched);
     }
 }

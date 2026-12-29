@@ -24161,11 +24161,29 @@ static long __stdcall pb_wndproc(void* hWnd, unsigned int Msg, unsigned int wPar
        call pb_dialog_cb; a non-zero return from the callback is the brush
        handle to use, zero means default. */
     if (Msg >= 0x0132 && Msg <= 0x0138) {
-        void* br = pb_ctlcolor_brush((void*)lParam, (void*)wParam);
-        if (br) return (long long)(size_t)br;
+        int reg = 0, cri;
+        for (cri = 0; cri < PB_CTL_COLOR_SLOTS; cri++) {
+            if (pb_ctl_clr_set[cri] && pb_ctl_clr_ctl[cri] == (void*)lParam) {
+                reg = 1;
+                break;
+            }
+        }
+        if (reg) {
+            void* br = pb_ctlcolor_brush((void*)lParam, (void*)wParam);
+            if (br) return (long long)(size_t)br;
+        }
+        /* A program's own WM_CTLCOLOR* handler must run before the
+           default label/button brush, otherwise the runtime's opaque
+           dialog-face brush hides callbacks such as PBcodec's yellow
+           banner (%WM_CTLCOLORSTATIC -> COLOR_INFOBK).  Registered
+           CONTROL SET COLOR slots keep the historical precedence. */
         if (pb_dialog_cb_for(hWnd)) {
             long long r = pb_invoke_dialog_cb(pb_dialog_cb_for(hWnd), hWnd, Msg, wParam, lParam, 0, 0);
             if (r) return (long)r;
+        }
+        {
+            void* br = pb_ctlcolor_brush((void*)lParam, (void*)wParam);
+            if (br) return (long long)(size_t)br;
         }
     }
     if (Msg == 0x020A) /* WM_MOUSEWHEEL */ {

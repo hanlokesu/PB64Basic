@@ -574,7 +574,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (954 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 520 (v0.2.315). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 521 (v0.2.316). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 521 (v0.2.316): gsfsoftware/Tutorials batch 36 - 50 fresh samples; 13 identical, 8 near, 8 nondeterministic, 3 environment_diff, 2 PB/DLL string-ABI, 2 no-window, 1 source_oob, 8 DLL-only, 5 compile_failed; 0 unexplained diff; compile layer PB64 x64 45/50, i686 45/50, PB/Win 10 50/50; root-cause fixes in preprocessor, parser, codegen, runtime and builtin equates; evidence MP4.
 > batch 520 (v0.2.315): gsfsoftware/Tutorials batch 35 - 50 fresh samples; 20 identical, 6 environment_diff, 5 near, 2 nondeterministic, 2 pb64_extra, 2 PB/DLL string-ABI, 3 no-window, 5 DLL-only, 5 compile_failed; 0 unexplained diff; compile layer PB64 x64 45/50, i686 45/50, PB/Win 10 50/50; root-cause fixes in preprocessor, parser, codegen and runtime; evidence MP4.
 > batch 519 (v0.2.314): issue #14 fix - HIINT and LOINT builtins matching PB/Win 10, plus PB/Win 10 builtin equates %SC_MONITORPOWER and %SC_SCREENSAVE; batch519_test self-check; coverage +2 rows (954 rows, 920 implemented, 922 available).
 > batch 518 (v0.2.313): batch34 follow-up fixes - CONTROL ADD scalar i32, SUB REDIM prescan and bare REDIM type inheritance, SHELL message-pump wait; 32 identical, 10 nondeterministic, 1 environment_diff, 2 semantic_equivalent_no_window, 2 dll_no_run, 1 near, 1 source_defect, 1 source_oob; 0 diff / 0 size_mismatch / 0 no_pair / 0 unexplained.
@@ -1426,6 +1427,20 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.316 (2026-12-29)
+
+**Batch 36 / batch 521**: 50 fresh `gsfsoftware/Tutorials` samples verified through compile, run and semantic layers; original BAS files unchanged. Reviewed outcomes: 13 identical, 8 near, 8 nondeterministic, 3 environment_diff, 2 PB/DLL string-ABI, 2 semantic_equivalent_no_window, 1 source_oob, 8 DLL-only, 5 compile_failed; 0 unexplained diff.
+
+- **Compile layer**: PB64 x64 45/50 and i686 45/50; PB/Win 10 50/50. The five PB64 failures (020, 021, 022, 030, 031) set `%MLGSLL=1` and link the 32-bit-only `MLG.SLL`; DLL declarations are skipped, so PB64 reports unknown `MLG_INIT`. No 64-bit SLL source exists.
+- **Preprocessor**: `%DEF(...)` expands as a compile-time test in ordinary statements (for example `IF %DEF(%DEBUG) THEN`), while a quoted `"%DEF(%DEBUG)"` stays literal.
+- **Parser**: accepts `COM INTERFACE` `METHOD`/`PROPERTY` declarations with `dispid`, indented `(n).field` statements inside `PREFIX`, and a colon statement separator after `DIALOG DOEVENTS`.
+- **Codegen**: late-bound COM `PROPERTY GET` results use the declared return type (for example `AS WSTRING`).
+- **Runtime**: a program `WM_CTLCOLORSTATIC` callback runs before the built-in LABEL color fallback, so a dialog handler applies to LABEL controls that have no registered `CONTROL SET COLOR` slot (sample 008 banner).
+- **Builtin equates**: `%DS_NOFAILCREATE` corrected from `0x00000800` to `0x00000010`, matching PB/Win 10 and separating it from `%DS_CENTER`.
+- **Self-check**: new `examples/batch521_test.bas` passes on PB64 x64, PB64 i686 and PB/Win 10 with `BATCH521=ok FAILURES:0`. Unit tests: pb 26/26 and pbcompiler 11/11.
+- **Gates**: fmt and clippy clean; compile-all x64 590/0 and i686 590/0; all-headless 426 compiled / 422 ran ok / 0 failed / 0 timed out / 4 no-exe.
+- **Evidence**: batch 36 comparison video (92.0 s, 1380 frames, 1920x1080) attached to the release; i686 witness screenshots and per-sample result JSON are retained locally.
+
 ### v0.2.315 (2026-12-28)
 
 **Batch 35 / batch 520**: 50 fresh `gsfsoftware/Tutorials` samples verified through compile, run and semantic layers; original BAS files unchanged. Reviewed outcomes: 20 identical, 6 environment_diff, 5 near, 2 nondeterministic, 2 pb64_extra, 2 PB/DLL string-ABI, 3 no-window, 5 DLL-only, 5 compile_failed; 0 unexplained diff.
