@@ -1,7 +1,7 @@
 # PB64Basic
 
 [**Latest changes**](https://github.com/hanlokesu/PB64Basic/releases) · [**Download latest**](https://github.com/hanlokesu/PB64Basic/releases/latest)  
-[**How to use**](#getting-started-new-users) · [**Documentation map**](docs/INDEX.md) · [**JK-IDE integration**](jkide/README-jkide.md) · [**PB/CC**](docs/PBCC.md) · [**PB64Basic Android**](PB64Basic-Android/README.md) · [**PB64Basic x64**](docs/TARGETS.md#x64-target) · [**PB64Basic x86**](docs/TARGETS.md#x86-target) · [**PB64Basic CHM**](jkide/README.md#pb64basic-chm) · [**SQLite**](#sqlite-with-pb64basic) · [**Comparison videos**](#comparison-videos)
+[**How to use**](#getting-started-new-users) · [**Documentation map**](docs/INDEX.md) · [**JK-IDE integration**](jkide/README-jkide.md) · [**PB/CC**](docs/PBCC.md) · [**PB64Basic Android**](PB64Basic-Android/README.md) · [**PB64Basic x64**](docs/TARGETS.md#x64-target) · [**PB64Basic x86**](docs/TARGETS.md#x86-target) · [**PB64Basic CHM**](jkide/README.md#pb64basic-chm) · [**RMChart**](#rmchart-with-pb64basic) · [**SQLite**](#sqlite-with-pb64basic) · [**Comparison videos**](#comparison-videos)
 
 [![CI](https://github.com/hanlokesu/PB64Basic/actions/workflows/ci.yml/badge.svg)](https://github.com/hanlokesu/PB64Basic/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/hanlokesu/PB64Basic)](https://github.com/hanlokesu/PB64Basic/releases)
@@ -21,6 +21,33 @@ Prebuilt Windows binaries are on the [Releases page](https://github.com/hanlokes
 PB64Basic began as a fork of [benstopics/powerbasilisk](https://github.com/benstopics/powerbasilisk). Early releases fixed an upstream linker-flag bug and added statements that upstream silently dropped; the current tree has since moved far beyond that initial scope. The changelog below is the authoritative history.
 
 > The old `hanlokesu/powerbasilisk` URL resolves to this repository.
+
+## RMChart with PB64Basic
+
+PB64Basic ships a clean-room 64-bit replacement for RMChart 4.12 (`RMCHART.dll`), built from the public `rmchart.inc` API declarations. It exports all 186 `RMC_*` functions declared there, so existing PowerBASIC code that does `#INCLUDE "rmchart.inc"` and links `LIB "RMCHART.DLL"` compiles unchanged for x64 when the files are beside the source.
+
+- **Bundled 64-bit files (`rmchart\`)**:
+  - `RMCHART.dll` — 64-bit (x86-64) clean-room DLL, 186 `RMC_*` exports.
+  - `rmchart.inc` — original RMChart 4.12 include file, unmodified.
+  - `RMCHART.bas` — clean-room source; rebuild with `PB64Basic.exe build RMCHART.bas --dll --target x86_64-pc-windows-msvc --runtime-lib pb_runtime_x64.obj`.
+  - `README.md` — file list, usage and scope.
+- **How to use (x64)**:
+  1. Copy `rmchart\rmchart.inc` and `rmchart\RMCHART.dll` beside your `.bas` source.
+  2. Compile with PB64Basic x64 (command line or JK-IDE **PB64Basic (64bit)**).
+  3. Keep `RMCHART.dll` beside the output EXE. No source changes are needed.
+- **How to use (i686 / 32-bit)**: use the original 32-bit `rmchart.dll` with the same `rmchart.inc` beside your source. Never mix the 32-bit and 64-bit DLLs. The PB64Basic release zip does not contain the original 32-bit `rmchart.dll`; get the original RMChart package from the GitHub-hosted copy of `RMCHART.zip` under the [v0.2.318 release assets](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.318/RMCHART.zip) if the old `rmchart.com` download is unavailable.
+- **Original RMChart examples (optional, original publisher links, not mirrored here)**: the RMChart 4.12 package includes `PieChart.bas` and `Test.bas`; the GSFSoftware PowerBASIC tutorial site publishes further RMChart examples. These third-party files are not redistributed with PB64Basic - download them from the original site:
+  - Tutorial index: https://gsfsoftware.co.uk/PBTutorials/Keywords/CHARTS.html
+  - RMChart introduction: https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/ThirdParty_RMChart.zip
+  - Generic Pie chart generator: https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/ThirdParty_RMChart_PieChart.zip
+  - Generic Bar chart generator: https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/ThirdParty_RMChart_BarChart.zip
+  - Active chart application: https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/ThirdParty_RMChart_ActiveChart.zip
+  - Dashboards Part 1: https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/RMCHART.zip
+  - Dashboards Part 2-5: https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/Projects_Dashboards_part2.zip , https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/Projects_Dashboards_part3.zip , https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/Projects_Dashboards_part4.zip , https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/Projects_Dashboards_part5.zip
+  - Unzip a tutorial beside `rmchart.inc`, replace the bundled `rmchart.dll` with `rmchart\RMCHART.dll` for an x64 build (keep the original 32-bit DLL for an i686 build), then compile the `.bas` unchanged.
+- **Verified**: all 186 `rmchart.inc` functions are implemented and exported. Ten collected original RMChart samples (official `PieChart.bas` and `Test.bas`, plus the GSFSoftware ActiveChart, GenericBarChartGenerator, GenericPieChartGenerator and Dashboards Part 1-5 sources) compile unchanged and run with both the 32-bit original DLL and the 64-bit replacement; `examples\batch523_test.bas` is the headless self-check (`BATCH523=ok FAILURES:0`), and an all-API compile/run probe calls all 186 functions.
+- **Scope and limits**: this is an API-compatible implementation, not a pixel-identical copy. Many newer setters store state that the renderer does not yet consume; tooltips return 0; zoom and magnifier only store state; one chart control is tracked at a time; `RMC_Draw2Printer` was verified with a DC rather than printer hardware.
+- **Notice**: RMChart is Copyright (C) 2004-2005 Rainer Morgen (rmchart.com, now offline). `rmchart.inc` is the original unmodified include file; `RMCHART.dll` and `RMCHART.bas` are an independent clean-room implementation and contain no code or data from the original `rmchart.dll`. As the original licence requires, applications that ship RMChart must mention that they use RMChart.
 
 ## SQLite with PB64Basic
 
@@ -574,7 +601,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (954 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 522 (v0.2.317). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 523 (v0.2.318). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 523 (v0.2.318) - RMChart 64-bit clean-room DLL (186/186 APIs) bundled in rmchart\; x64 replacement DLL, original rmchart.inc, 10 original samples verified; batch523_test self-check.
 > batch 522 (v0.2.317): gsfsoftware/Tutorials batch 37 - 50 fresh samples; 11 identical, 14 near, 5 nondeterministic, 3 environment_diff, 2 PB/DLL array and string-ABI, 1 no-window, 1 source_oob, 2 DLL-only, 11 compile_failed; 0 unexplained diff; compile layer PB64 x64 39/50, i686 39/50, PB/Win 10 50/50; no compiler or runtime source change; evidence MP4.
 > batch 521 (v0.2.316): gsfsoftware/Tutorials batch 36 - 50 fresh samples; 13 identical, 8 near, 8 nondeterministic, 3 environment_diff, 2 PB/DLL string-ABI, 2 no-window, 1 source_oob, 8 DLL-only, 5 compile_failed; 0 unexplained diff; compile layer PB64 x64 45/50, i686 45/50, PB/Win 10 50/50; root-cause fixes in preprocessor, parser, codegen, runtime and builtin equates; evidence MP4.
 > batch 520 (v0.2.315): gsfsoftware/Tutorials batch 35 - 50 fresh samples; 20 identical, 6 environment_diff, 5 near, 2 nondeterministic, 2 pb64_extra, 2 PB/DLL string-ABI, 3 no-window, 5 DLL-only, 5 compile_failed; 0 unexplained diff; compile layer PB64 x64 45/50, i686 45/50, PB/Win 10 50/50; root-cause fixes in preprocessor, parser, codegen and runtime; evidence MP4.
@@ -1429,6 +1457,20 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.318 (2026-12-29)
+
+**RMChart 64-bit clean-room DLL (186/186 APIs)**: PB64Basic now ships `rmchart\RMCHART.dll`, an x64 replacement for RMChart 4.12 built from the public `rmchart.inc` API declarations. Existing PowerBASIC source that does `#INCLUDE "rmchart.inc"` and links `LIB "RMCHART.DLL"` compiles unchanged for x64.
+
+- **RMChart bundle (`rmchart\`)**: `RMCHART.dll` (186 `RMC_*` exports verified), original unmodified `rmchart.inc`, clean-room source `RMCHART.bas`, and `README.md`. The PB64Basic zip does not include the original 32-bit `rmchart.dll`.
+- **Usage**: x64 copies `rmchart.inc` and `RMCHART.dll` beside the source and compiles with PB64Basic x64; i686 uses the original 32-bit `rmchart.dll` with the same include. Never mix architectures.
+- **Original package asset**: the unmodified RMChart 4.12 setup zip is hosted as a separate GitHub release asset `RMCHART.zip` (SHA256 D71537B3D806270F34E145893FBB6480E09CCEB51236EEA213D085C587B58B3D); the README links to it for 32-bit users and for the original `PieChart.bas` and `Test.bas` examples.
+- **Original examples**: README links the original GSFSoftware tutorial pages and zip downloads (not mirrored on GitHub); no third-party `.bas` files are redistributed.
+- **Verified**: ten collected original RMChart samples (official `PieChart.bas` and `Test.bas`; GSFSoftware ActiveChart, GenericBarChartGenerator, GenericPieChartGenerator and Dashboards Part 1-5) compile unchanged and run with both the 32-bit original DLL and the 64-bit replacement. An all-API compile/run probe calls all 186 functions.
+- **Self-check**: `examples\batch523_test.bas` compiles and runs headless with `BATCH523=ok FAILURES:0` on x64 (version 4.12, chart on DC, region, grid, data axis, label axis, bar series, PNG export).
+- **Builtin equates**: `%OFN_PATHMUSTEXIST`, `%PD_RETURNDC` and `%PD_SHOWHELP` added with PB/Win 10 probe values (2048, 256, 2048), removing unknown-equate warnings in RMChart samples.
+- **Scope**: API-complete and export-complete, not pixel-identical. Many newer setters only store state, tooltips return 0, zoom and magnifier only store state, one chart control is tracked at a time, and `RMC_Draw2Printer` was verified with a DC rather than printer hardware.
+- **Docs**: new README section `RMChart with PB64Basic` before `JK-IDE Integration and PB64Basic Help`; new `Charts` entry in `docs/INDEX.md`; RMChart notice in `THIRD-PARTY-NOTICES.md`.
+
 ### v0.2.317 (2026-12-29)
 
 **Batch 37 validation sweep**: 50 fresh `gsfsoftware/Tutorials` samples verified through compile, run and semantic layers; original BAS files unchanged. Reviewed outcomes: 11 identical, 14 near, 5 nondeterministic, 3 environment_diff, 2 PB/DLL array and string-ABI, 1 semantic_equivalent_no_window, 1 source_oob, 2 DLL-only, 11 compile_failed; 0 unexplained diff. No compiler or runtime source changes.

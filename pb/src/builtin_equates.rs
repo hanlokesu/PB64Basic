@@ -306,6 +306,15 @@ pub const PB_BUILTIN_EQUATES: &[(&str, i64)] = &[
     ("%OFN_ALLOWMULTISELECT", 0x00000200),
     ("%OFN_OVERWRITEPROMPT", 0x00000002),
     ("%OFN_FILEMUSTEXIST", 0x00001000),
+    /* PBWin 10 built-ins verified with a PBWIN.EXE probe (2026-12-29):
+    %OFN_PATHMUSTEXIST=2048, %PD_RETURNDC=256, %PD_SHOWHELP=2048.
+    pbwinapi3_107\CommDlg.inc carries these three definitions as comments
+    with trailing "???", so PB64Basic used to fold them to 0 with
+    "unknown equate" warnings in RMChart samples (Display Open/Save and
+    PrinterDialog calls). */
+    ("%OFN_PATHMUSTEXIST", 0x00000800),
+    ("%PD_RETURNDC", 0x00000100),
+    ("%PD_SHOWHELP", 0x00000800),
     ("%NORMAL_PRIORITY_CLASS", 0x00000020),
     ("%SC_CLOSE", 0x0000F060),
     ("%SC_RESTORE", 0x0000F120),

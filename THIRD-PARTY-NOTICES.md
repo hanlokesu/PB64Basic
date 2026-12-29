@@ -78,3 +78,21 @@ SQLite is in the public domain. The official copyright page
 modify, publish, use, compile, sell, or distribute the original SQLite code in
 source or compiled binary form for any purpose, commercial or non-commercial.
 No license is required.
+
+## RMChart 4.12 (Rainer Morgen) - clean-room 64-bit compatibility DLL
+
+Folder in the release package: `rmchart\`
+
+- `rmchart\rmchart.inc` - original RMChart 4.12 include file, unmodified.
+- `rmchart\RMCHART.dll` - independent clean-room 64-bit implementation built
+  from the public `rmchart.inc` API declarations with Windows GDI+ / GDI.
+- `rmchart\RMCHART.bas` - clean-room source for that DLL.
+
+RMChart is Copyright (C) 2004-2005 Rainer Morgen (rmchart.com, now offline).
+The original licence allows royalty-free use and distribution of `rmchart.dll`
+and `rmchart.ocx` with an application provided the application mentions that
+it uses RMChart; it prohibits decompiling, modifying or creating derivative
+works from the original binary. No original RMChart binary code or data is
+included in `RMCHART.dll` or `RMCHART.bas`. The original 32-bit `rmchart.dll`
+is not included in the PB64Basic release zip; a GitHub-hosted copy of the
+original `RMCHART.zip` package is provided as a separate release asset.
