@@ -18,6 +18,12 @@ existing PowerBASIC code uses both:
   original PowerBASIC SLL offers.
 - `MLG.lib` — import library for the DLL route when a tool chain wants one.
 
+With PB64Basic x64, a bare `LIB "MLG.DLL"` resolves to the shipped `mlg\MLG.dll`,
+and a bare `#LINK "MLG.SLL"` resolves to `mlg\MLG.SLL` with its prototype block.
+Explicit paths are left unchanged; i686 builds use the user's 32-bit files. Keep
+`MLG.dll` beside the output EXE for distribution — if the packaged path is
+missing, the runtime retries the bare DLL name.
+
 ## Source
 
 - `MLG.bas` — DLL entry (`#COMPILE DLL`, 15 exports, includes the body).

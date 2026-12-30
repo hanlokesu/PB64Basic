@@ -14057,7 +14057,7 @@ void pb_import_close(void* hndl) {
    process lifetime, matching PBWin's implicit import lifetime. */
 #define PB_DYN_CACHE_SLOTS 64
 typedef struct {
-    char lib[260];
+    char lib[520];
     char proc[128];
     void* fp;
 } pb_dyn_cache_entry;
@@ -14138,6 +14138,18 @@ void* pb_dyn_proc(const char* lib, const char* proc) {
         }
     }
     void* mod = LoadLibraryA(lib);
+    if (!mod) {
+        /* The compiler may embed an absolute path to a DLL bundled in its
+           install folder (64-bit RMChart/MLG redirect).  If the EXE was moved
+           to another machine where that path no longer exists, retry by bare
+           file name so a copy placed beside the EXE still loads. */
+        const char* base = lib;
+        const char* p;
+        for (p = lib; *p; ++p) {
+            if (*p == '\\' || *p == '/') base = p + 1;
+        }
+        if (base != lib && *base) mod = LoadLibraryA(base);
+    }
     if (!mod) return (void*)pb_dyn_missing;
     void* fp = pb_dyn_lookup_ci(mod, proc);
     if (!fp) { FreeLibrary(mod); return (void*)pb_dyn_missing; }

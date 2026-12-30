@@ -820,6 +820,20 @@ fn compile_file(
     let mut preprocessor = Preprocessor::new();
     preprocessor.set_target(&opts.target);
     preprocessor.set_build_mode(opts.exe_mode, opts.dll_mode, opts.sll_mode);
+    // 64-bit bundle redirects for existing PowerBASIC sources that stay
+    // unchanged (`#INCLUDE "rmchart.inc"`, `#LINK "MLG.SLL"`).  The 32-bit
+    // target never registers these, so user-supplied original files win.
+    let target_lower = opts.target.to_ascii_lowercase();
+    if target_lower.contains("x86_64") || target_lower.contains("aarch64") {
+        for (name, rel) in [
+            ("rmchart.inc", "rmchart\\rmchart.inc"),
+            ("MLG.SLL", "mlg\\MLG.SLL"),
+        ] {
+            if let Some(p) = codegen::find_bundled_asset(rel) {
+                preprocessor.add_resolve_override(name, &p);
+            }
+        }
+    }
     for dir in include_dirs {
         preprocessor.add_include_dir(dir);
     }

@@ -5,6 +5,18 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.320 (2026-12-30)
+
+**Varargs call fix (BBS topic 23) and 64-bit RMChart/MLG auto-redirect**: two changes for existing PowerBASIC source. The compiler now passes `OPTIONAL BYREF ANY` varargs the way PB/Win 10 does, and x64 builds automatically find the bundled RMChart and MLG files without editing source paths.
+
+- **BBS topic 23 root cause**: a bare `ANY` parameter (written without `AS`, as in `OPTIONAL BYREF ANY`) was parsed as a real `VARIANT`. A call-site scalar then became a 16-byte VARIANT container, so a `wsprintfA` call took 63 stack slots (`add esp, 252`) instead of 18 slots (72 bytes).
+- **Call fix**: `BYVAL` on an `ANY` parameter now passes one pointer-width slot; an omitted optional `ANY` pushes a zero slot, matching the PB/Win 10 gold build (its `VarArgDemo` disassembly shows `push 0` and `add esp, 0x40`).
+- **64-bit RMChart and MLG auto-redirect**: on an x64 build, a bare `#INCLUDE "rmchart.inc"` reads `rmchart\rmchart.inc`, a bare `LIB "RMCHART.DLL"` links `rmchart\RMCHART.dll`, a bare `LIB "MLG.DLL"` links `mlg\MLG.dll`, and a bare `#LINK "MLG.SLL"` links `mlg\MLG.SLL` from the installed PB64Basic folder. Explicit paths with a drive or slash are never redirected, and all i686 builds keep using the user's own 32-bit files.
+- **Runtime fallback**: if the packaged DLL path no longer exists when the EXE runs (for example after moving the EXE to another machine), the runtime retries the DLL by bare file name, so a copy beside the EXE still loads.
+- **Self-check**: `examples\batch526_vararg_any_test.bas` compiles and runs headless on x64 and i686 with `FAILURES: 0`; it covers the original `wsprintfA` demo, negative and `%lu` values, `STRPTR` and all 16 optional slots.
+- **Verified**: the original `VarArgDemo.bas` compiles on x64 and i686 and shows identical output; the i686 stack cleanup is 72 bytes. Existing RMChart and MLG samples compile unchanged through the redirect, and the full x64/i686 example suites pass.
+- **Docs**: README sections for RMChart and MLG now describe the automatic x64 lookup and the runtime fallback.
+
 ### v0.2.319 (2026-12-30)
 
 **MLG 64-bit clean-room control (DLL + SLL)**: PB64Basic now ships `mlg\MLG.dll`, `mlg\MLG.SLL` and `mlg\MLG.lib`, an x64 replacement for MyLittleGrid (`MYLITTLEGRID`) built from the public `MLG.INC` declarations. Existing PowerBASIC source that includes its own `MLG.INC` compiles unchanged for x64, on both the run-time DLL route and the static SLL route.

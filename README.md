@@ -24,7 +24,7 @@ PB64Basic began as a fork of [benstopics/powerbasilisk](https://github.com/benst
 
 ## RMChart with PB64Basic
 
-PB64Basic ships a clean-room 64-bit replacement for RMChart 4.12 (`RMCHART.dll`), built from the public `rmchart.inc` API declarations. It exports all 186 `RMC_*` functions declared there, so existing PowerBASIC code that does `#INCLUDE "rmchart.inc"` and links `LIB "RMCHART.DLL"` compiles unchanged for x64 when the files are beside the source.
+PB64Basic ships a clean-room 64-bit replacement for RMChart 4.12 (`RMCHART.dll`), built from the public `rmchart.inc` API declarations. It exports all 186 `RMC_*` functions declared there, so existing PowerBASIC code that does `#INCLUDE "rmchart.inc"` and links `LIB "RMCHART.DLL"` compiles unchanged for x64: the compiler resolves those bare file names to the bundled `rmchart\` files.
 
 - **Bundled 64-bit files (`rmchart\`)**:
   - `RMCHART.dll` — 64-bit (x86-64) clean-room DLL, 186 `RMC_*` exports.
@@ -32,9 +32,9 @@ PB64Basic ships a clean-room 64-bit replacement for RMChart 4.12 (`RMCHART.dll`)
   - `RMCHART.bas` — clean-room source; rebuild with `PB64Basic.exe build RMCHART.bas --dll --target x86_64-pc-windows-msvc --runtime-lib pb_runtime_x64.obj`.
   - `README.md` — file list, usage and scope.
 - **How to use (x64)**:
-  1. Copy `rmchart\rmchart.inc` and `rmchart\RMCHART.dll` beside your `.bas` source.
-  2. Compile with PB64Basic x64 (command line or JK-IDE **PB64Basic (64bit)**).
-  3. Keep `RMCHART.dll` beside the output EXE. No source changes are needed.
+  1. Compile with PB64Basic x64 (command line or JK-IDE **PB64Basic (64bit)**). A bare `#INCLUDE "rmchart.inc"` and `LIB "RMCHART.DLL"` resolve to the bundled `rmchart\` files automatically, so no copy is needed; an explicit path is left unchanged.
+  2. Keep `RMCHART.dll` beside the output EXE when you distribute the program. If the compiler's own path is not present on the target machine, the runtime retries the DLL by bare file name beside the EXE.
+  3. No source changes are needed.
 - **How to use (i686 / 32-bit)**: use the original 32-bit `rmchart.dll` with the same `rmchart.inc` beside your source. Never mix the 32-bit and 64-bit DLLs. The PB64Basic release zip does not contain the original 32-bit `rmchart.dll`; get the original RMChart package from the GitHub-hosted copy of `RMCHART.zip` under the [v0.2.318 release assets](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.318/RMCHART.zip) if the old `rmchart.com` download is unavailable.
 - **Original RMChart examples (optional, original publisher links, not mirrored here)**: the RMChart 4.12 package includes `PieChart.bas` and `Test.bas`; the GSFSoftware PowerBASIC tutorial site publishes further RMChart examples. These third-party files are not redistributed with PB64Basic - download them from the original site:
   - Tutorial index: https://gsfsoftware.co.uk/PBTutorials/Keywords/CHARTS.html
@@ -44,7 +44,7 @@ PB64Basic ships a clean-room 64-bit replacement for RMChart 4.12 (`RMCHART.dll`)
   - Active chart application: https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/ThirdParty_RMChart_ActiveChart.zip
   - Dashboards Part 1: https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/RMCHART.zip
   - Dashboards Part 2-5: https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/Projects_Dashboards_part2.zip , https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/Projects_Dashboards_part3.zip , https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/Projects_Dashboards_part4.zip , https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/Projects_Dashboards_part5.zip
-  - Unzip a tutorial beside `rmchart.inc`, replace the bundled `rmchart.dll` with `rmchart\RMCHART.dll` for an x64 build (keep the original 32-bit DLL for an i686 build), then compile the `.bas` unchanged.
+  - Unzip a tutorial and compile its `.bas` unchanged. For an x64 build the bare include and DLL names resolve to the bundled `rmchart\` files automatically; for an i686 build keep the tutorial's original 32-bit `rmchart.dll` and `rmchart.inc`.
 - **Verified**: all 186 `rmchart.inc` functions are implemented and exported. Ten collected original RMChart samples (official `PieChart.bas` and `Test.bas`, plus the GSFSoftware ActiveChart, GenericBarChartGenerator, GenericPieChartGenerator and Dashboards Part 1-5 sources) compile unchanged and run with both the 32-bit original DLL and the 64-bit replacement; `examples\batch523_test.bas` is the headless self-check (`BATCH523=ok FAILURES:0`), and an all-API compile/run probe calls all 186 functions.
 - **Scope and limits**: this is an API-compatible implementation, not a pixel-identical copy. Many newer setters store state that the renderer does not yet consume; tooltips return 0; zoom and magnifier only store state; one chart control is tracked at a time; `RMC_Draw2Printer` was verified with a DC rather than printer hardware.
 - **Notice**: RMChart is Copyright (C) 2004-2005 Rainer Morgen (rmchart.com, now offline). `rmchart.inc` is the original unmodified include file; `RMCHART.dll` and `RMCHART.bas` are an independent clean-room implementation and contain no code or data from the original `rmchart.dll`. As the original licence requires, applications that ship RMChart must mention that they use RMChart.
@@ -67,7 +67,7 @@ PB64Basic ships a self-contained SQLite 3.55.0 bundle for both the x64 and i686 
 
 ## MLG with PB64Basic
 
-PB64Basic ships a clean-room 64-bit replacement for MyLittleGrid (`MYLITTLEGRID`), the grid control from James E. Klutho's `MLG.INC` / `MLG.DLL` package, built from the public declarations in that include file. It comes in the same two forms as the original — a DLL loaded at run time and a static-link SLL — so existing source compiles unchanged with its own `MLG.INC` when the matching 64-bit file is beside it.
+PB64Basic ships a clean-room 64-bit replacement for MyLittleGrid (`MYLITTLEGRID`), the grid control from James E. Klutho's `MLG.INC` / `MLG.DLL` package, built from the public declarations in that include file. It comes in the same two forms as the original — a DLL loaded at run time and a static-link SLL — so existing source compiles unchanged with its own `MLG.INC`. On x64, a bare `LIB "MLG.DLL"` or `#LINK "MLG.SLL"` resolves to the bundled `mlg\` files automatically.
 
 - **Bundled 64-bit files (`mlg\`)**:
   - `MLG.dll` — 64-bit (x86-64) clean-room DLL with 15 exports: the 14 names the vendor `MLG.DLL` exports (`MLG_INIT`, `MLG_INITEX`, `MLG_GET`, `MLG_GETZ`, `MLG_GETEX`, `MLG_PUT`, `MLG_PUTZ`, `MLG_PUTEX`, `MLG_ARRAYREDIM`, `MLG_ARRAYREDIMZ`, `MLG_CREATE`, `MLGHSIZERPROC`, `MLGVSIZERPROC`, `MLGTABPROC`) plus `MLG_SETPROPERTY`, which `MLG.INC` declares.
@@ -76,11 +76,11 @@ PB64Basic ships a clean-room 64-bit replacement for MyLittleGrid (`MYLITTLEGRID`
   - `MLG.bas` / `MLG_SLL.bas` / `MLG_body.bas` — clean-room source; rebuild with `PB64Basic.exe build mlg\MLG.bas --target x86_64-pc-windows-msvc --runtime-lib pb_runtime_x64.obj` (use `MLG_SLL.bas` for the SLL).
   - `README.md` — file list, coverage, scope and notice.
 - **How to use (x64, DLL route)**:
-  1. Keep your copy of `MLG.INC` beside your `.bas` source - the author's include file is not redistributed with PB64Basic.
-  2. Copy `mlg\MLG.dll` beside the source.
-  3. Compile with PB64Basic x64 (command line or JK-IDE **PB64Basic (64bit)**), and keep `MLG.dll` beside the output EXE. No source changes are needed.
-- **How to use (x64, SLL route)**: set `%MLGSLL = 1` before `#INCLUDE "MLG.INC"` and `#LINK` the shipped `mlg\MLG.SLL`. With that flag the include file supplies no declarations; the prototypes come from the SLL, exactly as the original PowerBASIC SLL does it. The output EXE is self-contained.
-- **How to use (i686 / 32-bit)**: use the original 32-bit `MLG.DLL` (or `MLG.SLL`) with the same `MLG.INC`. Never mix the 32-bit and 64-bit files.
+  1. Keep your copy of `MLG.INC` beside your `.bas` source or on an include path - the author's include file is not redistributed with PB64Basic.
+  2. Compile with PB64Basic x64 (command line or JK-IDE **PB64Basic (64bit)**). A bare `LIB "MLG.DLL"` resolves to the bundled `mlg\MLG.dll`, so no copy is needed; an explicit path is left unchanged.
+  3. Keep `MLG.dll` beside the output EXE when you distribute the program. If the compiler's own path is not present on the target machine, the runtime retries the DLL by bare file name beside the EXE. No source changes are needed.
+- **How to use (x64, SLL route)**: set `%MLGSLL = 1` before `#INCLUDE "MLG.INC"` and use `#LINK "MLG.SLL"`. On x64 the bare name resolves to the bundled `mlg\MLG.SLL`. With that flag the include file supplies no declarations; the prototypes come from the SLL, exactly as the original PowerBASIC SLL does it. The output EXE is self-contained.
+- **How to use (i686 / 32-bit)**: use the original 32-bit `MLG.DLL` (or `MLG.SLL`) with the same `MLG.INC`; i686 builds are not redirected. Never mix the 32-bit and 64-bit files.
 - **Original MLG examples (optional, original publisher links, not mirrored here)**: the author's `mylittlegrid` page is gone, so the largest surviving collection is Mike G. Green's GSFSoftware PowerBASIC tutorial site plus the PowerBASIC support forum. These third-party files are not redistributed with PB64Basic - download them from the original sites:
   - Tutorial index (MLG category, 26 entries): https://gsfsoftware.co.uk/PBTutorials/Keywords/GRID.html
   - Third-party controls with MLG, Parts 1-7: https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/ThirdParty_MLG_Part1.zip , https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/ThirdParty_MLG_Part2.zip , https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/ThirdParty_MLG_Part3.zip , https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/ThirdParty_MLG_Part4.zip , https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/ThirdParty_MLG_Part5.zip , https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/ThirdParty_MLG_Part6.zip , https://gsfsoftware.co.uk/PBTutorials/TutorialFiles/ThirdParty_MLG_Part7.zip
@@ -91,7 +91,7 @@ PB64Basic ships a clean-room 64-bit replacement for MyLittleGrid (`MYLITTLEGRID`
   - All third-party tutorial packages in one page: https://www.gsfsoftware.co.uk/PBTutorials/Win%203rd%20Party.htm
   - Read the source in the browser instead of unzipping: https://gsfsoftware.co.uk/PBTutorials/HTML_files/16023_MLG_demo_bas.html , https://gsfsoftware.co.uk/PBTutorials/HTML_files/16024_MLG_demo_bas.html , https://gsfsoftware.co.uk/PBTutorials/HTML_files/17031_MLG_grid_bas.html , https://gsfsoftware.co.uk/PBTutorials/HTML_files/23130_MLG_Demo_bas.html , https://gsfsoftware.co.uk/PBTutorials/HTML_files/23188_MLG_Lite_bas.html , https://gsfsoftware.co.uk/PBTutorials/HTML_files/23206_MLG_CodeLibrary_bas.html , https://gsfsoftware.co.uk/PBTutorials/HTML_files/23208_MLG_CodeLibrary_bas.html , https://gsfsoftware.co.uk/PBTutorials/HTML_files/23226_MLG_Lite_bas.html , https://gsfsoftware.co.uk/PBTutorials/HTML_files/27351_MLG_grid_bas.html , https://gsfsoftware.co.uk/PBTutorials/HTML_files/31559_AutoForm_bas.html
   - Forum threads that show MLG in use (FireFly, custom controls): https://www.planetsquires.com/protect/forum/index.php?topic=3375.0 , https://www.planetsquires.com/protect/forum/index.php?topic=3687.0 , https://www.planetsquires.com/protect/forum/index.php?topic=3957.0
-  - Unzip a tutorial, keep its `MLG.INC` beside the `.bas`, replace the bundled 32-bit `MLG.DLL` (or `MLG.SLL`) with the 64-bit file from `mlg\` for an x64 build, then compile the `.bas` unchanged.
+  - Unzip a tutorial, keep its `MLG.INC` beside the `.bas`, and compile the `.bas` unchanged. For an x64 build the bare `LIB "MLG.DLL"` or `#LINK "MLG.SLL"` resolves to the bundled `mlg\` files; for an i686 build keep the tutorial's original 32-bit files.
 - **Verified**: all 201 command-message and notification constants of `MLG.INC` are handled (122 distinct message cases); the 54 remaining names in the author's help are parameter selectors passed in `wParam`/`lParam`, not messages. 46 demo programs built from the 26 GSFSoftware tutorial packages compile unchanged and start on x64: 31 show their grid window, 2 are CSV viewers that first open their own "Select CSV file to load" dialog, 7 AutoForm demos stop on their own configuration-file check and 6 CDEF demos stop on their own grid-definition database check. `examples\batch524_mlg_test.bas` is the DLL-route self-check (`BATCH524=ok FAILURES:0`) and `examples\batch525_mlg_sll_test.bas` is the SLL-route self-check (`BATCH525=ok FAILURES:0`, runs in an empty folder with no `MLG.dll`).
 - **Scope and limits**: this is an API-compatible implementation, not a pixel-identical copy; exact colours and splitter grip drawing can differ. `MLG_CREATE` and `MLG_SETPROPERTY` return 0 without doing anything - grids are created through the `MYLITTLEGRID` window class as the original documentation describes. Freeze panes (`%MLG_FREEZE`, marked deprecated in the author's help) and the outline gutter are not drawn. The generic `MLG(hGrid, op, PB)` entry that `MLG.INC` declares is not exported by the vendor 32-bit `MLG.DLL` either - a program calling it cannot load against the original control - so no behaviour is invented for it. The author's `MLG.INC` is not shipped: keep your own copy.
 - **Notice**: MyLittleGrid is Copyright (C) 2006 James E. Klutho (`MLG.INC`: "MyLittleGrid.inc by James E. Klutho Copyright May,2006"). `MLG.dll`, `MLG.SLL`, `MLG.lib` and the three `.bas` files are an independent clean-room implementation, contain no code or data from the original `MLG.DLL` / `MLG.SLL` / `MLG.INC`, and the original binaries were not disassembled. Applications that ship this control should credit MyLittleGrid and its author, as the original package asks.
@@ -632,7 +632,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (954 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 524 (v0.2.319). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 526 (v0.2.320). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 526 (v0.2.320) - BBS topic 23 varargs fix (bare ANY, BYVAL scalar slots, omitted optional ANY zero slots) and x64 auto-redirect for bundled RMChart/MLG bare filenames; batch526_vararg_any_test self-check.
 > batch 524 (v0.2.319) - MLG 64-bit clean-room control (DLL + SLL) bundled in mlg\; 14 vendor export names plus MLG_SETPROPERTY, 201 MLG.INC message constants handled, 46 GSFSoftware demos start on x64 (31 grid, 2 CSV dialog, 7 config-check, 6 CDEF-check), SLL prototype block; runtime string-assign probe switched from IsBadWritePtr to VirtualQuery (no false CRASH log).
 > batch 523 (v0.2.318) - RMChart 64-bit clean-room DLL (186/186 APIs) bundled in rmchart\; x64 replacement DLL, original rmchart.inc, 10 original samples verified; batch523_test self-check.
 > batch 522 (v0.2.317): gsfsoftware/Tutorials batch 37 - 50 fresh samples; 11 identical, 14 near, 5 nondeterministic, 3 environment_diff, 2 PB/DLL array and string-ABI, 1 no-window, 1 source_oob, 2 DLL-only, 11 compile_failed; 0 unexplained diff; compile layer PB64 x64 39/50, i686 39/50, PB/Win 10 50/50; no compiler or runtime source change; evidence MP4.
@@ -1490,6 +1491,18 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.320 (2026-12-30)
+
+**Varargs call fix (BBS topic 23) and 64-bit RMChart/MLG auto-redirect**: two changes for existing PowerBASIC source. The compiler now passes `OPTIONAL BYREF ANY` varargs the way PB/Win 10 does, and x64 builds automatically find the bundled RMChart and MLG files without editing source paths.
+
+- **BBS topic 23 root cause**: a bare `ANY` parameter (written without `AS`, as in `OPTIONAL BYREF ANY`) was parsed as a real `VARIANT`. A call-site scalar then became a 16-byte VARIANT container, so a `wsprintfA` call took 63 stack slots (`add esp, 252`) instead of 18 slots (72 bytes).
+- **Call fix**: `BYVAL` on an `ANY` parameter now passes one pointer-width slot; an omitted optional `ANY` pushes a zero slot, matching the PB/Win 10 gold build (its `VarArgDemo` disassembly shows `push 0` and `add esp, 0x40`).
+- **64-bit RMChart and MLG auto-redirect**: on an x64 build, a bare `#INCLUDE "rmchart.inc"` reads `rmchart\rmchart.inc`, a bare `LIB "RMCHART.DLL"` links `rmchart\RMCHART.dll`, a bare `LIB "MLG.DLL"` links `mlg\MLG.dll`, and a bare `#LINK "MLG.SLL"` links `mlg\MLG.SLL` from the installed PB64Basic folder. Explicit paths with a drive or slash are never redirected, and all i686 builds keep using the user's own 32-bit files.
+- **Runtime fallback**: if the packaged DLL path no longer exists when the EXE runs (for example after moving the EXE to another machine), the runtime retries the DLL by bare file name, so a copy beside the EXE still loads.
+- **Self-check**: `examples\batch526_vararg_any_test.bas` compiles and runs headless on x64 and i686 with `FAILURES: 0`; it covers the original `wsprintfA` demo, negative and `%lu` values, `STRPTR` and all 16 optional slots.
+- **Verified**: the original `VarArgDemo.bas` compiles on x64 and i686 and shows identical output; the i686 stack cleanup is 72 bytes. Existing RMChart and MLG samples compile unchanged through the redirect, and the full x64/i686 example suites pass.
+- **Docs**: README sections for RMChart and MLG now describe the automatic x64 lookup and the runtime fallback.
+
 ### v0.2.319 (2026-12-30)
 
 **MLG 64-bit clean-room control (DLL + SLL)**: PB64Basic now ships `mlg\MLG.dll`, `mlg\MLG.SLL` and `mlg\MLG.lib`, an x64 replacement for MyLittleGrid (`MYLITTLEGRID`) built from the public `MLG.INC` declarations. Existing PowerBASIC source that includes its own `MLG.INC` compiles unchanged for x64, on both the run-time DLL route and the static SLL route.

@@ -368,6 +368,12 @@ pub struct Preprocessor {
     /// include file name (msg1413: headers installed outside the hard-coded
     /// `C:\PBWin10\WINAPI` roots still resolve).
     include_dirs: Vec<PathBuf>,
+    /// 64-bit bundle redirects: lowercase bare file name -> absolute path.
+    /// Consulted before every normal #INCLUDE / #LINK search root so existing
+    /// PowerBASIC sources that say `#INCLUDE "rmchart.inc"` or
+    /// `#LINK "MLG.SLL"` pick up the 64-bit files shipped with PB64Basic
+    /// without editing the source or clobbering the user's 32-bit copies.
+    resolve_overrides: HashMap<String, PathBuf>,
 }
 
 impl Default for Preprocessor {
@@ -493,6 +499,7 @@ impl Preprocessor {
             stack_size: None,
             console_mode: None,
             include_dirs: Vec::new(),
+            resolve_overrides: HashMap::new(),
         }
     }
 
@@ -542,6 +549,20 @@ impl Preprocessor {
         if !self.include_dirs.contains(&path) {
             self.include_dirs.push(path);
         }
+    }
+
+    /// Register a bare-filename redirect for the selected 64-bit target, e.g.
+    /// `rmchart.inc` -> `<package>/rmchart/rmchart.inc`.  Only a spec with no
+    /// directory component is redirected, so an explicit project path always
+    /// wins.  Main registers these only for 64-bit builds (`--target x86_64...`)
+    /// from files actually shipped with the package; 32-bit builds keep using
+    /// the user's own files untouched.
+    pub fn add_resolve_override(&mut self, name: &str, path: &Path) {
+        let key = name.trim().to_ascii_lowercase();
+        if key.is_empty() || !path.is_file() {
+            return;
+        }
+        self.resolve_overrides.insert(key, path.to_path_buf());
     }
 
     /// Run the full two-pass preprocess (batch 306).  Pass 1 walks the source
@@ -1405,7 +1426,10 @@ impl Preprocessor {
                     rest = no_once.trim();
                 }
                 if let Some(inc_path) = extract_include_string(rest) {
-                    let resolved = resolve_include_path(file, &inc_path, &self.include_dirs);
+                    let resolved = resolve_override_path(&inc_path, &self.resolve_overrides)
+                        .unwrap_or_else(|| {
+                            resolve_include_path(file, &inc_path, &self.include_dirs)
+                        });
                     match self.process_file(&resolved) {
                         Ok(inc_lines) => {
                             lines.extend(inc_lines);
@@ -1429,10 +1453,21 @@ impl Preprocessor {
             // those declarations at the #LINK site (after the program's own
             // #INCLUDEs).  The original #LINK line is still emitted below so
             // the parser/linker keeps pulling in the archive members.
+            let mut link_override_line: Option<String> = None;
             if upper_full.starts_with("#LINK") {
                 if let Some(spec) = extract_include_string(trimmed_full[5..].trim()) {
                     if spec.to_ascii_lowercase().ends_with(".sll") {
-                        let resolved = resolve_include_path(file, &spec, &self.include_dirs);
+                        let redirect = resolve_override_path(&spec, &self.resolve_overrides);
+                        if let Some(ov) = &redirect {
+                            // Rewrite the emitted #LINK spec to the bundled
+                            // 64-bit archive; codegen/link_exe then links it
+                            // directly without needing a local copy beside
+                            // the source.
+                            link_override_line = Some(format!("#LINK \"{}\"", ov.display()));
+                        }
+                        let resolved = redirect.unwrap_or_else(|| {
+                            resolve_include_path(file, &spec, &self.include_dirs)
+                        });
                         if let Ok(bytes) = std::fs::read(&resolved) {
                             let begin_marker = b"PB64_LINK_PROTO_BEGIN";
                             let end_marker = b"PB64_LINK_PROTO_END";
@@ -1609,6 +1644,12 @@ impl Preprocessor {
                 }
             }
             let mut emitted_text = expanded;
+            // A 64-bit bundle #LINK redirect replaces the spec emitted to the
+            // parser with the archive's absolute path (prototypes already
+            // came from that same archive above).
+            if let Some(link_line) = link_override_line {
+                emitted_text = link_line;
+            }
             // Second rewrite site (batch 129 legacy): `expand_macros` seeds
             // from the ORIGINAL line (`full`), so a `?`-leading line can come
             // back out of it as `? ...` again.  Batch 376 applies the same
@@ -3394,6 +3435,23 @@ fn resolve_asset_path(current_file: &Path, asset_path: &str, include_dirs: &[Pat
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join(&normalized)
+}
+
+/// Bare-filename redirect registered for a 64-bit bundle (e.g. `rmchart.inc`).
+/// Explicit paths (drive, slash or backslash) are never redirected.
+fn resolve_override_path(spec: &str, overrides: &HashMap<String, PathBuf>) -> Option<PathBuf> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty()
+        || trimmed.contains(':')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+    {
+        return None;
+    }
+    overrides
+        .get(&trimmed.to_ascii_lowercase())
+        .filter(|p| p.is_file())
+        .cloned()
 }
 
 fn resolve_include_path(

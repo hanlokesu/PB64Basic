@@ -16,6 +16,68 @@ use pb::builtin_equates::PB_BUILTIN_EQUATES;
 /// Options for the compilation pipeline.
 pub const DEFAULT_TARGET: &str = "i686-pc-windows-msvc";
 
+/// Find a file shipped inside the PB64Basic package, e.g. `rmchart\rmchart.inc`
+/// or `mlg\MLG.dll`.  Search roots, in order: the directory holding the
+/// compiler EXE (packaged layout: `PB64Basic.exe` beside `rmchart\` and
+/// `mlg\`), two levels above it (source checkout: `target\release\PB64Basic.exe`
+/// -> repository root), and the current working directory (tests invoked from
+/// the repo root).  Absolute path is returned without the `\\?\` verbatim
+/// prefix so it can be embedded in source/linker specs and passed to
+/// LoadLibraryA.
+pub fn find_bundled_asset(rel: &str) -> Option<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            roots.push(dir.to_path_buf());
+            roots.push(dir.join("..").join(".."));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd);
+    }
+    for root in roots {
+        let cand = root.join(rel);
+        if cand.is_file() {
+            let canon = std::fs::canonicalize(&cand).unwrap_or(cand);
+            let text = canon.to_string_lossy();
+            let clean = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+                format!(r"\\{}", rest)
+            } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+                rest.to_string()
+            } else {
+                text.into_owned()
+            };
+            return Some(PathBuf::from(clean));
+        }
+    }
+    None
+}
+
+/// For a bare `DECLARE ... LIB "x.dll"` on a 64-bit target, map known bundled
+/// 32/64-bit partner DLLs to the 64-bit copy shipped with PB64Basic.  The
+/// caller passes the original spec unchanged on 32-bit targets and for explicit
+/// paths (anything with a drive, slash or backslash), so local 32-bit copies
+/// and custom directories keep working.
+fn resolve_bundled_runtime_lib(raw: &str, target_is_32bit: bool) -> Option<String> {
+    if target_is_32bit {
+        return None;
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains(':')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+    {
+        return None;
+    }
+    let rel = match trimmed.to_ascii_lowercase().as_str() {
+        "rmchart.dll" => "rmchart\\RMCHART.dll",
+        "mlg.dll" => "mlg\\MLG.dll",
+        _ => return None,
+    };
+    find_bundled_asset(rel).map(|p| p.to_string_lossy().into_owned())
+}
+
 pub struct CompileOptions {
     pub dll_mode: bool,
     pub exe_mode: bool,
@@ -12322,7 +12384,10 @@ impl Compiler {
             && !plain_link
             && !Self::is_win32_stdcall_dll(&lib_name)
         {
-            let raw = ds.lib.as_deref().unwrap_or("").trim().to_string();
+            let mut raw = ds.lib.as_deref().unwrap_or("").trim().to_string();
+            if let Some(bundled) = resolve_bundled_runtime_lib(&raw, self.module.is_32bit()) {
+                raw = bundled;
+            }
             let proc_name = ds
                 .alias
                 .clone()
@@ -34548,6 +34613,24 @@ impl Compiler {
                     }
                     continue;
                 }
+                if param.is_any && is_byval_override {
+                    // `BYVAL` at the call site on an `AS ANY` parameter
+                    // (including `OPTIONAL BYREF ANY`, the PBWin spelling for
+                    // varargs such as wsprintfA): pass the scalar value in a
+                    // single pointer-width slot.  It is NOT a BYVAL VARIANT;
+                    // building a 16-byte VARIANT container here widened every
+                    // such argument to 16 bytes on i686 (wsprintfA's 3 values
+                    // became 48 bytes, 63 stack slots and `add esp, 252`
+                    // instead of 18 slots / 72 bytes; BBS topic 23).
+                    let val = self.compile_expr(fb, inner_arg)?;
+                    if val.ty == IrType::Ptr {
+                        compiled.push(val);
+                    } else {
+                        let iv = self.to_i64(fb, &val);
+                        compiled.push(fb.inttoptr(&iv));
+                    }
+                    continue;
+                }
                 if param.is_any && !param.is_byref && !is_byval_override {
                     // `AS ANY` normally passes a pointer or numeric scalar BY VALUE;
                     // strings/UDTs travel by address.  An explicit `BYREF ... AS ANY`
@@ -34939,7 +35022,7 @@ impl Compiler {
             if !param.is_optional {
                 break; // Non-optional param missing → stop (caller error, handled at runtime)
             }
-            if matches!(param.pb_type, PbType::Variant) {
+            if matches!(param.pb_type, PbType::Variant) && !param.is_any {
                 // omitted VARIANT: a 16-byte Variant marked VT_ERROR +
                 // DISP_E_PARAMNOTFOUND (ISMISSING detects it by VT slot).
                 // BYVAL passes the 16-byte container by value, BYREF passes
@@ -34952,6 +35035,15 @@ impl Compiler {
                 } else {
                     compiled.push(tmp);
                 }
+            } else if param.is_any {
+                // Omitted `AS ANY` / `BYREF ANY` (e.g. the unused tail of
+                // wsprintfA's optional varargs) is a plain zero slot in
+                // PBWin 10, not a pointer to a missing VT_ERROR VARIANT.
+                // Passing a 16-byte missing VARIANT container here made the
+                // callee see a non-NULL optional pointer; PBWin 10's
+                // VarArgDemo disassembly shows 11 `push 0` slots for the
+                // omitted optionals.
+                compiled.push(Val::new("null".to_string(), IrType::Ptr));
             } else if param.is_byval {
                 let default_val = if Self::is_string_pb(&param.pb_type) {
                     Val::new(self.empty_string_name.clone(), IrType::Ptr)

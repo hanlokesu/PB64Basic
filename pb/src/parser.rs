@@ -3656,6 +3656,11 @@ impl Parser {
                 (self.parse_type()?, is_any)
             } else if unnamed {
                 is_wstringz = name.eq_ignore_ascii_case("WSTRINGZ");
+                // Bare `ANY` (no `AS` clause), as used by PB10 varargs headers
+                // (`OPTIONAL BYREF ANY`): must set is_any, otherwise it is
+                // indistinguishable from a real VARIANT and BYVAL call-site
+                // scalars get boxed into 16-byte VARIANTs (BBS topic 23).
+                let mut bare_any = name.eq_ignore_ascii_case("ANY");
                 // The bare type keyword itself was consumed as the parameter
                 // name (`BYVAL BYTE PTR`): finish the pointer suffix here,
                 // because there is no `AS` clause for parse_type() to do it.
@@ -3664,9 +3669,10 @@ impl Parser {
                     if s.eq_ignore_ascii_case("PTR") || s.eq_ignore_ascii_case("POINTER") {
                         self.advance();
                         t = PbType::Pointer(Box::new(t));
+                        bare_any = false;
                     }
                 }
-                (t, false)
+                (t, bare_any)
             } else {
                 (type_from_suffix(&name), false)
             };
@@ -23384,6 +23390,34 @@ mod tests {
         assert!(!pv.is_byval, "BYREF must not be marked BYVAL");
         assert!(pv.is_byref, "explicit BYREF must be recorded");
         assert!(pv.is_any, "AS ANY must still be marked");
+    }
+
+    /// Bare `ANY` without `AS` (PBWin varargs headers spell the tail
+    /// `OPTIONAL BYREF ANY`) must also be marked AS ANY, not just the
+    /// `AS ANY` spelling.  Otherwise BYVAL scalars were boxed as 16-byte
+    /// VARIANTs (BBS topic 23 wsprintfA stack corruption).
+    #[test]
+    fn declare_bare_any_keeps_is_any() {
+        let src = "DECLARE FUNCTION wsprintfA CDECL LIB \"user32.dll\" (BYREF lpOut AS ASCIIZ, BYREF lpFmt AS ASCIIZ, OPTIONAL BYREF ANY, OPTIONAL ANY) AS LONG\n";
+        let mut lexer = Lexer::new(src, None);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse().unwrap();
+        let ds = program
+            .items
+            .iter()
+            .find_map(|i| match i {
+                TopLevel::DeclareStmt(d) => Some(d),
+                _ => None,
+            })
+            .expect("DECLARE not parsed");
+        assert_eq!(ds.params.len(), 4);
+        let byref_any = &ds.params[2];
+        assert!(byref_any.is_optional && byref_any.is_byref);
+        assert!(byref_any.is_any, "bare BYREF ANY must be marked AS ANY");
+        let plain_any = &ds.params[3];
+        assert!(plain_any.is_optional && !plain_any.is_byval);
+        assert!(plain_any.is_any, "bare ANY must be marked AS ANY");
     }
 
     /// A parameter may be *named* with a reserved word.  José Roca's
