@@ -1423,6 +1423,42 @@ impl Preprocessor {
                 continue;
             }
 
+            // #LINK "file.SLL" — a PB64Basic-built static library may carry
+            // an embedded "PB64_LINK_PROTO_BEGIN ... PB64_LINK_PROTO_END"
+            // text block with the DECLARE prototypes for its exports.  Emit
+            // those declarations at the #LINK site (after the program's own
+            // #INCLUDEs).  The original #LINK line is still emitted below so
+            // the parser/linker keeps pulling in the archive members.
+            if upper_full.starts_with("#LINK") {
+                if let Some(spec) = extract_include_string(trimmed_full[5..].trim()) {
+                    if spec.to_ascii_lowercase().ends_with(".sll") {
+                        let resolved = resolve_include_path(file, &spec, &self.include_dirs);
+                        if let Ok(bytes) = std::fs::read(&resolved) {
+                            let begin_marker = b"PB64_LINK_PROTO_BEGIN";
+                            let end_marker = b"PB64_LINK_PROTO_END";
+                            if let Some(bpos) = bytes
+                                .windows(begin_marker.len())
+                                .position(|w| w == begin_marker)
+                            {
+                                let s0 = bpos + begin_marker.len();
+                                if let Some(epos) = bytes[s0..]
+                                    .windows(end_marker.len())
+                                    .position(|w| w == end_marker)
+                                {
+                                    if !self.collect_only {
+                                        let raw = &bytes[s0..s0 + epos];
+                                        let proto = String::from_utf8_lossy(raw);
+                                        if let Ok(pl) = self.process_source(&proto, &resolved) {
+                                            lines.extend(pl);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // $NAME = "..." — string equate (CHW equate directive; the
             // official MyDLL.bas uses $CLSID_xxx for its COM class IDs).
             // Definitions are recorded and later occurrences are text-

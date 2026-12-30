@@ -21,6 +21,10 @@ Use this page when you need one task-specific entry point.
 
 - [RMChart with PB64Basic](../README.md#rmchart-with-pb64basic) — clean-room 64-bit `RMCHART.dll` exporting all 186 `RMC_*` functions declared in the original `rmchart.inc`, bundled in `rmchart\`; x64 uses the replacement DLL, i686 uses the original 32-bit DLL, existing source compiles unchanged.
 
+## Grids
+
+- [MLG with PB64Basic](../README.md#mlg-with-pb64basic) — clean-room 64-bit MyLittleGrid (`MYLITTLEGRID`) as both `MLG.dll` and static `MLG.SLL`, bundled in `mlg\`; all 201 message/notification constants of `MLG.INC` handled, existing source compiles unchanged with its own `MLG.INC`, plus the original GSFSoftware and forum example links.
+
 ## Database
 
 - [SQLite with PB64Basic](../README.md#sqlite-with-pb64basic) — bundled SQLite 3.55.0 for x64 and i686: dynamic `sqlite3.dll` and static `sqlite3.obj` routes, 20-function API subset, 11-step probe verified in all four x64/i686 × dynamic/static combinations.

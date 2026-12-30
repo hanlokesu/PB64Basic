@@ -96,3 +96,25 @@ works from the original binary. No original RMChart binary code or data is
 included in `RMCHART.dll` or `RMCHART.bas`. The original 32-bit `rmchart.dll`
 is not included in the PB64Basic release zip; a GitHub-hosted copy of the
 original `RMCHART.zip` package is provided as a separate release asset.
+## MyLittleGrid / MLG (James E. Klutho) - clean-room 64-bit compatibility control
+
+Folder in the release package: `mlg\`
+
+- `mlg\MLG.dll` - independent clean-room 64-bit implementation built from the
+  public `MLG.INC` declarations and its documented message set, using Windows
+  GDI / common controls.
+- `mlg\MLG.SLL` - the same implementation built as a static link library.
+- `mlg\MLG.lib`, `mlg\MLG.bas`, `mlg\MLG_SLL.bas`, `mlg\MLG_body.bas` - import
+  library and clean-room source for both builds.
+- `mlg\README.md` - file list, coverage, scope and notice.
+
+MyLittleGrid is Copyright (C) 2006 James E. Klutho (`MLG.INC` header:
+"MyLittleGrid.inc by James E. Klutho Copyright May,2006"). The original
+package did not ship a licence text that this project could locate, and its
+author site (`planetsquires.com/mylittlegrid.html`, `mylittlegrid.com`) is
+offline. `MLG.dll`, `MLG.SLL`, `MLG.lib` and the three `.bas` files contain no
+code, data or documentation from the original `MLG.DLL` / `MLG.SLL` /
+`MLG.INC`, and the original binaries were not disassembled. The author's
+`MLG.INC` is not included in the release zip; users keep their own copy.
+Applications that ship this control should credit MyLittleGrid and its author,
+as the original package asks.

@@ -1005,6 +1005,22 @@ fn compile_file(
         }
         match cmd.output() {
             Ok(out) if out.status.success() => {
+                // Embed the source's PB64_LINK_PROTO_BEGIN/END block as a
+                // text archive member so `#LINK "x.SLL"` consumers can get
+                // the export prototypes without hand-written DECLAREs.
+                if let Some(proto) = std::fs::read_to_string(path)
+                    .ok()
+                    .as_deref()
+                    .and_then(extract_pb64_link_proto)
+                {
+                    let proto_path = sll_path.with_extension("pb64proto.tmp");
+                    if std::fs::write(&proto_path, proto.as_bytes()).is_ok() {
+                        let mut add = std::process::Command::new(&ar);
+                        add.arg("r").arg(&sll_path).arg(&proto_path);
+                        let _ = add.output();
+                        let _ = std::fs::remove_file(&proto_path);
+                    }
+                }
                 eprintln!(
                     "[PB64Basic] Wrote SLL: {} ({} object(s))",
                     sll_path.display(),
@@ -1818,5 +1834,40 @@ mod pb64basic_ini_tests {
             Path::new(&dirs[0]),
             Path::new("D:/PB64Basic").join("include/WINAPI-III-3.1.07")
         );
+    }
+}
+
+/// Extract the lines between PB64_LINK_PROTO_BEGIN and PB64_LINK_PROTO_END
+/// comment markers from the main source file.  Used when archiving a SLL so
+/// consumers of `#LINK "name.SLL"` can receive the exported prototypes.
+fn extract_pb64_link_proto(src: &str) -> Option<String> {
+    let mut body = String::new();
+    let mut in_block = false;
+    let mut any = false;
+    for line in src.lines() {
+        let up = line.to_ascii_uppercase();
+        if up.contains("PB64_LINK_PROTO_BEGIN") {
+            in_block = true;
+            continue;
+        }
+        if up.contains("PB64_LINK_PROTO_END") {
+            break;
+        }
+        if in_block {
+            let t = line.trim_start();
+            let t = t.strip_prefix('\'').unwrap_or(t);
+            let t = t.strip_prefix(' ').unwrap_or(t);
+            body.push_str(t);
+            body.push('\n');
+            any = true;
+        }
+    }
+    if any {
+        let mut out = String::from("PB64_LINK_PROTO_BEGIN\n");
+        out.push_str(&body);
+        out.push_str("PB64_LINK_PROTO_END\n");
+        Some(out)
+    } else {
+        None
     }
 }

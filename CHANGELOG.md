@@ -5,6 +5,21 @@ Complete release history for PB64Basic, newest first.
 The first entry is also shown in the [README](README.md#changelog).
 
 
+### v0.2.319 (2026-12-30)
+
+**MLG 64-bit clean-room control (DLL + SLL)**: PB64Basic now ships `mlg\MLG.dll`, `mlg\MLG.SLL` and `mlg\MLG.lib`, an x64 replacement for MyLittleGrid (`MYLITTLEGRID`) built from the public `MLG.INC` declarations. Existing PowerBASIC source that includes its own `MLG.INC` compiles unchanged for x64, on both the run-time DLL route and the static SLL route.
+
+- **MLG bundle (`mlg\`)**: `MLG.dll` and `MLG.SLL` with the same 15 exports - the 14 names the vendor `MLG.DLL` exports (`MLG_INIT`, `MLG_INITEX`, `MLG_GET`, `MLG_GETZ`, `MLG_GETEX`, `MLG_PUT`, `MLG_PUTZ`, `MLG_PUTEX`, `MLG_ARRAYREDIM`, `MLG_ARRAYREDIMZ`, `MLG_CREATE`, `MLGHSIZERPROC`, `MLGVSIZERPROC`, `MLGTABPROC`) plus `MLG_SETPROPERTY` from `MLG.INC` - an import library, clean-room source and `README.md` with file sizes and SHA256.
+- **Message coverage**: all 201 command-message and notification constants defined in `MLG.INC` are handled, across 122 distinct message cases; the 54 further names in the author's help are `wParam`/`lParam` selectors, not messages. Implemented areas include cell get/put and bulk arrays, column formats, headers, grid lines, splitters, wheel, block and multi-selection, edit-in-place with undo, text and numeric sort, save/load, printing with margins and preview, worksheets and workbook properties, and all seven callbacks.
+- **Splitters**: `%MLG_SHOWTHESPLITTERS` keeps the grid as one pane, as the vendor control does, until a split is created by dragging the top-left corner grip (vertical or horizontal); dragging a divider moves it and sends `%MLGN_SPLITTERCHANGE`.
+- **Static SLL route**: `MLG.SLL` carries a prototype block, so `%MLGSLL = 1` plus `#LINK "MLG.SLL"` compiles without any hand-written `DECLARE` and the output EXE needs no DLL at run time - the same contract as the original PowerBASIC SLL.
+- **Compiler additions for SLL**: the preprocessor reads a `PB64_LINK_PROTO_BEGIN/END` block from a linked `.SLL` and injects its declarations; codegen links `.SLL` inputs as plain objects instead of DLL imports; SLL exports are written as extra archive members.
+- **Runtime fix**: string assignment now checks the destination with `VirtualQuery` instead of `IsBadWritePtr`. The old probe raised a first-chance access violation on every string assignment, which the crash reporter printed as `CRASH code=C0000005` on stderr and wrote to `pb_debug.log` even though the program kept running. Self-checks now run with clean stderr and no debug log.
+- **Verified**: 46 demo programs built from the 26 GSFSoftware MLG tutorial packages compile unchanged and start on x64 - 31 show their grid, 2 open their own CSV file dialog, 7 AutoForm demos stop on their own configuration-file check and 6 CDEF demos stop on their own grid-definition database check. `examples\batch524_mlg_test.bas` is the DLL self-check (`BATCH524=ok FAILURES:0`) and `examples\batch525_mlg_sll_test.bas` is the SLL self-check (`BATCH525=ok FAILURES:0`, runs alone in an empty folder).
+- **Original examples**: README links the original GSFSoftware tutorial index, all 26 MLG tutorial zips, ten browser-viewable source pages and three PowerBASIC forum threads; no third-party `.bas` files are redistributed and the author's `MLG.INC` is not shipped.
+- **Scope**: API-compatible and export-complete, not pixel-identical. `MLG_CREATE` and `MLG_SETPROPERTY` return 0 without acting; freeze panes (`%MLG_FREEZE`, deprecated in the author's help) and the outline gutter are not drawn; the generic `MLG(hGrid, op, PB)` entry is not exported, because the vendor 32-bit DLL does not export it either (14 named exports, checked with `llvm-readobj`).
+- **Docs**: new README section `MLG with PB64Basic` between `SQLite with PB64Basic` and `JK-IDE Integration and PB64Basic Help`, a nav entry, a new `Grids` entry in `docs/INDEX.md`, and a MyLittleGrid notice in `THIRD-PARTY-NOTICES.md`.
+
 ### v0.2.318 (2026-12-29)
 
 **RMChart 64-bit clean-room DLL (186/186 APIs)**: PB64Basic now ships `rmchart\RMCHART.dll`, an x64 replacement for RMChart 4.12 built from the public `rmchart.inc` API declarations. Existing PowerBASIC source that does `#INCLUDE "rmchart.inc"` and links `LIB "RMCHART.DLL"` compiles unchanged for x64.

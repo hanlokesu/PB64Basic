@@ -8930,7 +8930,52 @@ int pb_mat_inv(char* dst, const char* src, int es, int is_float, int n) {
    data pointer.  Allocating without the header broke downstream BSTR readers
    (batch 259: MID$ statement crashed 0xC0000005 in the very next string
    concatenation after pb_mid_assign replaced the slot). */
-__declspec(dllimport) int __stdcall IsBadWritePtr(void* p, size_t n);
+/* Is the range [p, p+n) writable?  Asked with VirtualQuery instead of
+   IsBadWritePtr: IsBadWritePtr proves writability by touching the page inside
+   its own SEH frame, and that deliberate access violation is seen first by the
+   PB64Basic vectored crash handler, which logs "CRASH code=C0000005" to stderr
+   and opens pb_debug.log although nothing crashed (every same-length string
+   assignment against a literal hit it).  VirtualQuery only reads the page
+   protection bits. */
+#ifdef _WIN32
+typedef struct {
+    void* BaseAddress;
+    void* AllocationBase;
+    unsigned long AllocationProtect;
+#ifdef _WIN64
+    unsigned short PartitionId;
+#endif
+    size_t RegionSize;
+    unsigned long State;
+    unsigned long Protect;
+    unsigned long Type;
+} pb_mbi_t;
+__declspec(dllimport) size_t __stdcall VirtualQuery(const void* addr, pb_mbi_t* buf, size_t len);
+static int pb_range_writable(const void* p, size_t n) {
+    const char* c = (const char*)p;
+    size_t left = n;
+    if (!p) return 0;
+    while (left) {
+        pb_mbi_t m;
+        unsigned long prot;
+        size_t avail;
+        if (VirtualQuery(c, &m, sizeof(m)) == 0) return 0;
+        if (m.State != 0x1000u) return 0;              /* MEM_COMMIT */
+        if (m.Protect & 0x100u) return 0;              /* PAGE_GUARD */
+        prot = m.Protect & 0xFFu;
+        if (prot != 0x04u && prot != 0x08u &&         /* READWRITE / WRITECOPY */
+            prot != 0x40u && prot != 0x80u)            /* EXECUTE_READWRITE / WRITECOPY */
+            return 0;
+        avail = m.RegionSize - (size_t)(c - (const char*)m.BaseAddress);
+        if (avail >= left) return 1;
+        c += avail;
+        left -= avail;
+    }
+    return 1;
+}
+#else
+static int pb_range_writable(const void* p, size_t n) { (void)p; (void)n; return 1; }
+#endif
 void pb_str_assign_copy(char** slot, const char* src, unsigned len) {
     if (!slot) return;
     if (src == *slot) return;                 /* self-assignment: no-op */
@@ -8940,7 +8985,7 @@ void pb_str_assign_copy(char** slot, const char* src, unsigned len) {
        a STRPTR into the old buffer across the assignment and expect it to stay
        live.  String constants live in read-only memory, so test writability
        before reusing. */
-    if (*slot && (unsigned)pb_str_len(*slot) == len && !IsBadWritePtr(*slot, len + 2)) {
+    if (*slot && (unsigned)pb_str_len(*slot) == len && pb_range_writable(*slot, len + 2)) {
         if (src && len) memmove(*slot, src, len);
         /* WSTRING locals are stored as UTF-16 bytes in the same BSTR slot
            whose byte length is 2 per code unit.  Zero TWO terminator bytes:

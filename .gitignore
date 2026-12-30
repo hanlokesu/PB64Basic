@@ -8,6 +8,7 @@
 *.o
 *.lib
 !third_party/sqlite/**/*.lib
+!mlg/MLG.lib
 *.log
 
 # Test outputs
@@ -51,6 +52,7 @@ _bak*/
 
 # Static link library build artifacts
 *.sll
+!mlg/MLG.SLL
 
 # JK-IDE editor state files (caret position / encoding), never source
 *.bmk

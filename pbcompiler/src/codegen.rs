@@ -12307,9 +12307,15 @@ impl Compiler {
         // `-lkernel32`/`-luser32`/... in link_exe/link_dll.  The library is
         // only added to the link line when reachable code references the
         // DECLARE, so unused header wrappers never pull a missing .lib.
+        // A DECLARE ... LIB "name.SLL" refers to a PB64Basic static link
+        // library pulled in by `#LINK "name.SLL"`: keep it as a direct
+        // external symbol (resolved by lld from the archive), not a
+        // run-time LoadLibrary/GetProcAddress thunk.
+        let is_sll_lib = lib_name.to_ascii_lowercase().ends_with(".sll");
         let plain_link = !is_defwin
             && (lib_name == "HHCTRL.OCX"
                 || lib_name == "HTMLHELP"
+                || is_sll_lib
                 || interlocked_runtime.is_some());
         let dyn_lib = if ds.lib.is_some()
             && !is_stubbed
@@ -17187,6 +17193,21 @@ impl Compiler {
             Expr::MethodCall { base, .. } if self.receiver_is_interface(base) => {
                 self.struct_type_of_expr(base)
             }
+            // Chained UDT member-array indexing such as
+            // `udtApp.AppForm(1).FormGrid(2).GridTab(3).TabColumn(4).Field`:
+            // the parser represents each `.member(index)` step as a
+            // MethodCall, so the receiver of the next step must expose the
+            // element UDT type just like a plain TypeMember does.
+            Expr::MethodCall { base, name, .. } => {
+                let t = self.struct_type_of_expr(base)?;
+                let layout = self.type_layouts.get(&t)?;
+                let idx = *layout.field_map.get(&normalize_name(name))?;
+                match &layout.fields[idx].pb_type {
+                    PbType::UserDefined(f) => Some(normalize_name(f)),
+                    PbType::Interface(f) => Some(normalize_name(f)),
+                    _ => None,
+                }
+            }
             Expr::TypeMember(base, member) => {
                 let t = self.struct_type_of_expr(base)?;
                 // A COM interface property (`AgentCtrlEx.Characters`) returns
@@ -18143,7 +18164,12 @@ impl Compiler {
                 if let Expr::Variable(ref base_name) = **base_expr {
                     let bn = normalize_name(base_name);
                     let mn = normalize_name(member);
-                    if bn == "EXE" && (mn == "PATH" || mn == "NAME" || mn == "FULL" || mn == "INST")
+                    if bn == "EXE"
+                        && (mn == "PATH"
+                            || mn == "NAME"
+                            || mn == "NAMEX"
+                            || mn == "FULL"
+                            || mn == "INST")
                     {
                         let val = self.compile_expr(fb, expr)?;
                         let slot = fb.alloca(&val.ty);
@@ -18232,7 +18258,10 @@ impl Compiler {
                 // Snapshot the field layout first so the immutable borrow of
                 // self.type_layouts ends before the &mut self calls below.
                 let class = self.struct_type_of_expr(base).ok_or_else(|| {
-                    PbError::runtime("member-array address: receiver is not a TYPE".to_string())
+                    PbError::runtime(format!(
+                        "member-array address: receiver is not a TYPE (line {}, call {}, base {:?})",
+                        self.current_line, name, base
+                    ))
                 })?;
                 let mn = normalize_name(name);
                 let member = self.type_layouts.get(&class).and_then(|layout| {
