@@ -16,3 +16,9 @@ README.md                    text eol=crlf
 # sqlite3.def and the binaries. Disable EOL conversion so a Windows checkout
 # with core.autocrlf=true does not change sqlite3.c/sqlite3.def hashes.
 third_party/sqlite/** -text
+
+# v0.2.321 clean-room SLL bundles are SHA256-pinned in their READMEs, in the
+# release packaging scripts and in verify_release_zip.py.  Keep every file LF
+# so a Windows checkout with core.autocrlf=true cannot change those hashes.
+zspin/** text eol=lf
+pbutils/** text eol=lf
