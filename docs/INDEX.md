@@ -29,6 +29,14 @@ Use this page when you need one task-specific entry point.
 
 - [SQLite with PB64Basic](../README.md#sqlite-with-pb64basic) — bundled SQLite 3.55.0 for x64 and i686: dynamic `sqlite3.dll` and static `sqlite3.obj` routes, 20-function API subset, 11-step probe verified in all four x64/i686 × dynamic/static combinations.
 
+## Spinners and splash screens
+
+- [zSpinPB10 with PB64Basic](../README.md#zspinpb10-with-pb64basic) — clean-room 64-bit static `zSpinPB10.sll` implementing `ZSPINNERINIT` and `ZSPINNERCLOSE`, bundled in `zspin\` with a synthetic `demo.ski`; bare `#LINK "zSpinPB10.sll"` is redirected on x64, existing GSFSoftware splash-screen tutorials compile unchanged, plus original tutorial links.
+
+## Dialogs and message boxes
+
+- [PBUtils with PB64Basic](../README.md#pbutils-with-pb64basic) — clean-room 64-bit static `PBUtils.sll` implementing `PBMsgbox` and `PBRemoveString`, bundled in `pbutils\`; bare `#LINK "PBUtils.SLL"` is redirected on x64, existing GSFSoftware `Projects_MsgBox_part3` tutorial compiles unchanged, plus original tutorial links.
+
 ## IDE and help
 
 - [JK-IDE integration](../jkide/README-jkide.md)

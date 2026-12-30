@@ -118,3 +118,47 @@ code, data or documentation from the original `MLG.DLL` / `MLG.SLL` /
 `MLG.INC` is not included in the release zip; users keep their own copy.
 Applications that ship this control should credit MyLittleGrid and its author,
 as the original package asks.
+
+## zSpinPB10 (GSF Software / PowerBasic for Beginners) - clean-room 64-bit compatibility SLL
+
+Folder in the release package: `zspin\`
+
+- `zspin\zSpinPB10.sll` - independent clean-room 64-bit static-link SLL
+  exporting `ZSPINNERINIT` and `ZSPINNERCLOSE`.
+- `zspin\zSpinPB10_body.bas`, `zspin\zSpinPB10_SLL.bas` - clean-room source
+  and SLL wrapper.
+- `zspin\demo.ski` - synthetic four-frame 32x32 spinner sheet created for
+  this package; it contains no artwork from the original tutorial files.
+- `zspin\README.md` - file list, `.ski` format, usage, scope and notice.
+
+zSpinPB10 and the GSFSoftware `Tutorials` repository
+(https://github.com/gsfsoftware/Tutorials) are by GSFSoftware / PowerBasic for
+Beginners. No licence file was found in the GSFSoftware `Tutorials`
+repository. The original 32-bit `zSpinPB10.sll` (ZE SLL container), the
+tutorial `.bas` files and the original `.ski` artwork are not included in the
+PB64Basic release zip; users can obtain them from the original repository.
+`zSpinPB10.sll`, the two `.bas` files and `demo.ski` contain no code, data or
+artwork from the original `zSpinPB10.sll`, tutorial `.bas` files or original
+`.ski` files. Applications that use zSpinPB10 should credit GSFSoftware /
+PowerBasic for Beginners.
+
+## PBUtils (GSF Software / PowerBasic for Beginners) - clean-room 64-bit compatibility SLL
+
+Folder in the release package: `pbutils\`
+
+- `pbutils\PBUtils.sll` - independent clean-room 64-bit static-link SLL
+  exporting `PBMsgbox` and `PBRemoveString`.
+- `pbutils\PBUtils_body.bas`, `pbutils\PBUtils_SLL.bas` - clean-room source
+  and SLL wrapper.
+- `pbutils\README.md` - file list, API, usage, scope and notice.
+
+PBUtils and the GSFSoftware `Tutorials` repository
+(https://github.com/gsfsoftware/Tutorials) are by GSFSoftware / PowerBasic for
+Beginners. No licence file was found in the GSFSoftware `Tutorials`
+repository. The original 32-bit `PBUtils.sll` (ZE SLL container), `PBUtils.dll`,
+`PBUtils.bas`, `PBUtils.inc` and tutorial icon files are not included in the
+PB64Basic release zip; users can obtain them from the original repository.
+`PBUtils.sll`, `PBUtils_body.bas` and `PBUtils_SLL.bas` contain no code, data
+or artwork from the original `PBUtils` files or tutorial icon files.
+Applications that use PBUtils should credit GSFSoftware / PowerBasic for
+Beginners.

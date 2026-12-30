@@ -53,6 +53,8 @@ _bak*/
 # Static link library build artifacts
 *.sll
 !mlg/MLG.SLL
+!zspin/zSpinPB10.sll
+!pbutils/PBUtils.sll
 
 # JK-IDE editor state files (caret position / encoding), never source
 *.bmk

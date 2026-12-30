@@ -828,6 +828,8 @@ fn compile_file(
         for (name, rel) in [
             ("rmchart.inc", "rmchart\\rmchart.inc"),
             ("MLG.SLL", "mlg\\MLG.SLL"),
+            ("zSpinPB10.sll", "zspin\\zSpinPB10.sll"),
+            ("PBUtils.sll", "pbutils\\PBUtils.SLL"),
         ] {
             if let Some(p) = codegen::find_bundled_asset(rel) {
                 preprocessor.add_resolve_override(name, &p);
