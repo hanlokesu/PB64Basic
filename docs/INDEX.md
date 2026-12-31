@@ -27,7 +27,7 @@ Use this page when you need one task-specific entry point.
 
 ## Database
 
-- [SQLite with PB64Basic](../README.md#sqlite-with-pb64basic) — bundled SQLite 3.55.0 for x64 and i686: dynamic `sqlite3.dll` and static `sqlite3.obj` routes, 20-function API subset, 11-step probe verified in all four x64/i686 × dynamic/static combinations.
+- [SQLite with PB64Basic](../README.md#sqlite-with-pb64basic) — bundled SQLite 3.55.0 for x64 and i686: dynamic `sqlite3.dll` and static `sqlite3.obj` routes, 20-function API subset, 11-step probe verified in all four x64/i686 × dynamic/static combinations, plus the original GSFSoftware SQLite tutorial and PowerBASIC forum example links.
 
 ## Spinners and splash screens
 
