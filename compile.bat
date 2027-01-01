@@ -9,7 +9,7 @@ rem exe fall back to tools\pbabi64.py plus Python 3.  The tool writes a
 rem .pb64.bas copy plus a .abi64-report.txt; the original .bas is never modified.
 setlocal EnableExtensions EnableDelayedExpansion
 set "BAS=%~1"
-if "%BAS%"=="" set "BAS=examples\hello.bas"
+if "%BAS%"=="" set "BAS=%~dp0examples\hello.bas"
 if not exist "%BAS%" (
     echo [ERROR] Source not found: %BAS%
     call :maybe_pause
@@ -17,8 +17,9 @@ if not exist "%BAS%" (
 )
 
 rem Derive output names from the effective source, not from argument 1.
-rem With no argument BAS defaults to examples\hello.bas, while %~dp1/%~n1
-rem would be empty and the old script tried to build \.pb64.bas -> \_x64.exe.
+rem With no argument BAS defaults to the script's examples\hello.bas, while
+rem %~dp1/%~n1 would be empty and the old script tried to build \.pb64.bas.
+rem The script-relative default also works when called from another directory.
 for %%F in ("%BAS%") do (
     set "SRCDIR=%%~dpF"
     set "STEM=%%~nF"
