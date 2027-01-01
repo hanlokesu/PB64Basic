@@ -158,7 +158,7 @@ Renamed in v0.2.323 to avoid a name collision with the separate PBasic64 project
 - **Projects**: create, import, open and save `.pbproj` projects; create from a folder; add/remove/open project files; and build every project source for x64, i686 and original PBWin.
 - **Build targets**: PB64Basic x64, PB64Basic i686, original PowerBASIC, optional PBXB64, all Windows targets for the current source, Android ARM64, Android x86_64, dual-ABI APK and configured Android install/run.
 - **Visible Output**: build logs, clickable diagnostics, streaming program output, interactive Send input, Stop, and a DBWIN/OutputDebugString message viewer. A prompt without a trailing newline is visible before input is sent.
-- **Independent visual DDT designer**: 11 control types, property editing, move/resize, delete, undo/redo, unsaved-change protection, `.pbdesign` save/open and editable PowerBASIC DDT source generation.
+- **Independent visual DDT designer**: 11 control types, property editing, move/resize, delete, undo/redo, unsaved-change protection, `.pbdesign` save/open and editable PowerBASIC DDT source generation. A 56-second demo is available as [PB64Basic-IDE-DDT-Designer-demo.mp4](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.325/PB64Basic-IDE-DDT-Designer-demo.mp4); the generated `customer_entry.bas` was compiled and launched on x64 and i686.
 - **Tools and integration**: external tools, snippets, Guides, configurable compiler paths, hotkeys, file association registration/restore and bundled offline help.
 
 Run `setup.bat` and answer **Y** to the PB64Basic IDE option to create Desktop and Start Menu shortcuts. See [`pb64basic_ide/README.md`](pb64basic_ide/README.md) for the JK-IDE-style guide, [`pb64basic_ide/JKIDE-COMPATIBILITY.md`](pb64basic_ide/JKIDE-COMPATIBILITY.md) for the detailed workflow matrix, and [`pb64basic_ide/USEFUL-LINKS.md`](pb64basic_ide/USEFUL-LINKS.md) for downloads and reference URLs.
@@ -701,7 +701,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (954 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 531 (v0.2.324). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 532 (v0.2.325). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 532 (v0.2.325) - DDT Visual Designer demo video (56 s, 11 control types); Video Gallery updated to 44 videos with descriptions; IDE-generated customer_entry.bas compiled and launched on x64 and i686; batch532_test self-check; no compiler, runtime or IDE change.
 > batch 531 (v0.2.324) - PB64Basic IDE intelligent completion: 586 keywords/directives, 514 multi-word statements, 13 snippets, document symbols and identifiers; typing popup, Ctrl+Space, indentation-aware snippet expansion, comment/string/REM/ASM suppression; frozen EXE rebuilt and smoke-tested; batch531_test self-check; no compiler or runtime change.
 > batch 530 (v0.2.323) - PB64Basic IDE rename: executable PB64BasicIDE.exe, package folder pb64basic_ide\, setup/shortcuts/config/offline CHM/README updated; no old-name alias; no compiler or runtime behavior change; batch530_test self-check.
 > batch 529 (v0.2.322) - Independent PB64Basic IDE: frozen Windows editor and project workflow, interactive Output, visual DDT designer, PB64Basic x64/i686, original PBWin, optional PBXB64 and Android build integration; setup.bat, release zip, offline CHM guide and compatibility matrix included. Native PB64Basic source-level step debugging remains an explicit boundary, not a completed feature.
@@ -1565,6 +1566,16 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.325 (2027-01-01)
+
+**DDT Visual Designer demo video and 44-video gallery**: this release adds the requested 56-second demo of the standalone PB64Basic IDE DDT Visual Designer and updates the sticky Video Gallery to 44 videos with a short description for every entry. It is a video, documentation and verification release; compiler, runtime and IDE behavior are unchanged from v0.2.324.
+
+- **DDT demo video**: `PB64Basic-IDE-DDT-Designer-demo.mp4` (1,271,991 bytes, 1280x900, 30 fps, 55.97 s) shows a Customer Entry dialog built with all 11 control types, property editing, moving and resizing, undo/redo, `.pbdesign` save and PowerBASIC DDT source generation into the editor. The MP4 is the second asset on the v0.2.325 GitHub Release.
+- **Video Gallery**: the BBS Video Gallery (topic 24, post 26) now lists 44 MP4 downloads, each with a short description checked against its title card or frames. All videos stay on GitHub Releases; no video or attachment is stored on the BBS server.
+- **Generated source check**: the IDE-generated `customer_entry.bas` with 11 DDT controls was compiled and launched on x64 through `compile.bat` (ABI port of the dialog handle) and on i686 from the unmodified generated source; both showed the `Customer Entry` dialog and exited with code 0 after WM_CLOSE. The x64-ported copy is not intended for i686.
+- **Verification**: `examples\batch532_test.bas` prints `BATCH532=ok FAILURES:0` on x64 and i686; coverage documentation remains at 954 rows / 920 implemented / 2 established / 922 available / 32 fork extensions with `verify_coverage_docs.py` 37 checks and 0 failures; release packaging and fresh download readback verify the ZIP and MP4 hashes.
+- **Boundary**: the DDT designer covers the documented 11-control set, not every JK_VD property or wizard; the IDE is not a claim of 100 percent JK-IDE equivalence, and native PB64Basic source-level step debugging remains unimplemented.
+
 ### v0.2.324 (2027-01-01)
 
 **PB64Basic IDE intelligent completion and snippets**: the editor now opens a ranked, non-focus-stealing completion popup while typing and expands structured PowerBASIC skeletons. This is an IDE-only release; the compiler and runtime behavior are unchanged from v0.2.323.

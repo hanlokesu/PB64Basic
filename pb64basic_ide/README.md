@@ -83,6 +83,8 @@ The toolbox contains BUTTON, LABEL, TEXTBOX, CHECKBOX, OPTION, COMBOBOX, LISTBOX
 
 Generated source is standalone DDT and needs no designer runtime on the customer's computer. The designer is intentionally independent of JK_VD; it does not claim every JK_VD property, wizard, menu/resource editor, or event-generation feature.
 
+A 56-second demo of the designer (11 control types, property editing, move/resize, undo/redo, `.pbdesign` save and source generation) is available as [PB64Basic-IDE-DDT-Designer-demo.mp4](https://github.com/hanlokesu/PB64Basic/releases/download/v0.2.325/PB64Basic-IDE-DDT-Designer-demo.mp4). The IDE-generated `customer_entry.bas` was compiled and launched on x64 through `compile.bat` (ABI port) and on i686 from the unmodified generated source; both showed the `Customer Entry` dialog and exited with code 0.
+
 ## Main keyboard shortcuts
 
 | Keys | Action |

@@ -4,6 +4,16 @@ Complete release history for PB64Basic, newest first.
 
 The first entry is also shown in the [README](README.md#changelog).
 
+### v0.2.325 (2027-01-01)
+
+**DDT Visual Designer demo video and 44-video gallery**: this release adds the requested 56-second demo of the standalone PB64Basic IDE DDT Visual Designer and updates the sticky Video Gallery to 44 videos with a short description for every entry. It is a video, documentation and verification release; compiler, runtime and IDE behavior are unchanged from v0.2.324.
+
+- **DDT demo video**: `PB64Basic-IDE-DDT-Designer-demo.mp4` (1,271,991 bytes, 1280x900, 30 fps, 55.97 s) shows a Customer Entry dialog built with all 11 control types, property editing, moving and resizing, undo/redo, `.pbdesign` save and PowerBASIC DDT source generation into the editor. The MP4 is the second asset on the v0.2.325 GitHub Release.
+- **Video Gallery**: the BBS Video Gallery (topic 24, post 26) now lists 44 MP4 downloads, each with a short description checked against its title card or frames. All videos stay on GitHub Releases; no video or attachment is stored on the BBS server.
+- **Generated source check**: the IDE-generated `customer_entry.bas` with 11 DDT controls was compiled and launched on x64 through `compile.bat` (ABI port of the dialog handle) and on i686 from the unmodified generated source; both showed the `Customer Entry` dialog and exited with code 0 after WM_CLOSE. The x64-ported copy is not intended for i686.
+- **Verification**: `examples\batch532_test.bas` prints `BATCH532=ok FAILURES:0` on x64 and i686; coverage documentation remains at 954 rows / 920 implemented / 2 established / 922 available / 32 fork extensions with `verify_coverage_docs.py` 37 checks and 0 failures; release packaging and fresh download readback verify the ZIP and MP4 hashes.
+- **Boundary**: the DDT designer covers the documented 11-control set, not every JK_VD property or wizard; the IDE is not a claim of 100 percent JK-IDE equivalence, and native PB64Basic source-level step debugging remains unimplemented.
+
 ### v0.2.324 (2027-01-01)
 
 **PB64Basic IDE intelligent completion and snippets**: the editor now opens a ranked, non-focus-stealing completion popup while typing and expands structured PowerBASIC skeletons. This is an IDE-only release; the compiler and runtime behavior are unchanged from v0.2.323.
