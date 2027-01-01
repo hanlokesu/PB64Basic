@@ -4,6 +4,16 @@ Complete release history for PB64Basic, newest first.
 
 The first entry is also shown in the [README](README.md#changelog).
 
+### v0.2.323 (2027-01-01)
+
+**PB64Basic IDE name change**: the independent IDE is now **PB64Basic IDE**, installed as `pb64basic_ide\PB64BasicIDE.exe`. This removes the case-insensitive filename collision with the separate PBasic64 project's `pb64ide.exe`. The frozen single-EXE design, editor, Output panel, project builds, DDT designer, Android build commands and compiler targets are unchanged; JK-IDE is still not modified or replaced.
+
+- **Renamed package**: application title, window title, setup.bat prompt, Desktop and Start Menu shortcuts, config file `PB64BasicIDE.ini`, `PB64BasicIDE_DATA_DIR`, print file prefix, build spec and frozen executable (`dist\PB64BasicIDE.exe`) all use the new name.
+- **No old-name alias**: the release package and installed layout ship no old `pb64ide` folder and no old `PB64IDE.exe`. The Python package folder is `pb64basic_ide` because Python import names cannot contain a hyphen.
+- **Docs and offline help**: README, docs/INDEX.md, the IDE guide, compatibility matrix, useful links, CHANGELOG and the rebuilt `jkide\PB64Basic.chm` guide topic point to the new names. Historical v0.2.322 notes remain as released.
+- **Verification**: IDE core and GUI integration tests, frozen EXE smoke test, three-target project builds, full x64 and i686 compile-all (599 compiled ok / 0 failed on each target), x64 headless regression (435 compiled ok / 0 failed; 431 ran ok, 4 no-exe), `examples\batch530_test.bas` x64 and i686 self-check (`BATCH530=ok FAILURES:0`), setup.bat installation, and 83 release-ZIP checks with zero failures.
+- **Boundary**: this is a naming and packaging release; compiler and runtime behavior is unchanged from v0.2.322. Native PB64Basic source-level step debugging remains not implemented, and no claim of 100 percent JK-IDE equivalence is added.
+
 ### v0.2.322 (2027-01-01)
 
 **Independent PB64Basic IDE and interactive console fixes**: the release now includes `pb64ide\PB64IDE.exe`, a frozen Windows development environment that needs no customer Python installation. It provides multi-tab PowerBASIC editing, projects, visible Output, interactive program input, external tools, an independent visual DDT designer, and Windows/Android build commands. `setup.bat` offers optional Desktop and Start Menu shortcuts without modifying or replacing JK-IDE.

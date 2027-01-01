@@ -91,7 +91,7 @@ def quote_argument(value):
     return subprocess.list2cmdline([str(value)])
 
 
-class PB64IDE:
+class PB64BasicIDE:
     def __init__(self, root):
         self.root = root
         self.settings = dict(SETTINGS)
@@ -918,7 +918,7 @@ class PB64IDE:
             text = tab.get_text()
         directory = DATA_DIR / "print"
         directory.mkdir(parents=True, exist_ok=True)
-        path = directory / ("PB64IDE-print-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S") + ".txt")
+        path = directory / ("PB64BasicIDE-print-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S") + ".txt")
         path.write_text(text, encoding="utf-8-sig", newline="\r\n")
         self.launch("notepad.exe", ["/p", str(path)])
         self.set_status("Sent to the default printer: " + tab.title)
@@ -1644,7 +1644,7 @@ class PB64IDE:
             self.notebook.pack(fill=tk.BOTH, expand=True)
 
     def new_ide_window(self):
-        exe = sys.executable if getattr(sys, "frozen", False) else str(PACKAGE_ROOT / "pb64ide" / "PB64IDE.py")
+        exe = sys.executable if getattr(sys, "frozen", False) else str(PACKAGE_ROOT / "pb64basic_ide" / "PB64BasicIDE.py")
         args = [self.current_file()] if self.current_file() else []
         if getattr(sys, "frozen", False):
             self.launch(exe, args)
@@ -1720,7 +1720,7 @@ class PB64IDE:
         def exe_and_args():
             if getattr(sys, "frozen", False):
                 return sys.executable, []
-            return sys.executable, [str(PACKAGE_ROOT / "pb64ide" / "PB64IDE.py")]
+            return sys.executable, [str(PACKAGE_ROOT / "pb64basic_ide" / "PB64BasicIDE.py")]
 
         def apply():
             selected = [ext for ext, var in variables.items() if var.get()]
@@ -2109,7 +2109,7 @@ class PB64IDE:
         webbrowser.open("https://learn.microsoft.com/search/?terms=" + __import__("urllib.parse", fromlist=["quote"]).quote(word))
 
     def show_ide_help(self):
-        readme = PACKAGE_ROOT / "pb64ide" / "README.md"
+        readme = PACKAGE_ROOT / "pb64basic_ide" / "README.md"
         if readme.is_file():
             webbrowser.open(readme.as_uri())
         else:
@@ -2251,7 +2251,7 @@ def run(argv=None):
         root = TkinterDnD.Tk()
     except ImportError:
         root = tk.Tk()
-    app = PB64IDE(root)
+    app = PB64BasicIDE(root)
     for path in arguments:
         if Path(path).is_file():
             app.open_file(path)

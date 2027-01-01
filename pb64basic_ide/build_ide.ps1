@@ -4,14 +4,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
-$Spec = Join-Path $PSScriptRoot "PB64IDE.spec"
-$Exe = Join-Path $Root "dist\PB64IDE.exe"
+$Spec = Join-Path $PSScriptRoot "PB64BasicIDE.spec"
+$Exe = Join-Path $Root "dist\PB64BasicIDE.exe"
 
 # The sandbox Python can have a broken Tk installation. Prefer the known
 # standalone build environment when the caller did not select a Python.
 if ($Python -eq "python") {
     $Workspace = Split-Path -Parent (Split-Path -Parent $Root)
-    $BundledPython = Join-Path $Workspace "pb64ide_build_env\Scripts\python.exe"
+    $BundledPython = Join-Path $Workspace "pb64basic_ide_build_env\Scripts\python.exe"
     if (Test-Path -LiteralPath $BundledPython) {
         $Python = $BundledPython
     }
@@ -26,11 +26,11 @@ Push-Location $Root
 try {
     & $Python -m PyInstaller --noconfirm --clean $Spec
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Exe)) {
-        throw "PB64IDE executable build failed."
+        throw "PB64BasicIDE executable build failed."
     }
     $SmokeProcess = Start-Process -FilePath $Exe -ArgumentList @('--smoke-test') -WindowStyle Hidden -Wait -PassThru
     if ($SmokeProcess.ExitCode -ne 0) {
-        throw "The frozen PB64IDE executable did not pass its GUI smoke test (exit $($SmokeProcess.ExitCode))."
+        throw "The frozen PB64BasicIDE executable did not pass its GUI smoke test (exit $($SmokeProcess.ExitCode))."
     }
     Get-Item -LiteralPath $Exe | Select-Object FullName, Length, LastWriteTime
     Get-FileHash -LiteralPath $Exe -Algorithm SHA256

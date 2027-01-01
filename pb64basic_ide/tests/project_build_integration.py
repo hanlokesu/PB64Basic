@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from pb64ide.app import PB64IDE
+from pb64basic_ide.app import PB64BasicIDE
 
 try:
     from tkinterdnd2 import TkinterDnD
@@ -18,9 +18,9 @@ try:
 except ImportError:
     root = tk.Tk()
 
-app = PB64IDE(root)
+app = PB64BasicIDE(root)
 app.settings["RestoreSession"] = "0"
-workspace = tempfile.TemporaryDirectory(prefix="pb64ide-project-build-")
+workspace = tempfile.TemporaryDirectory(prefix="pb64basic_ide-project-build-")
 folder = Path(workspace.name)
 sources = []
 for stem in ("alpha", "beta"):

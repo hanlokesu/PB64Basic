@@ -30,7 +30,7 @@ class DebugStringListener:
             self.close()
             return False
         self._stop.clear()
-        self._thread = threading.Thread(target=self._listen, name="PB64IDE-DBWIN", daemon=True)
+        self._thread = threading.Thread(target=self._listen, name="PB64BasicIDE-DBWIN", daemon=True)
         self._thread.start()
         return True
 

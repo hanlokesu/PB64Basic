@@ -7,8 +7,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from pb64ide.app import split_arguments
-from pb64ide.core import (atomic_write_text, decode_bytes, increment_version_text,
+from pb64basic_ide.app import split_arguments
+from pb64basic_ide.core import (atomic_write_text, decode_bytes, increment_version_text,
                           output_path_for, read_text, source_symbols, todos)
 
 

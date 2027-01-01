@@ -9,8 +9,8 @@ import tkinter as tk
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from pb64ide.app import PB64IDE
-from pb64ide.dialogs import FindInFilesWindow, SettingsDialog
+from pb64basic_ide.app import PB64BasicIDE
+from pb64basic_ide.dialogs import FindInFilesWindow, SettingsDialog
 
 try:
     from tkinterdnd2 import TkinterDnD
@@ -18,7 +18,7 @@ try:
 except ImportError:
     root = tk.Tk()
 
-app = PB64IDE(root)
+app = PB64BasicIDE(root)
 app.settings["RestoreSession"] = "0"
 failures = []
 
@@ -103,7 +103,7 @@ def check_search():
         designer.filename = str(Path(design_folder) / "gui-test.pbdesign")
         designer.save_design()
         assert Path(designer.filename).is_file()
-    designer_module = __import__("pb64ide.designer", fromlist=["generate_ddt"])
+    designer_module = __import__("pb64basic_ide.designer", fromlist=["generate_ddt"])
     source = designer_module.generate_ddt(designer.design)
     assert "CONTROL ADD BUTTON" in source and "%IDC_CMD1" in source
     designer.dirty = True

@@ -492,22 +492,22 @@ echo interactive Output pane, and Windows/Android build menus.
 echo Start-menu, desktop and IDE Guide shortcuts are created for this user.
 echo Python is not required. JK-IDE is not modified or replaced.
 echo Type Y to install, anything else to skip.
-set /p "PB64IDEDO=Install PB64Basic IDE? (Y/N): "
-if /I not "%PB64IDEDO%"=="Y" goto :skip_pb64ide
-if not exist "%~dp0pb64ide\PB64IDE.exe" (
-    echo [WARN] pb64ide\PB64IDE.exe is missing from this package.
+set /p "PB64BASICIDE_DO=Install PB64Basic IDE? (Y/N): "
+if /I not "%PB64BASICIDE_DO%"=="Y" goto :skip_pb64basic_ide
+if not exist "%~dp0pb64basic_ide\PB64BasicIDE.exe" (
+    echo [WARN] pb64basic_ide\PB64BasicIDE.exe is missing from this package.
     echo [WARN] The IDE was not installed; the compiler setup is unchanged.
     set "SETUP_RC=1"
-    goto :skip_pb64ide
+    goto :skip_pb64basic_ide
 )
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0pb64ide\install_ide.ps1" -PackageRoot "%PB64_REPO%"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0pb64basic_ide\install_ide.ps1" -PackageRoot "%PB64_REPO%"
 if errorlevel 1 (
     echo [ERROR] PB64Basic IDE installation or GUI smoke test failed.
     set "SETUP_RC=1"
 ) else (
     echo [OK] PB64Basic IDE installed. Use the Start-menu or desktop shortcut.
 )
-:skip_pb64ide
+:skip_pb64basic_ide
 if "%SETUP_RC%"=="1" (
     echo [WARN] Setup completed with errors; review the messages above.
     call :waitkey

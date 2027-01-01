@@ -179,7 +179,7 @@ class FindInFilesWindow(tk.Toplevel):
         self.status.set("Searching…")
         patterns = [item.strip().lower() for item in self.patterns.get().split(";") if item.strip()]
         self._worker = threading.Thread(target=self._search, args=(root, rx, patterns, self.recursive.get()),
-                                        name="PB64IDE-FindFiles", daemon=True)
+                                        name="PB64BasicIDE-FindFiles", daemon=True)
         self._worker.start()
         self.after(60, self._poll)
 

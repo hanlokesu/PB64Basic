@@ -10,20 +10,20 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from pb64ide.app import PB64IDE
+from pb64basic_ide.app import PB64BasicIDE
 
 ROOT = Path(os.environ.get(
-    "PB64IDE_VALIDATION_DIR",
-    str(Path(__file__).resolve().parents[4] / "pb64ide_validation"),
+    "PB64BasicIDE_VALIDATION_DIR",
+    str(Path(__file__).resolve().parents[4] / "pb64basic_ide_validation"),
 ))
 if not ROOT.is_dir():
-    raise SystemExit("Set PB64IDE_VALIDATION_DIR to the IDE validation fixture directory")
+    raise SystemExit("Set PB64BasicIDE_VALIDATION_DIR to the IDE validation fixture directory")
 try:
     from tkinterdnd2 import TkinterDnD
     root = TkinterDnD.Tk()
 except ImportError:
     root = tk.Tk()
-app = PB64IDE(root)
+app = PB64BasicIDE(root)
 app.settings["RestoreSession"] = "0"
 app.settings["Pb64Runtime"] = str(ROOT / "pb_runtime_x64.obj")
 app.settings["Pb64RuntimeX86"] = str(ROOT / "pb_runtime_x86.obj")

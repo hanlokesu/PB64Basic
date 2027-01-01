@@ -9,14 +9,14 @@ import sys
 from pathlib import Path
 
 APP_NAME = "PB64Basic IDE"
-APP_ID = "PB64IDE"
+APP_ID = "PB64BasicIDE"
 SOURCE_DIR = Path(__file__).resolve().parent
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else SOURCE_DIR
 PACKAGE_ROOT = APP_DIR.parent
-DATA_DIR = Path(os.environ["PB64IDE_DATA_DIR"]).expanduser().resolve() if os.environ.get("PB64IDE_DATA_DIR") else (
+DATA_DIR = Path(os.environ["PB64BasicIDE_DATA_DIR"]).expanduser().resolve() if os.environ.get("PB64BasicIDE_DATA_DIR") else (
     Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "PB64Basic" / "IDE")
 DATA_DIR.mkdir(parents=True, exist_ok=True)
-CONFIG_PATH = DATA_DIR / "PB64IDE.ini"
+CONFIG_PATH = DATA_DIR / "PB64BasicIDE.ini"
 SESSION_PATH = DATA_DIR / "session.json"
 RECENT_PATH = DATA_DIR / "recent.json"
 PROJECT_RECENT_PATH = DATA_DIR / "recent-projects.json"

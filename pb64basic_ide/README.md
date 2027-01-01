@@ -2,6 +2,8 @@
 
 PB64Basic IDE is an independent Windows development environment for PowerBASIC source. It is included with PB64Basic and does not require Python on the user's computer.
 
+The IDE was renamed to PB64Basic IDE in v0.2.323 to avoid confusion with the separate PBasic64 project.
+
 It provides a multi-tab editor, projects, compiler output, interactive console input, external tools, an OutputDebugString viewer, and an independent DDT visual designer. It can drive PB64Basic x64, PB64Basic i686, an installed PowerBASIC for Windows compiler, optional PBXB64, and the PB64Basic Android builder.
 
 PB64Basic IDE is not a copy, patch, or renamed build of JK-IDE. JK-IDE and JK_VD remain their author's separate closed-source products. The IDE also does not include a private JK-BASIC/JKB compiler.
@@ -12,13 +14,13 @@ See [JKIDE-COMPATIBILITY.md](JKIDE-COMPATIBILITY.md) for the detailed JK-IDE wor
 
 1. Download and extract the complete PB64Basic release package.
 2. Run `setup.bat` as a user and allow the optional **PB64Basic IDE** installation step.
-3. Start **PB64Basic IDE** from the Start menu, the desktop shortcut, or `<install-root>\pb64ide\PB64IDE.exe`.
+3. Start **PB64Basic IDE** from the Start menu, the desktop shortcut, or `<install-root>\pb64basic_ide\PB64BasicIDE.exe`.
 4. Open a `.bas` file, choose **Run → PB64Basic x64**, or press **F7** to compile.
 5. Press **F5** or **F9** to compile and run. Compiler messages and program output appear in the Output pane.
 
 The IDE discovers the compiler, runtime, tools, documentation, and bundled libraries relative to its own package folder. It does not contain a hard-coded release-version folder such as `PB64Basic-Enhanced-v0.2.xxx-x64`.
 
-For a manual installation without shortcuts, keep `pb64ide\PB64IDE.exe` directly below the extracted package root and run it there. Moving only the EXE away from the package prevents compiler discovery.
+For a manual installation without shortcuts, keep `pb64basic_ide\PB64BasicIDE.exe` directly below the extracted package root and run it there. Moving only the EXE away from the package prevents compiler discovery.
 
 User settings, recent files, sessions, snippets, guides, and tools are stored under `%LOCALAPPDATA%\PB64Basic\IDE`, not inside the installation directory.
 
@@ -132,15 +134,15 @@ End users do not need this section. The release contains the frozen EXE.
 From the repository root, use the maintainer Python environment with PyInstaller and tkinterdnd2 installed:
 
 ```powershell
-& <python> -m pb64ide.tests.test_core
-& <python> pb64ide\tests\gui_integration.py
-& <python> pb64ide\tests\build_gui_integration.py
-& <python> pb64ide\tests\project_build_integration.py
-& pb64ide\build_ide.ps1 -PythonExe <python>
+& <python> -m pb64basic_ide.tests.test_core
+& <python> pb64basic_ide\tests\gui_integration.py
+& <python> pb64basic_ide\tests\build_gui_integration.py
+& <python> pb64basic_ide\tests\project_build_integration.py
+& pb64basic_ide\build_ide.ps1 -PythonExe <python>
 ```
 
-`build_gui_integration.py` uses maintainer-only fixtures. Set `PB64IDE_VALIDATION_DIR` to a directory containing `interactive.bas`, `pb_runtime_x64.obj` and `pb_runtime_x86.obj`; no user-specific absolute path is embedded in the test.
+`build_gui_integration.py` uses maintainer-only fixtures. Set `PB64BasicIDE_VALIDATION_DIR` to a directory containing `interactive.bas`, `pb_runtime_x64.obj` and `pb_runtime_x86.obj`; no user-specific absolute path is embedded in the test.
 
-`build_ide.ps1` runs `PB64IDE.spec`, writes `dist\PB64IDE.exe`, and performs a frozen-GUI smoke test. `install_ide.ps1` is the installer helper used by `setup.bat`; it can also create Start-menu, desktop and documentation shortcuts for an already extracted package.
+`build_ide.ps1` runs `PB64BasicIDE.spec`, writes `dist\PB64BasicIDE.exe`, and performs a frozen-GUI smoke test. `install_ide.ps1` is the installer helper used by `setup.bat`; it can also create Start-menu, desktop and documentation shortcuts for an already extracted package.
 
 See [USEFUL-LINKS.md](USEFUL-LINKS.md) for downloads, source examples and reference sites.

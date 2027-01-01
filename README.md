@@ -148,7 +148,9 @@ PB64Basic ships a clean-room 64-bit replacement for GSFSoftware's `PBUtils.sll`,
 
 ## PB64Basic IDE
 
-PB64Basic now includes an independent Windows IDE, installed as `pb64ide\PB64IDE.exe`. It is a frozen application: customers do not need Python, and setup does not modify or replace JK-IDE. Compiler, runtime, help and tool paths are discovered relative to the current release folder, so a version-numbered installation directory can change without breaking the IDE.
+PB64Basic now includes an independent Windows IDE, installed as `pb64basic_ide\PB64BasicIDE.exe`. It is a frozen application: customers do not need Python, and setup does not modify or replace JK-IDE. Compiler, runtime, help and tool paths are discovered relative to the current release folder, so a version-numbered installation directory can change without breaking the IDE.
+
+Renamed in v0.2.323 to avoid a name collision with the separate PBasic64 project.
 
 - **Editing workflow**: multi-tab GBK/UTF-8 BOM source editing with CRLF preservation, syntax highlighting, line numbers, folding, zoom, auto-indent, bracket highlighting, whitespace/EOL display, split views, templates and printing.
 - **Navigation and files**: find/replace, asynchronous Find in Files, Codefinder, TODOs, bookmarks, jump history, recent files, session restore, disk-change checks, drag/drop, path/name/file-object copy, Explorer, Open With, rename, compare and file properties.
@@ -158,7 +160,7 @@ PB64Basic now includes an independent Windows IDE, installed as `pb64ide\PB64IDE
 - **Independent visual DDT designer**: 11 control types, property editing, move/resize, delete, undo/redo, unsaved-change protection, `.pbdesign` save/open and editable PowerBASIC DDT source generation.
 - **Tools and integration**: external tools, snippets, Guides, configurable compiler paths, hotkeys, file association registration/restore and bundled offline help.
 
-Run `setup.bat` and answer **Y** to the PB64Basic IDE option to create Desktop and Start Menu shortcuts. See [`pb64ide/README.md`](pb64ide/README.md) for the JK-IDE-style guide, [`pb64ide/JKIDE-COMPATIBILITY.md`](pb64ide/JKIDE-COMPATIBILITY.md) for the detailed workflow matrix, and [`pb64ide/USEFUL-LINKS.md`](pb64ide/USEFUL-LINKS.md) for downloads and reference URLs.
+Run `setup.bat` and answer **Y** to the PB64Basic IDE option to create Desktop and Start Menu shortcuts. See [`pb64basic_ide/README.md`](pb64basic_ide/README.md) for the JK-IDE-style guide, [`pb64basic_ide/JKIDE-COMPATIBILITY.md`](pb64basic_ide/JKIDE-COMPATIBILITY.md) for the detailed workflow matrix, and [`pb64basic_ide/USEFUL-LINKS.md`](pb64basic_ide/USEFUL-LINKS.md) for downloads and reference URLs.
 
 **Boundary**: PB64Basic source-level step debugging is not implemented. Breakpoint markers are editor aids, and the original PBWin debugger can be opened externally. Proprietary JK-BASIC/JKB compilation, JK-IDE plugin binary compatibility and proprietary JK_VD behavior are not reproduced. Android build success is not a claim that every APK has run on a device.
 
@@ -698,7 +700,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (954 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 529 (v0.2.322). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 530 (v0.2.323). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 530 (v0.2.323) - PB64Basic IDE rename: executable PB64BasicIDE.exe, package folder pb64basic_ide\, setup/shortcuts/config/offline CHM/README updated; no old-name alias; no compiler or runtime behavior change; batch530_test self-check.
 > batch 529 (v0.2.322) - Independent PB64Basic IDE: frozen Windows editor and project workflow, interactive Output, visual DDT designer, PB64Basic x64/i686, original PBWin, optional PBXB64 and Android build integration; setup.bat, release zip, offline CHM guide and compatibility matrix included. Native PB64Basic source-level step debugging remains an explicit boundary, not a completed feature.
 > batch 528 (v0.2.321) - PBUtils clean-room 64-bit SLL (PBMsgbox, PBRemoveString), x64 bare #LINK redirect, original Projects_MsgBox_part3 verified unchanged; batch528_pbutils_test self-check.
 > batch 527 (v0.2.321) - zSpinPB10 clean-room 64-bit SLL (ZSPINNERINIT, ZSPINNERCLOSE), synthetic demo.ski, x64 bare #LINK redirect; batch527_zspin_test self-check; original GSF splash tutorials verified unchanged.
@@ -1560,6 +1563,16 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.323 (2027-01-01)
+
+**PB64Basic IDE name change**: the independent IDE is now **PB64Basic IDE**, installed as `pb64basic_ide\PB64BasicIDE.exe`. This removes the case-insensitive filename collision with the separate PBasic64 project's `pb64ide.exe`. The frozen single-EXE design, editor, Output panel, project builds, DDT designer, Android build commands and compiler targets are unchanged; JK-IDE is still not modified or replaced.
+
+- **Renamed package**: application title, window title, setup.bat prompt, Desktop and Start Menu shortcuts, config file `PB64BasicIDE.ini`, `PB64BasicIDE_DATA_DIR`, print file prefix, build spec and frozen executable (`dist\PB64BasicIDE.exe`) all use the new name.
+- **No old-name alias**: the release package and installed layout ship no old `pb64ide` folder and no old `PB64IDE.exe`. The Python package folder is `pb64basic_ide` because Python import names cannot contain a hyphen.
+- **Docs and offline help**: README, docs/INDEX.md, the IDE guide, compatibility matrix, useful links, CHANGELOG and the rebuilt `jkide\PB64Basic.chm` guide topic point to the new names. Historical v0.2.322 notes remain as released.
+- **Verification**: IDE core and GUI integration tests, frozen EXE smoke test, three-target project builds, full x64 and i686 compile-all (599 compiled ok / 0 failed on each target), x64 headless regression (435 compiled ok / 0 failed; 431 ran ok, 4 no-exe), `examples\batch530_test.bas` x64 and i686 self-check (`BATCH530=ok FAILURES:0`), setup.bat installation, and 83 release-ZIP checks with zero failures.
+- **Boundary**: this is a naming and packaging release; compiler and runtime behavior is unchanged from v0.2.322. Native PB64Basic source-level step debugging remains not implemented, and no claim of 100 percent JK-IDE equivalence is added.
+
 ### v0.2.322 (2027-01-01)
 
 **Independent PB64Basic IDE and interactive console fixes**: the release now includes `pb64ide\PB64IDE.exe`, a frozen Windows development environment that needs no customer Python installation. It provides multi-tab PowerBASIC editing, projects, visible Output, interactive program input, external tools, an independent visual DDT designer, and Windows/Android build commands. `setup.bat` offers optional Desktop and Start Menu shortcuts without modifying or replacing JK-IDE.

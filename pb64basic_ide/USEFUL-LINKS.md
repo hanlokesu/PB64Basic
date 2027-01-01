@@ -77,7 +77,7 @@ The IDE currently exposes ARM64, x86_64 and dual-ABI Android builds. It does not
 
 ## Maintainers only
 
-End users do not need Python or these packages to run the frozen `PB64IDE.exe`.
+End users do not need Python or these packages to run the frozen `PB64BasicIDE.exe`.
 
 - Python: https://www.python.org/downloads/windows/
 - Tk documentation: https://docs.python.org/3/library/tkinter.html

@@ -5,7 +5,7 @@ from PyInstaller.utils.hooks import collect_data_files
 ROOT = Path(SPECPATH).resolve().parent
 
 a = Analysis(
-    [str(ROOT / "pb64ide" / "PB64IDE.py")],
+    [str(ROOT / "pb64basic_ide" / "PB64BasicIDE.py")],
     pathex=[str(ROOT)],
     binaries=[],
     datas=collect_data_files("tkinterdnd2"),
@@ -25,7 +25,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="PB64IDE",
+    name="PB64BasicIDE",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
