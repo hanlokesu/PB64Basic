@@ -2261,6 +2261,27 @@ def run(argv=None):
             try:
                 assert app.notebook.winfo_exists() and app.output.winfo_exists()
                 assert app.tools_menu.winfo_exists() and app.guides_menu.winfo_exists()
+                # Exercise the frozen EXE's bundled vocabulary and snippet engine.
+                smoke_tab = app.add_tab(content="")
+                app.notebook.select(smoke_tab)
+                smoke_ed = smoke_tab.editor
+                smoke_ed.mark_set(tk.INSERT, "1.0")
+                smoke_ed.insert(tk.INSERT, "fu")
+                smoke_tab._update_auto_completion()
+                assert smoke_tab._completion is not None
+                assert smoke_tab._completion.items[0].display == "FUNCTION"
+                assert smoke_tab._return_key() == "break"
+                assert smoke_tab.get_text() == "FUNCTION", smoke_tab.get_text()
+                smoke_tab.set_text("")
+                smoke_ed.mark_set(tk.INSERT, "1.0")
+                smoke_ed.insert(tk.INSERT, "for")
+                smoke_tab._update_auto_completion()
+                assert smoke_tab._completion is not None
+                assert smoke_tab._completion.items[0].kind == "snippet"
+                assert smoke_tab._return_key() == "break"
+                assert smoke_tab.get_text() == "FOR i = 1 TO 10\n    \nNEXT i", smoke_tab.get_text()
+                assert smoke_ed.index(tk.INSERT) == "2.4", smoke_ed.index(tk.INSERT)
+                smoke_tab.modified = False
             except Exception:
                 smoke_errors.append(traceback.format_exc())
             finally:

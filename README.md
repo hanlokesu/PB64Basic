@@ -153,6 +153,7 @@ PB64Basic now includes an independent Windows IDE, installed as `pb64basic_ide\P
 Renamed in v0.2.323 to avoid a name collision with the separate PBasic64 project.
 
 - **Editing workflow**: multi-tab GBK/UTF-8 BOM source editing with CRLF preservation, syntax highlighting, line numbers, folding, zoom, auto-indent, bracket highlighting, whitespace/EOL display, split views, templates and printing.
+- **Smart editing**: typing two identifier characters opens a completion popup for 586 keywords and directives, 514 multi-word statements, 13 structured snippets, procedure symbols and document identifiers; Ctrl+Space opens it manually, and snippets such as `FOR ... NEXT` expand with indentation and caret placement.
 - **Navigation and files**: find/replace, asynchronous Find in Files, Codefinder, TODOs, bookmarks, jump history, recent files, session restore, disk-change checks, drag/drop, path/name/file-object copy, Explorer, Open With, rename, compare and file properties.
 - **Projects**: create, import, open and save `.pbproj` projects; create from a folder; add/remove/open project files; and build every project source for x64, i686 and original PBWin.
 - **Build targets**: PB64Basic x64, PB64Basic i686, original PowerBASIC, optional PBXB64, all Windows targets for the current source, Android ARM64, Android x86_64, dual-ABI APK and configured Android install/run.
@@ -700,7 +701,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (954 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 530 (v0.2.323). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 531 (v0.2.324). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 531 (v0.2.324) - PB64Basic IDE intelligent completion: 586 keywords/directives, 514 multi-word statements, 13 snippets, document symbols and identifiers; typing popup, Ctrl+Space, indentation-aware snippet expansion, comment/string/REM/ASM suppression; frozen EXE rebuilt and smoke-tested; batch531_test self-check; no compiler or runtime change.
 > batch 530 (v0.2.323) - PB64Basic IDE rename: executable PB64BasicIDE.exe, package folder pb64basic_ide\, setup/shortcuts/config/offline CHM/README updated; no old-name alias; no compiler or runtime behavior change; batch530_test self-check.
 > batch 529 (v0.2.322) - Independent PB64Basic IDE: frozen Windows editor and project workflow, interactive Output, visual DDT designer, PB64Basic x64/i686, original PBWin, optional PBXB64 and Android build integration; setup.bat, release zip, offline CHM guide and compatibility matrix included. Native PB64Basic source-level step debugging remains an explicit boundary, not a completed feature.
 > batch 528 (v0.2.321) - PBUtils clean-room 64-bit SLL (PBMsgbox, PBRemoveString), x64 bare #LINK redirect, original Projects_MsgBox_part3 verified unchanged; batch528_pbutils_test self-check.
@@ -1563,6 +1565,16 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.324 (2027-01-01)
+
+**PB64Basic IDE intelligent completion and snippets**: the editor now opens a ranked, non-focus-stealing completion popup while typing and expands structured PowerBASIC skeletons. This is an IDE-only release; the compiler and runtime behavior are unchanged from v0.2.323.
+
+- **Typing completion**: after two identifier characters the popup offers matching keywords, directives, multi-word statements, snippets, procedure symbols and document identifiers. Typing `fu` puts `FUNCTION` first; typing `for` puts the `FOR ... NEXT` snippet first. Use Up/Down to choose, Enter or Tab to accept, Esc to close, and Ctrl+Space to open completion manually.
+- **Vocabulary**: 586 single-token keywords and directives, 514 multi-word statements and 13 snippets (`FOR`, `FOR EACH`, `IF`, `SELECT CASE`, `WHILE`, `DO`, `FUNCTION`, `SUB`, `PBMAIN`, `TYPE`, `CLASS`, `TRY`, `WITH`). Parser-internal underscore names are excluded, and real forms such as `GRAPHIC CIRCLE`, `MEMORY FILL` and `XPRINT GET COLOR` are included.
+- **Indentation and context**: snippets expand with the current line indent and place the caret in the body. Completion stays closed inside strings, apostrophe and REM comments, and inline assembly lines; Backspace refreshes or closes the popup.
+- **Verification**: 11 IDE core tests, real Tk GUI integration, x64/i686 build-run-input, six-build three-target project integration, frozen `PB64BasicIDE.exe` rebuild with completion assertions in its smoke test, `examples\batch531_test.bas` x64/i686 self-check, and release-ZIP verification.
+- **Boundary**: completion is local vocabulary and symbol matching, not a semantic language server. Native PB64Basic source-level step debugging remains not implemented, and no claim of 100 percent JK-IDE equivalence is added.
+
 ### v0.2.323 (2027-01-01)
 
 **PB64Basic IDE name change**: the independent IDE is now **PB64Basic IDE**, installed as `pb64basic_ide\PB64BasicIDE.exe`. This removes the case-insensitive filename collision with the separate PBasic64 project's `pb64ide.exe`. The frozen single-EXE design, editor, Output panel, project builds, DDT designer, Android build commands and compiler targets are unchanged; JK-IDE is still not modified or replaced.

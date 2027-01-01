@@ -59,6 +59,7 @@ PB64Basic IDE does not yet contain a native source-level PB64Basic debugger. Edi
 - Multiple tabs; middle-click or context menu to close.
 - GBK and UTF-8 BOM reading/writing, with CRLF preservation.
 - Syntax highlighting, line numbers, folding, zoom, automatic indent, tabs/spaces, right margin, whitespace and EOL display.
+- Intelligent PowerBASIC code completion while typing: after two identifier characters a non-focus-stealing popup shows matching keywords, multi-word statements, snippets, document symbols and local identifiers. The vocabulary covers 586 single-token keywords/directives, 514 multi-word statement forms and 13 structured snippets (`FOR...NEXT`, `FOR EACH`, `IF...THEN`, `SELECT CASE`, `WHILE...WEND`, `DO...LOOP`, `FUNCTION`, `SUB`, `PBMAIN`, `TYPE`, `CLASS`, `TRY...CATCH`, `WITH`). Use Up/Down to choose, Enter or Tab to accept, Esc to close; Ctrl+Space opens completion manually. Completion is suppressed inside comments, strings and inline assembly lines.
 - Brace highlighting, block comment/uncomment, case conversion, line deletion, file insertion and include-file opening.
 - Find, replace, regular expressions, whole-word matching, next/previous, go to line, and asynchronous recursive Find in Files.
 - CodeFinder symbols, TODO list, bookmarks, breakpoint markers, jump history and window menu.
@@ -102,6 +103,7 @@ Generated source is standalone DDT and needs no designer runtime on the customer
 | Shift+F10 | Fold current block |
 | Ctrl+K / Ctrl+Shift+K | Comment / uncomment block |
 | Ctrl+U / Ctrl+L / Ctrl+M | Upper / lower / mixed case |
+| Ctrl+Space | Open code completion manually |
 | Ctrl+Mouse wheel or Ctrl +/- | Zoom |
 | Ctrl+Shift+C | Copy current full path |
 | Ctrl+P / F1 / Ctrl+H | Print / context help / IDE guide |
@@ -122,6 +124,7 @@ PB64Basic IDE implements the everyday JK-IDE-style workflow, but does not claim 
 | Original PB/Win build | Implemented; requires the user's licensed installation |
 | Android ARM64/x86_64/both builds | Implemented when the external toolchain is configured; build success is not device-run proof |
 | External tools, Guides and Code Library | Implemented |
+| Intelligent completion and structured snippets | Implemented for keywords, statements, document symbols and 13 code snippets |
 | DDT visual designer | Implemented for the documented control set |
 | Native PB64Basic source-level debugger | Not implemented |
 | JK-BASIC/JKB compiler and proprietary JK_VD behavior | Not included |

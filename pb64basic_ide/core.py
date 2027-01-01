@@ -9,22 +9,14 @@ from pathlib import Path
 
 SOURCE_EXTENSIONS = {".bas", ".pb", ".pba", ".inc", ".bi", ".rc", ".jkb"}
 
-KEYWORDS = tuple(sorted(set("""
-FUNCTION SUB END IF THEN ELSE ELSEIF ENDIF FOR NEXT WHILE WEND DO LOOP SELECT CASE
-DIM LOCAL GLOBAL STATIC CONST AS LONG INTEGER BYTE WORD DWORD QUAD SINGLE DOUBLE EXT STRING WSTRING
-ASCIIZ WSTRINGZ STRINGZ VARIANT GUID IUNKNOWN IDISPATCH CLASS INSTANCE INTERFACE INHERIT
-PRINT MSGBOX WAITKEY WAITKEY$ RETURN EXIT CALL DECLARE TYPE UNION MAP USE INCLUDE LINK COMPILE
-WINDOW DIALOG CONTROL BUTTON EDIT LISTBOX COMBO LABEL GROUPBOX CHECKBOX RADIOBUTTON
-MENU SHOW CENTER NEW ADD GET SET TEXT TRUE FALSE NULL TO BYVAL BYREF OPTIONAL MODULE
-PROPERTY METHOD EVENT RAISEEVENT THREAD CREATE CLOSE READ WRITE OPEN INPUT OUTPUT APPEND BINARY RANDOM
-LOCK UNLOCK SEEK EOF LOF LOC FILEATTR DIR$ CHDIR MKDIR RMDIR KILL NAME FILES COPY
-AND OR XOR NOT EQV IMP MOD SHL SHR IS ISFALSE ISTRUE IIF IIF$ CHOOSE CHOOSE$
-MACRO MACROEND TEMP REGISTER PREFIX ENDPREFIX TRY CATCH FINALLY ENDTRY
-GRAPHIC CONSOLE FONT RGB POINT ICON IMAGE CANVAS STRETCH ATTACH PRINT DC LOCATE ROW COL
-ARRAY SCAN SORT DELETE INSERT RESET ERASE REDIM PRESERVE LBOUND UBOUND ARRAYATTR USIZE
-ASM ALIGN CPU DB DW DD DQ DT RESB RESW RESD RESQ
-""".split()), key=len, reverse=True))
-KEYWORD_RE = re.compile(r"(?<![A-Za-z0-9_$%&!#@])(?:" + "|".join(re.escape(k.strip("$")) for k in KEYWORDS) + r")\$?(?![A-Za-z0-9_$%&!#@])", re.I)
+from .vocab import CORE_KEYWORDS, PB_KEYWORDS, PB_STATEMENTS, SNIPPET_DEFS
+
+KEYWORDS = PB_KEYWORDS
+_CORE_KEYWORDS = {k.upper() for k in CORE_KEYWORDS}
+_KEYWORD_PATTERN = "|".join(
+    re.escape(k.strip("$")) for k in sorted(set(PB_KEYWORDS), key=len, reverse=True))
+KEYWORD_RE = re.compile(
+    r"(?<![A-Za-z0-9_$%&!#@])(?:" + _KEYWORD_PATTERN + r")\$?(?![A-Za-z0-9_$%&!#@])", re.I)
 NUMBER_RE = re.compile(r"(?i)(?<![A-Za-z0-9_])(?:&H[0-9A-F]+|&B[01]+|&O[0-7]+|(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?)(?![A-Za-z0-9_])")
 SYMBOL_RE = re.compile(
     r"^\s*(?:(?:GLOBAL|STATIC|THREADED|PRIVATE|PUBLIC|EXPORT|COMMON)\s+)*"
@@ -128,6 +120,161 @@ def source_symbols(text: str) -> list[SourceSymbol]:
                                    text.count("\n", 0, m.start()) + 1,
                                    (m.group("kind") + " " + m.group("name") + m.group("signature")).strip()))
     return result
+
+
+@dataclass(frozen=True)
+class CompletionItem:
+    """One entry in the editor completion popup."""
+    display: str
+    insert: str
+    kind: str = "keyword"  # snippet | keyword | statement | symbol | word
+
+
+COMPLETION_PREFIX_RE = re.compile(
+    r"(?<![A-Za-z0-9_$%&!#@.])[A-Za-z_#][A-Za-z0-9_$%&!#@.]*$")
+DOC_IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_$%&!#@]*")
+COMMENT_REM_RE = re.compile(r"(?i)(?:^|:)\s*REM(?:\s|$)")
+SNIPPET_MARKER = "${cursor}"
+_VOCAB_UPPER = {k.upper() for k in PB_KEYWORDS} | {s.upper() for s in PB_STATEMENTS}
+
+
+def completion_prefix(text_before_cursor: str) -> str:
+    """Return the identifier being typed at the caret (may include a dot)."""
+    match = COMPLETION_PREFIX_RE.search(text_before_cursor)
+    return match.group(0) if match else ""
+
+
+def completion_context_ok(line_before_cursor: str) -> bool:
+    """False inside strings, after a comment quote/REM, or in inline ASM."""
+    spans: list[tuple[int, int]] = []
+    i = 0
+    while i < len(line_before_cursor):
+        if line_before_cursor[i] == '"':
+            j = i + 1
+            while j < len(line_before_cursor):
+                if line_before_cursor[j] == '"':
+                    if j + 1 < len(line_before_cursor) and line_before_cursor[j + 1] == '"':
+                        j += 2
+                        continue
+                    break
+                j += 1
+            if j >= len(line_before_cursor):
+                return False  # caret is inside an unclosed string
+            spans.append((i, j + 1))
+            i = j + 1
+        else:
+            i += 1
+    code = list(line_before_cursor)
+    for start, end in spans:
+        for k in range(start, end):
+            code[k] = " "
+    code_text = "".join(code)
+    for k, ch in enumerate(code_text):
+        if ch == "'":
+            return False
+        if ch == "!" and code_text[:k].strip() == "":
+            return False
+    if COMMENT_REM_RE.search(code_text):
+        return False
+    return True
+
+
+def document_words(text: str, min_length: int = 2) -> list[str]:
+    """User identifiers in the current document, excluding language vocabulary."""
+    found: dict[str, str] = {}
+    for match in DOC_IDENTIFIER_RE.finditer(text):
+        word = match.group(0)
+        key = word.upper()
+        if len(word) < min_length or key in _VOCAB_UPPER:
+            continue
+        found.setdefault(key, word)
+    return list(found.values())
+
+
+def render_snippet(template: str, indent: str = "") -> tuple[str, int]:
+    """Expand a ${cursor} snippet for the current line indentation.
+
+    Returns (text, character offset of the caret inside text).
+    """
+    sentinel = "\x00"
+    marked = template.replace(SNIPPET_MARKER, sentinel)
+    lines = marked.split("\n")
+    for i in range(1, len(lines)):
+        if lines[i]:
+            lines[i] = indent + lines[i]
+    rendered = "\n".join(lines)
+    pos = rendered.find(sentinel)
+    if pos < 0:
+        return rendered, len(rendered)
+    return rendered[:pos] + rendered[pos + 1:], pos
+
+
+def completion_items(prefix: str, document: str = "", limit: int = 200) -> list[CompletionItem]:
+    """Ranked completion candidates for a typed prefix."""
+    p = (prefix or "").upper()
+    ranked: list[tuple[int, str, int, CompletionItem]] = []
+    seq = 0
+
+    for trigger, label, template in SNIPPET_DEFS:
+        tu = trigger.upper()
+        if not p:
+            rank = 1
+        elif tu == p:
+            rank = 0
+        elif tu.startswith(p):
+            rank = 4
+        else:
+            continue
+        ranked.append((rank, label.upper(), seq, CompletionItem(label, template, "snippet")))
+        seq += 1
+
+    keyword_seen: set[str] = set()
+    for keyword in PB_KEYWORDS:
+        ku = keyword.upper()
+        if p and not ku.startswith(p):
+            continue
+        if ku in keyword_seen:
+            continue
+        keyword_seen.add(ku)
+        if p and ku == p:
+            rank = 1
+        elif ku in _CORE_KEYWORDS:
+            rank = 2
+        else:
+            rank = 3
+        ranked.append((rank, ku, seq, CompletionItem(keyword, keyword, "keyword")))
+        seq += 1
+
+    symbol_seen: set[str] = set()
+    for symbol in source_symbols(document):
+        su = symbol.name.upper()
+        if p and not su.startswith(p):
+            continue
+        if su in keyword_seen or su in symbol_seen:
+            continue
+        symbol_seen.add(su)
+        rank = 1 if su == p else 5
+        ranked.append((rank, su, seq, CompletionItem(symbol.name, symbol.name, "symbol")))
+        seq += 1
+
+    if p:
+        for statement in PB_STATEMENTS:
+            su = statement.upper()
+            if not su.startswith(p):
+                continue
+            rank = 1 if su == p else 6
+            ranked.append((rank, su, seq, CompletionItem(statement, statement, "statement")))
+            seq += 1
+
+        for word in document_words(document):
+            wu = word.upper()
+            if wu == p or not wu.startswith(p) or wu in keyword_seen or wu in symbol_seen:
+                continue
+            ranked.append((7, wu, seq, CompletionItem(word, word, "word")))
+            seq += 1
+
+    ranked.sort(key=lambda row: (row[0], row[1], row[2]))
+    return [row[3] for row in ranked[:max(1, int(limit))]]
 
 
 def todos(text: str) -> list[tuple[int, str, str]]:

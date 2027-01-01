@@ -8,8 +8,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from pb64basic_ide.app import split_arguments
-from pb64basic_ide.core import (atomic_write_text, decode_bytes, increment_version_text,
-                          output_path_for, read_text, source_symbols, todos)
+from pb64basic_ide.core import (KEYWORDS, PB_STATEMENTS, atomic_write_text,
+                          completion_context_ok, completion_items, completion_prefix,
+                          decode_bytes, document_words, increment_version_text, output_path_for,
+                          read_text, render_snippet, source_symbols, todos)
 
 
 class CoreTests(unittest.TestCase):
@@ -55,6 +57,76 @@ class CoreTests(unittest.TestCase):
         self.assertIn('"1.0.0.10"', updated)
         self.assertIn("#RESOURCE PRODUCTVERSION 2,0,0,5", updated)
         self.assertIn('"02.00.0005"', updated)
+
+    def test_completion_vocabulary_covers_powerbasic(self):
+        self.assertGreaterEqual(len(KEYWORDS), 580)
+        self.assertGreaterEqual(len(PB_STATEMENTS), 510)
+        for word in ("FUNCTION", "SUB", "THEN", "NEXT", "DWORD", "WSTRING", "#INCLUDE", "ARRAY SORT"):
+            if word in PB_STATEMENTS:
+                continue
+            self.assertIn(word, KEYWORDS)
+        for statement in ("CONTROL ADD BUTTON", "ARRAY SORT", "END IF", "GRAPHIC CIRCLE",
+                          "GRAPHIC SCALE PIXELS", "MEMORY COPY", "MEMORY SWAP",
+                          "MEMORY FILL", "XPRINT GET COLOR"):
+            self.assertIn(statement, PB_STATEMENTS)
+        for internal in ("DO_LOOP", "WHILE_WEND", "GET_STR", "PUT_WSTR", "GRAPHIC_CIRCLE",
+                         "IMAGELIST_COUNT", "MEMORY_FILL", "XPRINT_SET_COLOR"):
+            self.assertNotIn(internal, KEYWORDS)
+
+    def test_completion_prefix_and_context(self):
+        self.assertEqual(completion_prefix("    Fu"), "Fu")
+        self.assertEqual(completion_prefix("PRINT CB."), "CB.")
+        self.assertEqual(completion_prefix("x = 123"), "")
+        self.assertTrue(completion_context_ok("x = fu"))
+        self.assertTrue(completion_context_ok('x = "ok" + fu'))
+        self.assertFalse(completion_context_ok('x = "fu'))
+        self.assertFalse(completion_context_ok("' fu"))
+        self.assertFalse(completion_context_ok("    ' comment fu"))
+        self.assertFalse(completion_context_ok("    REM comment fu"))
+        self.assertFalse(completion_context_ok("x = 1 : REM comment fu"))
+        self.assertTrue(completion_context_ok("x = remark_value"))
+        self.assertFalse(completion_context_ok("! mov eax, fu"))
+        self.assertTrue(completion_context_ok('PRINT "REM fu" : fu'))
+
+    def test_completion_ranking_and_snippets(self):
+        fu = completion_items("fu")
+        self.assertEqual(fu[0].display, "FUNCTION")
+        self.assertEqual(fu[0].kind, "keyword")
+        self.assertTrue(any(i.kind == "snippet" and "FUNCTION" in i.display for i in fu))
+
+        for_prefix = completion_items("for")
+        self.assertEqual(for_prefix[0].kind, "snippet")
+        self.assertEqual(for_prefix[0].display, "FOR ... NEXT")
+        self.assertTrue(any(i.display == "FOR" and i.kind == "keyword" for i in for_prefix))
+
+        sel = completion_items("sel")
+        self.assertTrue(any(i.kind == "snippet" and "SELECT CASE" in i.display for i in sel))
+
+    def test_completion_includes_symbols_and_document_words(self):
+        source = ("FUNCTION Foo(ByVal counter AS LONG)\n"
+                  "    LOCAL total AS LONG\n"
+                  "    total = counter + 1\n"
+                  "    Foo = total\n"
+                  "END FUNCTION\n")
+        self.assertIn("counter", document_words(source))
+        self.assertNotIn("FUNCTION", document_words(source))
+        items = completion_items("fo", source)
+        self.assertTrue(any(i.display == "Foo" and i.kind == "symbol" for i in items))
+        words = completion_items("cou", source)
+        self.assertTrue(any(i.display == "counter" and i.kind == "word" for i in words))
+
+    def test_render_snippet_indents_and_places_cursor(self):
+        template = "IF ${cursor} THEN\n    \nEND IF"
+        text, pos = render_snippet(template, "    ")
+        self.assertEqual(text, "IF  THEN\n        \n    END IF")
+        self.assertEqual(text[:pos], "IF ")
+        self.assertEqual(pos, 3)
+        nested, npos = render_snippet("FOR i = 1 TO 10\n    ${cursor}\nNEXT i", "    ")
+        self.assertEqual(nested, "FOR i = 1 TO 10\n        \n    NEXT i")
+        self.assertEqual(nested[:npos], "FOR i = 1 TO 10\n        ")
+        plain, pos = render_snippet("FOR i = 1 TO 10\nNEXT i")
+        self.assertEqual(plain, "FOR i = 1 TO 10\nNEXT i")
+        self.assertEqual(pos, len(plain))
 
 
 if __name__ == "__main__":

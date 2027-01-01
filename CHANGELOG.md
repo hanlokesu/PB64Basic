@@ -4,6 +4,16 @@ Complete release history for PB64Basic, newest first.
 
 The first entry is also shown in the [README](README.md#changelog).
 
+### v0.2.324 (2027-01-01)
+
+**PB64Basic IDE intelligent completion and snippets**: the editor now opens a ranked, non-focus-stealing completion popup while typing and expands structured PowerBASIC skeletons. This is an IDE-only release; the compiler and runtime behavior are unchanged from v0.2.323.
+
+- **Typing completion**: after two identifier characters the popup offers matching keywords, directives, multi-word statements, snippets, procedure symbols and document identifiers. Typing `fu` puts `FUNCTION` first; typing `for` puts the `FOR ... NEXT` snippet first. Use Up/Down to choose, Enter or Tab to accept, Esc to close, and Ctrl+Space to open completion manually.
+- **Vocabulary**: 586 single-token keywords and directives, 514 multi-word statements and 13 snippets (`FOR`, `FOR EACH`, `IF`, `SELECT CASE`, `WHILE`, `DO`, `FUNCTION`, `SUB`, `PBMAIN`, `TYPE`, `CLASS`, `TRY`, `WITH`). Parser-internal underscore names are excluded, and real forms such as `GRAPHIC CIRCLE`, `MEMORY FILL` and `XPRINT GET COLOR` are included.
+- **Indentation and context**: snippets expand with the current line indent and place the caret in the body. Completion stays closed inside strings, apostrophe and REM comments, and inline assembly lines; Backspace refreshes or closes the popup.
+- **Verification**: 11 IDE core tests, real Tk GUI integration, x64/i686 build-run-input, six-build three-target project integration, frozen `PB64BasicIDE.exe` rebuild with completion assertions in its smoke test, `examples\batch531_test.bas` x64/i686 self-check, and release-ZIP verification.
+- **Boundary**: completion is local vocabulary and symbol matching, not a semantic language server. Native PB64Basic source-level step debugging remains not implemented, and no claim of 100 percent JK-IDE equivalence is added.
+
 ### v0.2.323 (2027-01-01)
 
 **PB64Basic IDE name change**: the independent IDE is now **PB64Basic IDE**, installed as `pb64basic_ide\PB64BasicIDE.exe`. This removes the case-insensitive filename collision with the separate PBasic64 project's `pb64ide.exe`. The frozen single-EXE design, editor, Output panel, project builds, DDT designer, Android build commands and compiler targets are unchanged; JK-IDE is still not modified or replaced.

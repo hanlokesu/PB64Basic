@@ -55,6 +55,7 @@ Status meanings:
 | Toggle current and every nested fold below | Fold All/Unfold All available; exact command absent | Not implemented |
 | Zoom in/out/reset | View menu and shortcuts | Native |
 | Auto indent, brace highlight, tabs, whitespace, EOL | View menu | Native |
+| Keyboard completion and structured code snippets | Automatic popup while typing, Ctrl+Space, PowerBASIC keyword/statement vocabulary, document symbols, and FOR/IF/SELECT/FUNCTION-style templates | Native |
 | Right margin column | View menu | Native |
 | Separate indentation-guide and edge-mode options | Not yet independent settings | Not implemented |
 | Print file or selection | Edit menu | Native |

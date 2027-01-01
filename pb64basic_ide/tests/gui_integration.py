@@ -6,6 +6,7 @@ import traceback
 from pathlib import Path
 import sys
 import tkinter as tk
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -53,6 +54,71 @@ def run():
     assert tab.folded_ranges
     tab.unfold_all()
     assert not tab.folded_ranges
+
+    # Typing-triggered completion and snippet expansion.
+    comp_tab = app.add_tab(content="")
+    app.notebook.select(comp_tab)
+    comp_ed = comp_tab.editor
+    comp_ed.focus_force()
+    root.update_idletasks()
+    comp_ed.mark_set(tk.INSERT, "1.0")
+    comp_ed.insert(tk.INSERT, "fu")
+    comp_tab._key_release(SimpleNamespace(keysym="u", char="u", state=0))
+    root.update_idletasks()
+    assert comp_tab._completion is not None
+    assert comp_tab._completion.items[0].display == "FUNCTION"
+    assert comp_tab._return_key() == "break"
+    root.update_idletasks()
+    assert comp_tab.get_text() == "FUNCTION", comp_tab.get_text()
+    assert comp_tab._completion is None
+
+    comp_tab.set_text("")
+    comp_ed.mark_set(tk.INSERT, "1.0")
+    comp_ed.insert(tk.INSERT, "for")
+    comp_tab._key_release(SimpleNamespace(keysym="r", char="r", state=0))
+    assert comp_tab._completion is not None
+    assert comp_tab._completion.items[0].kind == "snippet"
+    assert comp_tab._return_key() == "break"
+    assert comp_tab.get_text() == "FOR i = 1 TO 10\n    \nNEXT i", repr(comp_tab.get_text())
+    assert comp_ed.index(tk.INSERT) == "2.4", comp_ed.index(tk.INSERT)
+
+    comp_tab.set_text("    for")
+    comp_ed.mark_set(tk.INSERT, "1.end")
+    comp_tab._update_auto_completion()
+    assert comp_tab._completion is not None
+    comp_tab.accept_completion(comp_tab._completion.items[0])
+    assert comp_tab.get_text() == "    FOR i = 1 TO 10\n        \n    NEXT i", repr(comp_tab.get_text())
+    assert comp_ed.index(tk.INSERT) == "2.8", comp_ed.index(tk.INSERT)
+
+    comp_tab.set_text("")
+    comp_ed.mark_set(tk.INSERT, "1.0")
+    comp_ed.insert(tk.INSERT, "fo")
+    comp_tab._key_release(SimpleNamespace(keysym="o", char="o", state=0))
+    assert comp_tab._completion is not None
+    first = comp_tab._completion.list.curselection()[0]
+    comp_tab._nav_key(1)
+    assert comp_tab._completion.list.curselection()[0] == first + 1
+    assert comp_tab._escape_key() == "break"
+    assert comp_tab._completion is None and comp_tab.get_text() == "fo"
+
+    comp_tab.set_text("' for")
+    comp_ed.mark_set(tk.INSERT, "1.end")
+    comp_tab._update_auto_completion()
+    assert comp_tab._completion is None
+    comp_tab.set_text('PRINT "fu')
+    comp_ed.mark_set(tk.INSERT, "1.end")
+    comp_tab._update_auto_completion()
+    assert comp_tab._completion is None
+
+    comp_tab.set_text("")
+    comp_ed.mark_set(tk.INSERT, "1.0")
+    assert comp_tab.show_completion() == "break"
+    assert comp_tab._completion is not None and len(comp_tab._completion.items) > 100
+    assert any(item.kind == "snippet" for item in comp_tab._completion.items)
+    comp_tab._escape_key()
+    assert comp_tab._completion is None
+    comp_tab.modified = False
+    app.notebook.select(tab)
 
     app.toggle_split()
     assert app.split_widget is not None

@@ -7,7 +7,10 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 
-from .core import KEYWORDS, KEYWORD_RE, NUMBER_RE, source_symbols
+from .core import (
+    KEYWORDS, KEYWORD_RE, NUMBER_RE, CompletionItem,
+    completion_context_ok, completion_items, completion_prefix, render_snippet, source_symbols,
+)
 
 THEMES = {
     "Light": {"bg": "#fffef5", "fg": "#101010", "gutter": "#f0f0f0", "gutter_fg": "#555555",
@@ -78,44 +81,82 @@ class Gutter(tk.Canvas):
 
 
 class CompletionPopup(tk.Toplevel):
-    def __init__(self, tab, words):
+    """Non-focus-stealing completion popup driven by the editor's key bindings."""
+
+    def __init__(self, tab, items):
         super().__init__(tab.editor)
         self.tab = tab
+        self.items = []
         self.overrideredirect(True)
         self.configure(bg="#808080", padx=1, pady=1)
-        self.list = tk.Listbox(self, height=min(12, max(1, len(words))), width=38,
-                               font=(tab.font_family, tab.font_size), activestyle="dotbox")
+        self.list = tk.Listbox(self, height=1, width=42,
+                               font=(tab.font_family, tab.font_size),
+                               activestyle="dotbox", exportselection=False)
         self.list.pack()
-        for word in words:
-            self.list.insert(tk.END, word)
-        self.list.selection_set(0)
+        self.list.bind("<ButtonRelease-1>", self._click)
+        self.list.bind("<Double-Button-1>", self._click)
         self.list.bind("<Return>", self.accept)
         self.list.bind("<Tab>", self.accept)
-        self.list.bind("<Double-Button-1>", self.accept)
-        self.list.bind("<Escape>", lambda e: self.destroy())
-        self.list.bind("<Up>", self.move)
-        self.list.bind("<Down>", self.move)
-        self.list.focus_set()
-        bbox = tab.editor.bbox(tk.INSERT)
-        if bbox:
-            x = tab.editor.winfo_rootx() + bbox[0]
-            y = tab.editor.winfo_rooty() + bbox[1] + bbox[3]
-            self.geometry(f"+{x}+{y}")
+        self.list.bind("<Escape>", lambda e: self.tab._close_completion())
+        self.set_items(items)
 
-    def move(self, event):
+    def set_items(self, items):
+        self.items = list(items)
+        self.list.delete(0, tk.END)
+        for item in self.items:
+            self.list.insert(tk.END, item.display)
+        self.list.configure(height=min(12, max(1, len(self.items))))
+        if self.items:
+            self.list.selection_set(0)
+            self.list.activate(0)
+            self.list.see(0)
+        self._place()
+
+    def _place(self):
+        try:
+            bbox = self.tab.editor.bbox(tk.INSERT)
+            if not bbox:
+                return
+            x = self.tab.editor.winfo_rootx() + bbox[0]
+            y = self.tab.editor.winfo_rooty() + bbox[1] + bbox[3]
+            max_x = max(0, self.winfo_screenwidth() - 380)
+            max_y = max(0, self.winfo_screenheight() - 260)
+            self.geometry(f"+{max(0, min(x, max_x))}+{max(0, min(y, max_y))}")
+        except tk.TclError:
+            pass
+
+    def move(self, delta):
+        if not self.items:
+            return
         current = self.list.curselection()
         i = current[0] if current else 0
-        i = max(0, min(self.list.size() - 1, i + (-1 if event.keysym == "Up" else 1)))
+        i = max(0, min(len(self.items) - 1, i + delta))
         self.list.selection_clear(0, tk.END)
         self.list.selection_set(i)
+        self.list.activate(i)
         self.list.see(i)
+
+    def selected_item(self):
+        selection = self.list.curselection()
+        if selection and selection[0] < len(self.items):
+            return self.items[selection[0]]
+        return None
+
+    def _click(self, event=None):
+        if event is not None:
+            i = self.list.nearest(event.y)
+            if 0 <= i < len(self.items):
+                self.list.selection_clear(0, tk.END)
+                self.list.selection_set(i)
+                self.tab.accept_completion(self.items[i])
         return "break"
 
     def accept(self, event=None):
-        selection = self.list.curselection()
-        if selection:
-            self.tab.accept_completion(self.list.get(selection[0]))
-        self.destroy()
+        item = self.selected_item()
+        if item is not None:
+            self.tab.accept_completion(item)
+        else:
+            self.tab._close_completion()
         return "break"
 
 
@@ -146,6 +187,7 @@ class EditorTab(ttk.Frame):
         self.right_margin = 0
         self._highlight_job = None
         self._completion = None
+        self._ignore_space_release = False
         self._setting_text = False
         self._last_insert = "1.0"
 
@@ -216,11 +258,17 @@ class EditorTab(ttk.Frame):
         ed.bind("<Configure>", lambda e: (self.gutter.redraw(), self._place_margin()))
         ed.bind("<MouseWheel>", lambda e: self.after_idle(self.gutter.redraw))
         ed.bind("<Return>", self._return_key)
+        ed.bind("<Tab>", self._tab_key)
+        ed.bind("<Up>", lambda e: self._nav_key(-1))
+        ed.bind("<Down>", lambda e: self._nav_key(1))
+        ed.bind("<Escape>", self._escape_key)
         ed.bind("<Control-space>", self.show_completion)
+        ed.bind("<MouseWheel>", self._mouse_wheel_close, add="+")
         ed.bind("<F12>", lambda e: self.next_bookmark())
         self.gutter.bind("<MouseWheel>", lambda e: (ed.yview_scroll(-1 if e.delta > 0 else 1, "units"), self.gutter.redraw()))
 
     def _scroll_y(self, *args):
+        self._close_completion()
         self.editor.yview(*args)
         self.gutter.redraw()
 
@@ -245,13 +293,37 @@ class EditorTab(ttk.Frame):
             self._current_line()
         if event and event.keysym not in ("Control_L", "Control_R", "Shift_L", "Shift_R", "Alt_L", "Alt_R"):
             self.schedule_highlight()
+        if self._ignore_space_release:
+            self._ignore_space_release = False
+            if event is not None and event.keysym == "space":
+                return
+        if event is None or (event.state & 0x0004):
+            return
+        key = event.keysym
+        if key in ("Up", "Down"):
+            return  # popup navigation is handled in _nav_key
+        if key in ("Left", "Right", "Home", "End", "Prior", "Next", "Delete"):
+            self._close_completion()
+            return
+        if key == "BackSpace":
+            self._update_auto_completion()
+        elif event.char and re.match(r"^[A-Za-z0-9_$%#@.]$", event.char):
+            self._update_auto_completion()
+        elif event.char and event.char not in ("\r", "\n", "\t", "\x1b", "\x08", "\x7f"):
+            self._close_completion()
 
     def _cursor_event(self, event=None):
+        if event is not None and getattr(event, "num", None) == 1:
+            self._close_completion()
         self._current_line()
         if self.brace_highlight:
             self._match_brace()
         if self.on_cursor:
             self.on_cursor(self)
+
+    def _mouse_wheel_close(self, event=None):
+        self._close_completion()
+        return None
 
     def _current_line(self):
         self.editor.tag_remove("current_line", "1.0", tk.END)
@@ -322,7 +394,26 @@ class EditorTab(ttk.Frame):
                 i += 1
         return spans
 
+    def _tab_key(self, event=None):
+        if self._completion is not None:
+            return self._accept_selected_completion()
+        return None
+
+    def _nav_key(self, delta):
+        if self._completion is not None:
+            self._completion.move(delta)
+            return "break"
+        return None
+
+    def _escape_key(self, event=None):
+        if self._completion is not None:
+            self._close_completion()
+            return "break"
+        return None
+
     def _return_key(self, event=None):
+        if self._completion is not None:
+            return self._accept_selected_completion()
         if not self.auto_indent:
             return None
         line = self.editor.get("insert linestart", "insert lineend")
@@ -475,26 +566,91 @@ class EditorTab(ttk.Frame):
         ed.see(begin)
         return begin, end
 
-    def show_completion(self, event=None):
-        if self._completion:
-            self._completion.destroy()
-        before = self.editor.get("insert linestart", tk.INSERT)
-        match = re.search(r"[A-Za-z_$][A-Za-z0-9_$%&!#@]*$", before)
-        prefix = match.group(0).lower() if match else ""
-        words = set(KEYWORDS) | {s.name.upper() for s in source_symbols(self.get_text())}
-        values = sorted(w for w in words if not prefix or w.lower().startswith(prefix))
-        if not values:
+    def _close_completion(self):
+        popup = self._completion
+        self._completion = None
+        if popup is not None:
+            try:
+                popup.destroy()
+            except tk.TclError:
+                pass
+
+    def _popup_alive(self):
+        popup = self._completion
+        if popup is None:
+            return False
+        try:
+            return bool(popup.winfo_exists())
+        except tk.TclError:
+            self._completion = None
+            return False
+
+    def _accept_selected_completion(self):
+        popup = self._completion
+        item = popup.selected_item() if popup is not None else None
+        if item is None:
+            self._close_completion()
             return "break"
-        self._completion = CompletionPopup(self, values[:250])
+        self.accept_completion(item)
         return "break"
 
-    def accept_completion(self, word):
+    def _update_auto_completion(self):
+        if self._setting_text:
+            return
+        try:
+            if self.editor.tag_ranges(tk.SEL):
+                self._close_completion()
+                return
+        except tk.TclError:
+            pass
         before = self.editor.get("insert linestart", tk.INSERT)
-        match = re.search(r"[A-Za-z_$][A-Za-z0-9_$%&!#@]*$", before)
-        if match:
-            self.editor.delete(f"insert-{len(match.group(0))}c", tk.INSERT)
-        self.editor.insert(tk.INSERT, word)
+        if not completion_context_ok(before):
+            self._close_completion()
+            return
+        prefix = completion_prefix(before)
+        if len(prefix) < 2:
+            self._close_completion()
+            return
+        items = completion_items(prefix, self.get_text(), limit=200)
+        if not items:
+            self._close_completion()
+            return
+        if self._popup_alive():
+            self._completion.set_items(items)
+        else:
+            self._completion = CompletionPopup(self, items)
+
+    def show_completion(self, event=None):
+        self._close_completion()
+        before = self.editor.get("insert linestart", tk.INSERT)
+        if not completion_context_ok(before):
+            return "break"
+        prefix = completion_prefix(before)
+        items = completion_items(prefix, self.get_text(), limit=250)
+        if not items:
+            return "break"
+        self._ignore_space_release = event is not None
+        self._completion = CompletionPopup(self, items)
+        return "break"
+
+    def accept_completion(self, item):
+        if isinstance(item, str):
+            item = CompletionItem(item, item)
+        self._close_completion()
+        before = self.editor.get("insert linestart", tk.INSERT)
+        prefix = completion_prefix(before)
+        if prefix:
+            self.editor.delete(f"insert-{len(prefix)}c", tk.INSERT)
+        if item.kind == "snippet":
+            indent = re.match(r"[ \t]*", before).group(0)
+            text, offset = render_snippet(item.insert, indent)
+            start = self.editor.index(tk.INSERT)
+            self.editor.insert(tk.INSERT, text)
+            self.editor.mark_set(tk.INSERT, self.editor.index(f"{start}+{offset}c"))
+        else:
+            self.editor.insert(tk.INSERT, item.insert)
         self.editor.focus_set()
+        self.editor.see(tk.INSERT)
 
     def fold_current(self):
         line = int(self.editor.index(tk.INSERT).split(".")[0])
