@@ -16,9 +16,14 @@ if not exist "%BAS%" (
     exit /b 2
 )
 
-set "SRCDIR=%~dp1"
+rem Derive output names from the effective source, not from argument 1.
+rem With no argument BAS defaults to examples\hello.bas, while %~dp1/%~n1
+rem would be empty and the old script tried to build \.pb64.bas -> \_x64.exe.
+for %%F in ("%BAS%") do (
+    set "SRCDIR=%%~dpF"
+    set "STEM=%%~nF"
+)
 if "%SRCDIR:~-1%"=="\" set "SRCDIR=%SRCDIR:~0,-1%"
-set "STEM=%~n1"
 set "PORTDIR=%TEMP%\pb64_port\%STEM%"
 set "PORTED=%PORTDIR%\%STEM%.pb64.bas"
 set "OUTEXE=%SRCDIR%\%STEM%_x64.exe"

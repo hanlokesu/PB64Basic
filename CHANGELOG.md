@@ -4,6 +4,21 @@ Complete release history for PB64Basic, newest first.
 
 The first entry is also shown in the [README](README.md#changelog).
 
+### v0.2.322 (2027-01-01)
+
+**Independent PB64Basic IDE and interactive console fixes**: the release now includes `pb64ide\PB64IDE.exe`, a frozen Windows development environment that needs no customer Python installation. It provides multi-tab PowerBASIC editing, projects, visible Output, interactive program input, external tools, an independent visual DDT designer, and Windows/Android build commands. `setup.bat` offers optional Desktop and Start Menu shortcuts without modifying or replacing JK-IDE.
+
+- **Editing and files**: GBK/UTF-8 BOM and CRLF preservation, syntax highlighting, line numbers, folding, zoom, split views, find/replace, Find in Files, Codefinder, TODOs, bookmarks, session restore, recent files, disk-change checks, file operations, templates and printing.
+- **Projects and builds**: new/import/from-folder projects and persistent `.pbproj` files; PB64Basic x64/i686, original PBWin, optional PBXB64, current-file all-target builds and project-wide x64/i686/PBWin builds; Android ARM64, x86_64, dual-ABI APK and configured install/run commands.
+- **Output and interaction**: clickable diagnostics, streaming stdout/stderr, Send input, Stop, and a DBWIN/OutputDebugString viewer. Ordinary console PRINT and INPUT/LINE INPUT prompts now follow redirected stdout/stdin instead of bypassing an IDE pipe through `CONOUT$`/`CONIN$`; an attached console screen buffer stays synchronized for CLS/LOCATE/CURSORX/CURSORY, and comma and semicolon prompt separators are accepted.
+- **No-argument `compile.bat` fixed**: output paths now come from the effective source after the default is applied. Double-clicking the batch builds `examples\hello_x64.exe` instead of trying the invalid empty-argument target `\_x64.exe`; the release-ZIP verifier runs this exact path.
+- **Persistent Clang PATH fixed**: setup previously changed only its own process PATH, so a later terminal could not find Clang. It now also updates the per-user PATH without duplicates and broadcasts the environment change. An isolated test verified first write, idempotency and paths containing spaces, then restored its test variable.
+- **Visual DDT designer**: 11 control types, property editing, move/resize, delete, undo/redo, unsaved-change protection, `.pbdesign` save/open and editable DDT source generation. Generated source has compile coverage on x64 and i686.
+- **Android codegen**: non-x86 targets use double-precision libm helpers instead of emitting x87-only EXT helpers and FPU initialization assembly; Windows x64/i686 retain the x87 path. ARM64, x86_64 and dual-ABI APK builds are verified, without claiming device execution.
+- **Installation and help**: the frozen IDE, installer, JK-IDE-style README, useful-links guide and detailed compatibility matrix are packaged. The offline CHM now contains 986 topic pages plus an index, including a PB64Basic IDE guide. Release paths are resolved dynamically from the installation root.
+- **Verification**: IDE core and GUI integration tests, real x64/i686 compile-run-input tests, three-target project builds, designer dual-target compilation, a complete setup.bat installation, and 81 release-ZIP checks with zero failures. The final Android ARM64 plus x86_64 APK contains both native libraries. `examples\batch529_ide_test.bas` passes on x64 and i686. A 40-second recorded IDE demonstration ships as a separate release asset.
+- **Boundary**: native PB64Basic source-level step debugging is not implemented. Proprietary JK-BASIC/JKB compilation, JK-IDE plugin binary compatibility and proprietary JK_VD behavior are not reproduced. The detailed matrix identifies other exact UI differences instead of claiming 100 percent JK-IDE equivalence.
+
 
 ### v0.2.321 (2026-12-30)
 

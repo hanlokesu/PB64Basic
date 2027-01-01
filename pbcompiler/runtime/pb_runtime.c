@@ -67,7 +67,9 @@ __declspec(dllimport) void* __stdcall VirtualAlloc(void*, size_t, unsigned long,
    by the portable runtime functions.  Keep these out of the Windows build. */
 #include <unistd.h>
 #include <wchar.h>
+#include <strings.h>
 #define _wcsicmp(a, b) wcscasecmp((a), (b))
+#define _stricmp(a, b) strcasecmp((a), (b))
 /* Translate Win32-style backslash separators once, at the CRT-alias boundary. */
 static const char* pb_posix_path(const char* in, char* buf, size_t cap) {
     size_t i;
@@ -164,6 +166,19 @@ static FILE* _fsopen(const char* path, const char* mode, int share) {
     return fopen(path, mode);
 }
 
+/* PATHSCAN$ uses the Win32 environment API even on Android.  Provide the
+   small getenv-based equivalent here so full-runtime builds stay portable. */
+unsigned long GetEnvironmentVariableA(const char* name, char* buf, unsigned long size) {
+    const char* value = name ? getenv(name) : NULL;
+    size_t len;
+    if (!value) return 0;
+    len = strlen(value);
+    if (!buf || size == 0) return (unsigned long)(len + 1);
+    if (len + 1 > size) return (unsigned long)(len + 1);
+    memcpy(buf, value, len + 1);
+    return (unsigned long)len;
+}
+
 static int _getdrive(void) { return 1; } /* Android has no drive letters. */
 #if defined(__ANDROID__)
 int pb_android_kbhit(void);
@@ -202,6 +217,8 @@ __declspec(dllimport) void __stdcall SysFreeString(char* bstrString);
 __declspec(dllimport) wchar_t* __stdcall SysAllocStringLen(const wchar_t* psz, unsigned int len);
 __declspec(dllimport) unsigned long __stdcall SysStringByteLen(const char* bstr);
 __declspec(dllimport) unsigned int __stdcall SysStringLen(const wchar_t* bstr);
+#define VT_BSTR 8
+#define VT_ARRAY 0x2000
 #if defined(_WIN32)
 /* batch 402: minimal SafeArray surface for Variant array assignment.
    The runtime deliberately avoids including windows.h, so the opaque
@@ -209,8 +226,6 @@ __declspec(dllimport) unsigned int __stdcall SysStringLen(const wchar_t* bstr);
 typedef struct _SAFEARRAY SAFEARRAY;
 typedef unsigned short VARTYPE;
 typedef wchar_t* BSTR;
-#define VT_BSTR 8
-#define VT_ARRAY 0x2000
 __declspec(dllimport) SAFEARRAY* __stdcall SafeArrayCreateVector(VARTYPE vt, long lLbound, unsigned long cElements);
 __declspec(dllimport) long __stdcall SafeArrayAccessData(SAFEARRAY* psa, void** ppvData);
 __declspec(dllimport) long __stdcall SafeArrayUnaccessData(SAFEARRAY* psa);
@@ -222,6 +237,7 @@ __declspec(dllimport) long __stdcall SafeArrayGetUBound(SAFEARRAY* psa, unsigned
 __declspec(dllimport) unsigned long __stdcall GetFileAttributesA(const char* lpFileName);
 __declspec(dllimport) int __stdcall MoveFileExA(const char* lpExisting, const char* lpNew, unsigned long dwFlags);
 __declspec(dllimport) unsigned long __stdcall GetLastError(void);
+__declspec(dllimport) void __stdcall SetLastError(unsigned long errCode);
 __declspec(dllimport) int __stdcall CharToOemA(const char* lpszSrc, char* lpszDst);
 __declspec(dllimport) int __stdcall OemToCharA(const char* lpszSrc, char* lpszDst);
 __declspec(dllimport) int __stdcall CharToOemBuffA(const char* lpszSrc, char* lpszDst, unsigned long cchDstLength);
@@ -5944,16 +5960,32 @@ int pb_cursory(void) {
  * CHW CON.PRINT.  Without a console the same bytes go to stdout. */
 void pb_con_scroll(int dir, int lines, int row1, int col1, int row2, int col2);
 
+static int pb_stdout_is_redirected(void) {
+    void* h = GetStdHandle((unsigned int)-11); /* STD_OUTPUT_HANDLE */
+    if (!h || h == (void*)-1) return 0;
+    DWORD mode = 0;
+    return !GetConsoleMode(h, &mode);
+}
+
 static void pb_print_write(const char* s, unsigned long len) {
     if (!s || len == 0) return;
+    /* A redirected stdout belongs to the caller (file, pipe, or an IDE Output
+       pane).  When a real console also exists, mirror the bytes to CONOUT$ as
+       well: CURSORX/CURSORY, LOCATE, CLS and COLOR are defined by that console
+       screen buffer and must keep their PB/CC semantics under redirection. */
+    int redirected = pb_stdout_is_redirected();
+    if (redirected) {
+        fwrite(s, 1, (size_t)len, stdout);
+        fflush(stdout);
+    }
     void* h = pb_console_output_handle();
     if (!h) {
-        fwrite(s, 1, (size_t)len, stdout);
+        if (!redirected) fwrite(s, 1, (size_t)len, stdout);
         return;
     }
     PB_CONSOLE_SCREEN_BUFFER_INFO info;
     if (!GetConsoleScreenBufferInfo(h, &info)) {
-        fwrite(s, 1, (size_t)len, stdout);
+        if (!redirected) fwrite(s, 1, (size_t)len, stdout);
         return;
     }
     int w = (int)info.dwSize.X;
@@ -6029,9 +6061,14 @@ void pb_print_f64(double v) {
 /* PRINT newline: move to column 0 of the next line and scroll the page up
    when the caret is already on the last row. */
 void pb_print_newline(void) {
+    int redirected = pb_stdout_is_redirected();
+    if (redirected) {
+        fputc('\n', stdout);
+        fflush(stdout);
+    }
     void* h = pb_console_output_handle();
     if (!h) {
-        fputc('\n', stdout);
+        if (!redirected) fputc('\n', stdout);
         return;
     }
     PB_CONSOLE_SCREEN_BUFFER_INFO info;
@@ -10158,11 +10195,19 @@ void pb_input_flush(void) {
 
 static void pb_con_prompt_text(const char* s) {
     if (!s) return;
+    /* INPUT/LINE INPUT prompts belong to redirected stdout just like PRINT.
+       Mirror them to an attached console too so its visible input position and
+       cursor state remain consistent with the PB console screen functions. */
+    int redirected = pb_stdout_is_redirected();
+    if (redirected) {
+        fputs(s, stdout);
+        fflush(stdout);
+    }
     void* h = pb_console_output_handle();
     if (h) {
         DWORD written = 0;
         WriteConsoleA(h, s, (unsigned long)strlen(s), &written, 0);
-    } else {
+    } else if (!redirected) {
         fputs(s, stdout);
         fflush(stdout);
     }
@@ -10191,6 +10236,40 @@ static char* pb_read_line_keyboard(void) {
     return pb_bstr_alloc(buf, (unsigned int)n);
 }
 
+static char* pb_read_line_standard(void) {
+    /* Ordinary INPUT/LINE INPUT honor Standard Input redirection.  A real
+       console keeps the keyboard/editing path above; a pipe or file is read
+       incrementally without peeking past the newline (which would deadlock an
+       interactive IDE while it waits for the next user response). */
+    if (pb_con_in()) return pb_read_line_keyboard();
+    size_t cap = 256;
+    size_t len = 0;
+    char* buf = (char*)malloc(cap);
+    if (!buf) {
+        pb_err_var = pb_err = 7;
+        return pb_bstr_alloc("", 0);
+    }
+    int ch;
+    while ((ch = fgetc(stdin)) != EOF && ch != '\n') {
+        if (ch == '\r') continue;
+        if (len + 1 >= cap) {
+            size_t ncap = cap * 2;
+            char* nb = (char*)realloc(buf, ncap);
+            if (!nb) {
+                free(buf);
+                pb_err_var = pb_err = 7;
+                return pb_bstr_alloc("", 0);
+            }
+            buf = nb;
+            cap = ncap;
+        }
+        buf[len++] = (char)ch;
+    }
+    char* out = pb_bstr_alloc(buf, (unsigned int)len);
+    free(buf);
+    return out;
+}
+
 static char* pb_input_console_line(char* prompt, int has_prompt, int no_newline,
                                    int question_suffix) {
     (void)no_newline;
@@ -10199,7 +10278,7 @@ static char* pb_input_console_line(char* prompt, int has_prompt, int no_newline,
        prompt string is omitted.  CON.LINE.INPUT never does.  The prompt stays
        on the current line; the typed input is echoed by the console. */
     if (question_suffix) pb_con_prompt_text("? ");
-    return pb_read_line_keyboard();
+    return pb_read_line_standard();
 }
 
 /* One keyboard line can feed several variables.  These helpers split the
@@ -12686,7 +12765,11 @@ static unsigned long __stdcall pb_thread_boot32_proc(void* raw) {
     unsigned short fcw = 0x037F;
     pb_thread_boot32 boot = *(pb_thread_boot32*)raw;
     free(raw);
+#if defined(__i386__) || defined(__x86_64__)
     __asm__ __volatile__("fldcw %0" : : "m"(fcw));
+#else
+    (void)fcw; /* AArch64 has no x87 control word. */
+#endif
     return boot.fn ? boot.fn(boot.param) : 0;
 }
 #else
@@ -12704,7 +12787,11 @@ static unsigned long __stdcall pb_thread_boot64_proc(void* raw) {
     unsigned short fcw = 0x037F;
     pb_thread_boot64 boot = *(pb_thread_boot64*)raw;
     free(raw);
+#if defined(__i386__) || defined(__x86_64__)
     __asm__ __volatile__("fldcw %0" : : "m"(fcw));
+#else
+    (void)fcw; /* AArch64 has no x87 control word. */
+#endif
     return (unsigned long)(boot.fn ? boot.fn(boot.param) : 0);
 }
 #endif
@@ -18627,14 +18714,9 @@ int pb_udp_notify(int socket, long long hwnd, int wmsg, int eventmask) {
    __stdcall decorated name (_SendMessageA@16) counts 4+4+4+4 bytes, so
    pb_wparam_t has to stay 'unsigned int' there: widening it unconditionally
    would ask the linker for _SendMessageA@20 and break the 32-bit build. */
-#if defined(_WIN64)
-typedef unsigned long long pb_lparam_t;
-typedef unsigned long long pb_wparam_t;
-#else
-typedef unsigned int pb_lparam_t;
-typedef unsigned int pb_wparam_t;
-#endif
-__declspec(dllimport) void* __stdcall SendMessageA(void* hWnd, unsigned int Msg, pb_wparam_t wParam, pb_lparam_t lParam);
+typedef uintptr_t pb_lparam_t;
+typedef uintptr_t pb_wparam_t;
+__declspec(dllimport) void* __stdcall SendMessageA(void* hWnd, unsigned int Msg, uintptr_t wParam, uintptr_t lParam);
 __declspec(dllimport) void* __stdcall SendMessageW(void* hWnd, unsigned int Msg, pb_wparam_t wParam, pb_lparam_t lParam);
 __declspec(dllimport) void* __stdcall GetDlgItem(void* hDlg, int nId);
 __declspec(dllimport) void* __stdcall GetNextDlgTabItem(void* hDlg, void* hCtl, int bPrevious);
@@ -19439,8 +19521,8 @@ int pb_display_browse(const char* title, const char* initialdir, char** out) {
 }
 /* Full DISPLAY BROWSE form: hParent,x,y,title$,folder$,flags& TO result$. */
 __declspec(dllimport) int __stdcall PostMessageA(void* hWnd, unsigned long Msg,
-                                                pb_wparam_t wParam,
-                                                pb_lparam_t lParam);
+                                                uintptr_t wParam,
+                                                uintptr_t lParam);
 /* PBWin's folder dialog gives the initial focus to the OK button and hides
    the "Make New Folder" button even though BIF_NONEWFOLDERBUTTON is not
    always honoured by the shell's Explorer-style template. */
@@ -23684,7 +23766,7 @@ static void* pb_ctlcolor_brush(void* hCtl, void* hdc);
 static void  pb_ctl_color_forget(void* hWnd);
 static int pb_dlg_bg_lookup(void* hWnd, unsigned long* rgb);
 /* forward decl (full decl later in file at the batch-181 block) */
-__declspec(dllimport) int __stdcall PostMessageA(void* hWnd, unsigned long Msg, pb_wparam_t wParam, pb_lparam_t lParam);
+__declspec(dllimport) int __stdcall PostMessageA(void* hWnd, unsigned long Msg, uintptr_t wParam, uintptr_t lParam);
 /* DIALOG DEFAULT FONT installs this into every dialog created afterwards */
 static void* pb_default_font = 0;
 /* batch 397: WM_SETFONT/WM_GETFONT for the PB window classes.  A window
@@ -27918,7 +28000,7 @@ void pb_dialog_set_size(void* hDlg, long long w, long long h) {
    =================================================================== */
 
 __declspec(dllimport) int __stdcall RedrawWindow(void*, const void*, void*, unsigned long);
-__declspec(dllimport) int __stdcall PostMessageA(void*, unsigned long, pb_wparam_t, pb_lparam_t);
+__declspec(dllimport) int __stdcall PostMessageA(void*, unsigned long, uintptr_t, uintptr_t);
 __declspec(dllimport) int __stdcall AdjustWindowRectEx(pb_rect_t*, unsigned long, int, unsigned long);
 __declspec(dllimport) void* __stdcall GetMenu(void*);
 __declspec(dllimport) void* __stdcall GetParent(void*);

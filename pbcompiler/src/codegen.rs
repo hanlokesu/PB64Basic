@@ -43798,6 +43798,80 @@ impl Compiler {
     /// `sinl`/`cosl`, which the Windows x64 CRT does not export.  The helpers
     /// below use the x87 instructions directly and match PBWin10's EXT math.
     fn add_ext_math_helpers(&mut self) {
+        if !self.module.is_x86() {
+            // AArch64 has no x87.  Keep the same internal ABI so programs that
+            // use EXT/math still build, but evaluate through the platform's
+            // double-precision libm instead of emitting x86 instructions.
+            // Windows x86/x64 retains the exact x87 implementation below.
+            let unary: &[(&str, &str, bool)] = &[
+                ("__pb_sqrt_f80", "llvm.sqrt.f64", true),
+                ("__pb_fabs_f80", "llvm.fabs.f64", true),
+                ("__pb_log_f80", "llvm.log.f64", true),
+                ("__pb_exp_f80", "llvm.exp.f64", true),
+                ("__pb_sin_f80", "llvm.sin.f64", true),
+                ("__pb_cos_f80", "llvm.cos.f64", true),
+                ("__pb_tan_f80", "tan", false),
+                ("__pb_atan_f80", "atan", false),
+                ("__pb_round_f80", "llvm.rint.f64", true),
+            ];
+            for (name, math, intrinsic) in unary {
+                if *intrinsic {
+                    self.module
+                        .declare_intrinsic(math, &IrType::Double, &[IrType::Double]);
+                } else {
+                    self.module
+                        .declare_function(math, &IrType::Double, &[IrType::Double], false);
+                }
+                let mut fb = self.module.create_function_builder(
+                    name,
+                    &IrType::X86Fp80,
+                    &[("x".to_string(), IrType::X86Fp80)],
+                );
+                fb.set_internal();
+                let x = Val::new("%x", IrType::X86Fp80);
+                let d = fb.fptrunc(&x, &IrType::Double);
+                let r = fb.call(&IrType::Double, math, &[d]);
+                let ext = fb.fpext(&r, &IrType::X86Fp80);
+                fb.ret(&ext);
+                self.module.add_function_body(fb.finish());
+            }
+            for (name, math) in [("__pb_atan2_f80", "atan2"), ("__pb_pow_f80", "pow")] {
+                self.module.declare_function(
+                    math,
+                    &IrType::Double,
+                    &[IrType::Double, IrType::Double],
+                    false,
+                );
+                let mut fb = self.module.create_function_builder(
+                    name,
+                    &IrType::X86Fp80,
+                    &[
+                        ("x".to_string(), IrType::X86Fp80),
+                        ("y".to_string(), IrType::X86Fp80),
+                    ],
+                );
+                fb.set_internal();
+                let x = fb.fptrunc(&Val::new("%x", IrType::X86Fp80), &IrType::Double);
+                let y = fb.fptrunc(&Val::new("%y", IrType::X86Fp80), &IrType::Double);
+                // ATN2's helper parameters are (y, x), whereas POW is (x, y).
+                let args = if name == "__pb_atan2_f80" {
+                    [y, x]
+                } else {
+                    [x, y]
+                };
+                let r = fb.call(&IrType::Double, math, &args);
+                let ext = fb.fpext(&r, &IrType::X86Fp80);
+                fb.ret(&ext);
+                self.module.add_function_body(fb.finish());
+            }
+            let mut fb = self
+                .module
+                .create_function_builder("__pb_fpu_init", &IrType::Void, &[]);
+            fb.set_internal();
+            fb.ret_void();
+            self.module.add_function_body(fb.finish());
+            return;
+        }
         let unary: &[(&str, &str)] = &[
             ("__pb_sqrt_f80", "fsqrt"),
             ("__pb_fabs_f80", "fabs"),

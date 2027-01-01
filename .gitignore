@@ -1,5 +1,12 @@
 # Build artifacts
 /target/
+/build/
+/dist/
+/PB64Basic-Android/PBApp/.gradle/
+/PB64Basic-Android/PBApp/build/
+/PB64Basic-Android/PBApp/app/build/
+/PB64Basic-Android/PBApp/app/src/main/jniLibs/
+/PB64Basic-Android/PBApp/local.properties
 *.exe
 !CHK_CONSOLE.EXE
 *.obj

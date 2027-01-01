@@ -167,6 +167,14 @@ impl ModuleBuilder {
         self.target_triple.starts_with("i686") || self.target_triple.starts_with("i386")
     }
 
+    /// Whether x87 inline assembly is valid for this target.  Android/AArch64
+    /// must never receive the Windows x87 setup or EXT helper instructions.
+    pub fn is_x86(&self) -> bool {
+        self.target_triple.starts_with("i686")
+            || self.target_triple.starts_with("i386")
+            || self.target_triple.starts_with("x86_64")
+    }
+
     /// Declare an external function.
     pub fn declare_function(
         &mut self,

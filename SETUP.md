@@ -221,7 +221,11 @@ the C++ compiler. You need the **Build Tools** package above.
 4. When it finishes, double-click `setup.bat` again.
 
 The default install path is `C:\Program Files\LLVM`. The setup script checks
-that path even when `clang` is not on your PATH.
+that path even when `clang` is not on your PATH. In v0.2.322 and later, setup
+also saves the detected Clang `bin` directory in your per-user PATH, avoids
+duplicates, and broadcasts the environment change. Close and reopen any old
+terminal; if an already-running app still has the old environment, sign out of
+Windows and back in once.
 
 ---
 

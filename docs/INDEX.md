@@ -39,6 +39,9 @@ Use this page when you need one task-specific entry point.
 
 ## IDE and help
 
+- [PB64Basic IDE](../pb64ide/README.md) — independent frozen editor, project workflow, interactive Output, x64/i686/PBWin/Android builds, tools and visual DDT designer.
+- [IDE and JK-IDE workflow matrix](../pb64ide/JKIDE-COMPATIBILITY.md)
+- [IDE downloads and useful links](../pb64ide/USEFUL-LINKS.md)
 - [JK-IDE integration](../jkide/README-jkide.md)
 - [JK-IDE integration summary](../README.md#jk-ide-integration-and-pb64basic-help)
 - [PB64Basic CHM help file](../jkide/PB64Basic.chm)

@@ -645,6 +645,42 @@ function Add-EnvironmentPaths {
     [Environment]::SetEnvironmentVariable($Name, ($new -join ';'))
 }
 
+function Add-UserEnvironmentPaths {
+    param([string]$Name, [string[]]$Items)
+    $current = [Environment]::GetEnvironmentVariable($Name, 'User')
+    $parts = @()
+    if ($current) { $parts = @($current -split ';' | Where-Object { $_ -and $_.Trim() }) }
+    $new = @()
+    foreach ($item in @($Items + $parts)) {
+        if (-not $item) { continue }
+        $trim = ([string]$item).Trim()
+        if ($trim -and ($new -notcontains $trim)) { $new += $trim }
+    }
+    $value = $new -join ';'
+    if ($value -eq $current) { return $false }
+    [Environment]::SetEnvironmentVariable($Name, $value, 'User')
+
+    # Ask Explorer and other running programs to reload their environment.
+    # Without this broadcast, a newly opened terminal can inherit stale PATH
+    # even though the per-user registry value is already correct.
+    try {
+        if (-not ('PB64SetupEnvironment.NativeMethods' -as [type])) {
+            Add-Type -Namespace PB64SetupEnvironment -Name NativeMethods -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
+public static extern IntPtr SendMessageTimeout(
+    IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam,
+    uint flags, uint timeout, out UIntPtr result);
+'@
+        }
+        $result = [UIntPtr]::Zero
+        [void][PB64SetupEnvironment.NativeMethods]::SendMessageTimeout(
+            [IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 2000, [ref]$result)
+    } catch {
+        Write-Hint "The user PATH was saved, but the environment broadcast failed: $($_.Exception.Message) Sign out and back in if an already-running app does not see it."
+    }
+    return $true
+}
+
 function Add-WindowsSdkEnvironment {
     param([ValidateSet('x64', 'x86')][string]$Arch = 'x64')
 
@@ -889,6 +925,9 @@ if ($skipBuild) {
             Write-Ok "Rust installed: $cargoExe"
             $cargoBin = Split-Path -Parent $cargoExe
             Add-EnvironmentPaths 'PATH' @($cargoBin)
+            if (Add-UserEnvironmentPaths 'PATH' @($cargoBin)) {
+                Write-Ok "Added Cargo to the user PATH for future terminals: $cargoBin"
+            }
         } else {
             Write-Fail 'Rust install failed.'
             Write-Hint 'Install rustup manually from https://rustup.rs, then run setup.bat again.'
@@ -929,6 +968,11 @@ if ($clangExe) {
 if ($clangExe) {
     $clangBin = Split-Path -Parent $clangExe
     Add-EnvironmentPaths 'PATH' @($clangBin)
+    if (Add-UserEnvironmentPaths 'PATH' @($clangBin)) {
+        Write-Ok "Added Clang to the user PATH for future terminals: $clangBin"
+    } else {
+        Write-Ok "Clang is already present in the user PATH: $clangBin"
+    }
 }
 
 # ---------- 4. Windows SDK ----------

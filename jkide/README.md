@@ -10,8 +10,8 @@ help file:
 ## PB64Basic CHM
 
 [`PB64Basic.chm`](PB64Basic.chm) is the offline help set shipped with PB64Basic.
-It contains 985 topic pages plus an index, covering statements and functions,
-syntax, remarks, examples, and cross-references.
+It contains 986 topic pages plus an index, covering statements and functions,
+syntax, remarks, examples, cross-references, and the independent PB64Basic IDE guide.
 
 ![PB64Basic CHM open at the PRINT AT topic](../assets/pb64basic-chm-hd.png)
 

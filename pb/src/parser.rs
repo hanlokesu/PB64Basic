@@ -6280,7 +6280,10 @@ impl Parser {
                         }
                         if let Token::StringLiteral(_) = self.peek() {
                             prompt = Some(self.parse_expression()?);
-                            if self.peek() == &Token::Semicolon {
+                            // Accept both conventional BASIC prompt separators.
+                            // LINE INPUT reads one whole line either way; this
+                            // separator is not an input-field delimiter here.
+                            if matches!(self.peek(), Token::Semicolon | Token::Comma) {
                                 self.advance();
                             }
                         }
@@ -23365,6 +23368,25 @@ mod tests {
             _ => false,
         });
         assert!(has_print_file);
+    }
+
+    #[test]
+    fn line_input_console_accepts_comma_prompt_separator() {
+        let src = "FUNCTION PBMAIN() AS LONG\n    LOCAL answer AS STRING\n    LINE INPUT \"Name? \", answer\nEND FUNCTION\n";
+        let mut lexer = Lexer::new(src, None);
+        let tokens = lexer.tokenize().unwrap();
+        let mut parser = Parser::new(tokens);
+        let program = parser
+            .parse()
+            .expect("LINE INPUT comma prompt should parse");
+        let found = program.items.iter().any(|item| match item {
+            TopLevel::FunctionDecl(fd) => fd
+                .body
+                .iter()
+                .any(|stmt| matches!(stmt, Statement::LineInputConsole(li) if li.prompt.is_some())),
+            _ => false,
+        });
+        assert!(found);
     }
 
     /// `BYREF pv AS ANY` must record the explicit BYREF.  AS ANY normally

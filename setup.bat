@@ -17,6 +17,7 @@ echo   4. Windows SDK                    REQUIRED for Windows headers
 echo   5. Lets you choose the Windows API include folder (licensed PB, bundled or skip)
 echo   6. Builds PB64Basic, or uses the prebuilt files already in this ZIP
 echo   7. Android build toolchain        (optional, ~1.3 GB download)
+echo   8. PB64Basic IDE                  (optional editor and shortcuts)
 echo.
 echo WHAT WILL HAPPEN:
 echo   - Windows may ask for permission. Click YES.
@@ -482,6 +483,31 @@ if exist "%~dp0jkide\PB64Basic.chm" (
 )
 echo [OK] JK-IDE integration installed. Restart JK-IDE to see the Compilers menu.
 :skip_jk
+echo.
+echo ==================================================
+echo   Optional: PB64Basic IDE
+echo ==================================================
+echo This installs the independent PB64Basic editor, DDT visual designer,
+echo interactive Output pane, and Windows/Android build menus.
+echo Start-menu, desktop and IDE Guide shortcuts are created for this user.
+echo Python is not required. JK-IDE is not modified or replaced.
+echo Type Y to install, anything else to skip.
+set /p "PB64IDEDO=Install PB64Basic IDE? (Y/N): "
+if /I not "%PB64IDEDO%"=="Y" goto :skip_pb64ide
+if not exist "%~dp0pb64ide\PB64IDE.exe" (
+    echo [WARN] pb64ide\PB64IDE.exe is missing from this package.
+    echo [WARN] The IDE was not installed; the compiler setup is unchanged.
+    set "SETUP_RC=1"
+    goto :skip_pb64ide
+)
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0pb64ide\install_ide.ps1" -PackageRoot "%PB64_REPO%"
+if errorlevel 1 (
+    echo [ERROR] PB64Basic IDE installation or GUI smoke test failed.
+    set "SETUP_RC=1"
+) else (
+    echo [OK] PB64Basic IDE installed. Use the Start-menu or desktop shortcut.
+)
+:skip_pb64ide
 if "%SETUP_RC%"=="1" (
     echo [WARN] Setup completed with errors; review the messages above.
     call :waitkey
