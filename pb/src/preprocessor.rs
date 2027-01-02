@@ -374,6 +374,11 @@ pub struct Preprocessor {
     /// `#LINK "MLG.SLL"` pick up the 64-bit files shipped with PB64Basic
     /// without editing the source or clobbering the user's 32-bit copies.
     resolve_overrides: HashMap<String, PathBuf>,
+    /// Directory of the top-level `.bas` file being compiled.  Resource
+    /// directives (`#RESOURCE ICON`, `#RESOURCE file.ico`, manifests) are
+    /// resolved against the project directory, like PBWin, even when the
+    /// directive text lives in an `#INCLUDE`d library file in another folder.
+    project_dir: Option<PathBuf>,
 }
 
 impl Default for Preprocessor {
@@ -500,6 +505,7 @@ impl Preprocessor {
             console_mode: None,
             include_dirs: Vec::new(),
             resolve_overrides: HashMap::new(),
+            project_dir: None,
         }
     }
 
@@ -571,6 +577,11 @@ impl Preprocessor {
     /// macro table so "use before macro definition" (WindowsX.inc:
     /// ListBox_GetCurSel) expands exactly like PBWin.
     pub fn preprocess(&mut self, path: &Path) -> PbResult<Vec<SourceLine>> {
+        // Resource paths in include files are relative to the main project
+        // file's directory (PBWin behaves this way; see #RESOURCE ICON in
+        // PB_ToolbarLIB.inc using "..\..\Libraries\Graphics\add.ico").
+        let main_canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.project_dir = main_canon.parent().map(|p| p.to_path_buf());
         // Each pass sees a fresh "defined this pass" set: the guarded
         // `#IF NOT %DEF(%ANY_SIZE)` definition lines must be emitted to the
         // parser in BOTH passes (collection pass builds the macro/constant
@@ -654,6 +665,10 @@ impl Preprocessor {
     }
 
     fn process_source(&mut self, source: &str, file: &Path) -> PbResult<Vec<SourceLine>> {
+        let asset_base = self
+            .project_dir
+            .clone()
+            .unwrap_or_else(|| file.to_path_buf());
         let mut lines = Vec::new();
         let raw_lines: Vec<&str> = source.lines().collect();
         let mut i = 0;
@@ -1141,7 +1156,8 @@ impl Preprocessor {
                     let raw_path_expanded =
                         substitute_equates_fast(raw_path, &self.string_constants);
                     if let Some(res_path) = extract_string(&raw_path_expanded) {
-                        let resolved = resolve_asset_path(file, &res_path, &self.include_dirs);
+                        let resolved =
+                            resolve_asset_path(&asset_base, &res_path, &self.include_dirs);
                         if resolved.exists() {
                             if !self.collect_only {
                                 let type_kind = match *kind_word {
@@ -1200,7 +1216,7 @@ impl Preprocessor {
                     .trim_start_matches(",")
                     .trim();
                 if let Some(res_path) = extract_string(rest) {
-                    let resolved = resolve_asset_path(file, &res_path, &self.include_dirs);
+                    let resolved = resolve_asset_path(&asset_base, &res_path, &self.include_dirs);
                     if resolved.exists() {
                         if !self.collect_only {
                             self.res_files.push(ResFileEntry {
@@ -1236,7 +1252,8 @@ impl Preprocessor {
                 if let Some(res_path) = extract_string(rest) {
                     let lower = res_path.to_ascii_lowercase();
                     if lower.ends_with(".pbr") || lower.ends_with(".res") {
-                        let resolved = resolve_asset_path(file, &res_path, &self.include_dirs);
+                        let resolved =
+                            resolve_asset_path(&asset_base, &res_path, &self.include_dirs);
                         if resolved.exists() {
                             if !self.collect_only {
                                 self.res_files.push(ResFileEntry {
@@ -1291,7 +1308,8 @@ impl Preprocessor {
                 };
                 if !res_id.is_empty() {
                     if let Some(icon_path) = extract_string(raw_path) {
-                        let resolved = resolve_asset_path(file, &icon_path, &self.include_dirs);
+                        let resolved =
+                            resolve_asset_path(&asset_base, &icon_path, &self.include_dirs);
                         if resolved.exists() {
                             if !self.collect_only {
                                 self.resources.push((res_id, resolved));
@@ -1315,7 +1333,8 @@ impl Preprocessor {
                 if parts.len() >= 2 {
                     if let Ok(id) = parts[0].parse::<u32>() {
                         if let Some(mpath) = extract_string(parts[1]) {
-                            let resolved = resolve_asset_path(file, &mpath, &self.include_dirs);
+                            let resolved =
+                                resolve_asset_path(&asset_base, &mpath, &self.include_dirs);
                             if resolved.exists() {
                                 self.manifests.push((id, resolved));
                             } else {
@@ -1457,7 +1476,7 @@ impl Preprocessor {
             if upper_full.starts_with("#LINK") {
                 if let Some(spec) = extract_include_string(trimmed_full[5..].trim()) {
                     if spec.to_ascii_lowercase().ends_with(".sll") {
-                        let redirect = resolve_override_path(&spec, &self.resolve_overrides);
+                        let redirect = resolve_link_override_path(&spec, &self.resolve_overrides);
                         if let Some(ov) = &redirect {
                             // Rewrite the emitted #LINK spec to the bundled
                             // 64-bit archive; codegen/link_exe then links it
@@ -3416,7 +3435,7 @@ fn substitute_params(body: &str, params: &[String], args: &[String]) -> String {
     out
 }
 
-fn resolve_asset_path(current_file: &Path, asset_path: &str, include_dirs: &[PathBuf]) -> PathBuf {
+fn resolve_asset_path(base_dir: &Path, asset_path: &str, include_dirs: &[PathBuf]) -> PathBuf {
     let normalized = asset_path.replace('\\', "/");
     if asset_path.contains(':') || Path::new(&normalized).is_absolute() {
         return PathBuf::from(&normalized);
@@ -3431,10 +3450,8 @@ fn resolve_asset_path(current_file: &Path, asset_path: &str, include_dirs: &[Pat
             return p;
         }
     }
-    current_file
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(&normalized)
+    // `base_dir` is already the project directory passed by process_source.
+    base_dir.join(&normalized)
 }
 
 /// Bare-filename redirect registered for a 64-bit bundle (e.g. `rmchart.inc`).
@@ -3452,6 +3469,20 @@ fn resolve_override_path(spec: &str, overrides: &HashMap<String, PathBuf>) -> Op
         .get(&trimmed.to_ascii_lowercase())
         .filter(|p| p.is_file())
         .cloned()
+}
+
+/// `#LINK` variant: a source tree may spell the 64-bit static library with an
+/// explicit relative path (`#LINK "..\MLG\MLG.SLL"`).  On a 64-bit target
+/// the named bundled `.SLL` is the real PB64 archive (the path-local copy is
+/// the 32-bit vendor file), so match by basename for `.SLL` specs only.
+/// Plain `#INCLUDE` keeps `resolve_override_path`'s bare-name-only rule.
+fn resolve_link_override_path(spec: &str, overrides: &HashMap<String, PathBuf>) -> Option<PathBuf> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() || !trimmed.to_ascii_lowercase().ends_with(".sll") {
+        return None;
+    }
+    let base = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed).trim();
+    resolve_override_path(base, overrides)
 }
 
 fn resolve_include_path(

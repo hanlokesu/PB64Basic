@@ -383,6 +383,7 @@ DECLARE FUNCTION SetBkMode LIB "GDI32.DLL" ALIAS "SetBkMode"(BYVAL hdc AS QUAD, 
 DECLARE FUNCTION SetTextColor LIB "GDI32.DLL" ALIAS "SetTextColor"(BYVAL hdc AS QUAD, BYVAL cr AS DWORD) AS DWORD
 DECLARE FUNCTION SetBkColor LIB "GDI32.DLL" ALIAS "SetBkColor"(BYVAL hdc AS QUAD, BYVAL cr AS DWORD) AS DWORD
 DECLARE FUNCTION DrawTextA LIB "USER32.DLL" ALIAS "DrawTextA"(BYVAL hdc AS QUAD, BYVAL lpch AS QUAD, BYVAL cch AS LONG, BYVAL lpRect AS QUAD, BYVAL uFormat AS DWORD) AS LONG
+DECLARE FUNCTION DrawFrameControl LIB "USER32.DLL" ALIAS "DrawFrameControl"(BYVAL hdc AS QUAD, BYVAL lpRect AS QUAD, BYVAL uType AS DWORD, BYVAL uState AS DWORD) AS LONG
 DECLARE FUNCTION GetTextMetricsA LIB "GDI32.DLL" ALIAS "GetTextMetricsA"(BYVAL hdc AS QUAD, BYVAL lpTM AS QUAD) AS LONG
 DECLARE FUNCTION GetDeviceCaps LIB "GDI32.DLL" ALIAS "GetDeviceCaps"(BYVAL hdc AS QUAD, BYVAL idx AS LONG) AS LONG
 DECLARE FUNCTION MulDiv LIB "KERNEL32.DLL" ALIAS "MulDiv"(BYVAL a AS LONG, BYVAL b AS LONG, BYVAL c AS LONG) AS LONG
@@ -652,7 +653,7 @@ GLOBAL gEditOldProc AS QUAD
 ' Helpers -------------------------------------------------------------------
 
 FUNCTION MlgInfoHeight() AS LONG
-    IF gInfoBarOn <> 0 THEN FUNCTION = 22 ELSE FUNCTION = 0
+    IF gInfoBarOn <> 0 THEN FUNCTION = 21 ELSE FUNCTION = 0
 END FUNCTION
 
 
@@ -1210,7 +1211,7 @@ SUB MlgMakeGridFonts(BYVAL gi AS LONG)
     gSysFont(base + 5) = CreateFontA(-pt, 0, 900, 900, 400, 0, 0, 0, 0, 0, 0, 5, 0, VARPTR(face))
     gSysFont(base + 6) = CreateFontA(-pt, 0, 900, 900, 700, 0, 0, 0, 0, 0, 0, 5, 0, VARPTR(face))
     gCellFont(gi) = gSysFont(base + 0)
-    gHdrFont(gi) = gSysFont(base + 0)
+    gHdrFont(gi) = gSysFont(base + 1)
     SelectObject(hdc, gCellFont(gi))
     th = 0
     IF GetTextMetricsA(hdc, VARPTR(tm)) <> 0 THEN th = PEEK(LONG, VARPTR(tm))
@@ -1505,6 +1506,23 @@ SUB MlgDrawText(BYVAL hdc AS QUAD, BYVAL s AS STRING, BYVAL l AS LONG, BYVAL t A
     DrawTextA hdc, VARPTR(z), -1, VARPTR(rc), uFlags
 END SUB
 
+' Width of one workbook tab: text extent plus 12px horizontal padding,
+' minimum 44px.  Matches the original control's auto-sized tab strip.
+FUNCTION MlgTabW(BYVAL hdc AS QUAD, BYVAL s AS STRING) AS LONG
+    LOCAL sz AS RECT64
+    LOCAL z AS ASCIIZ * 1024
+    LOCAL w AS LONG
+    z = LEFT$(s, 1000)
+    w = 44
+    sz.left = 0 : sz.top = 0 : sz.right = 0 : sz.bottom = 0
+    IF LEN(z) > 0 THEN
+        w = 80
+        IF GetTextExtentPoint32A(hdc, VARPTR(z), LEN(z), VARPTR(sz)) <> 0 THEN w = sz.left + 6
+    END IF
+    IF w < 44 THEN w = 44
+    FUNCTION = w
+END FUNCTION
+
 SUB MlgDrawCellML(BYVAL hdc AS QUAD, BYVAL s AS STRING, BYVAL l AS LONG, BYVAL t AS LONG, BYVAL r AS LONG, BYVAL b AS LONG, BYVAL clr AS LONG, BYVAL hFlags AS DWORD, BYVAL vAlign AS LONG)
     LOCAL rc AS RECT64
     LOCAL z AS ASCIIZ * 1024
@@ -1643,31 +1661,15 @@ END SUB
 
 SUB MlgDrawCheck(BYVAL hdc AS QUAD, BYVAL cx AS LONG, BYVAL cy AS LONG, BYVAL checked AS LONG)
     LOCAL rc AS RECT64
-    LOCAL br AS QUAD
-    LOCAL oldbk AS DWORD
-    LOCAL oldpen AS QUAD
-    LOCAL pen AS QUAD
-    ' white interior
-    MlgFillRect hdc, cx, cy, cx + 13, cy + 13, &HFFFFFF
-    br = CreateSolidBrush(&H0)
+    LOCAL st AS DWORD
+    ' Native classic checkbox (matches the original MLG.DLL 12x12 glyph)
     rc.left = cx
     rc.top = cy
-    rc.right = cx + 13
-    rc.bottom = cy + 13
-    FrameRect hdc, VARPTR(rc), br
-    DeleteObject br
-    ' light sunken edge
-    MlgFillRect hdc, cx + 1, cy + 1, cx + 12, cy + 2, &H808080
-    MlgFillRect hdc, cx + 1, cy + 1, cx + 2, cy + 12, &H808080
-    IF checked <> 0 THEN
-        pen = CreatePen(0, 2, &H0)
-        oldpen = SelectObject(hdc, pen)
-        MoveToEx hdc, cx + 3, cy + 6, 0
-        LineTo hdc, cx + 6, cy + 10
-        LineTo hdc, cx + 11, cy + 3
-        SelectObject hdc, oldpen
-        DeleteObject pen
-    END IF
+    rc.right = cx + 12
+    rc.bottom = cy + 12
+    st = 0
+    IF checked <> 0 THEN st = &H400
+    DrawFrameControl hdc, VARPTR(rc), 4, st
 END SUB
 
 FUNCTION MlgBmpSize(BYVAL hbmp AS QUAD, BYREF bw AS LONG, BYREF bh AS LONG) AS LONG
@@ -1802,13 +1804,14 @@ SUB MlgGetVis(BYVAL gi AS LONG, BYREF visRows AS LONG, BYREF topRow AS LONG)
     cw = rc.right
     ch = rc.bottom
     tabH = 0
-    IF gTabBarW(gi) > 0 THEN tabH = 22
+    IF gTabBarW(gi) > 0 THEN tabH = 18
     contentBottom = ch - tabH
     rh = gSHdrH(k)
     IF rh < 1 THEN rh = gRowHDef(gi)
     hh = rh
     IF gNoColHdr(gi) <> 0 THEN hh = 0
     hh = hh + MlgInfoHeight()
+    IF MlgInfoHeight() > 0 THEN hh = hh - 1
     avail = contentBottom - hh
     IF avail < 1 THEN avail = 1
     hv = avail \ gRowHDef(gi)
@@ -1864,7 +1867,7 @@ SUB MlgUpdateScroll(BYVAL gi AS LONG)
         sumH = sumH + rhh
     NEXT rr
     tabH = 0
-    IF gTabBarW(gi) > 0 THEN tabH = 22
+    IF gTabBarW(gi) > 0 THEN tabH = 18
     contentH = ch - tabH - MlgInfoHeight()
     IF contentH < 0 THEN contentH = 0
     showV = 0
@@ -1881,6 +1884,10 @@ SUB MlgUpdateScroll(BYVAL gi AS LONG)
         showH = 0
         IF gDMinus(gi) <> 0 AND GetFocus() <> hWnd THEN showH = 1
     END IF
+    ' The sheet-tab strip occupies the bottom 22px like the original control;
+    ' a native horizontal scrollbar there would shrink the client and push the
+    ' tab strip (and row viewport) 17px upward.
+    IF gTabBarW(gi) > 0 THEN showH = 0
     ShowScrollBar hWnd, %SB_VERT, showV
     ShowScrollBar hWnd, %SB_HORZ, showH
     GetClientRect hWnd, VARPTR(rc)
@@ -1984,6 +1991,7 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
     LOCAL hdcMem AS QUAD
     LOCAL ty AS LONG
     LOCAL tx AS LONG
+    LOCAL tw AS LONG
     LOCAL sname AS STRING
     LOCAL act AS LONG
     LOCAL slotNo AS LONG
@@ -2039,7 +2047,7 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
     IF pTop > 0 THEN gTopRow(gi) = pTop
     IF pLeft > 0 THEN gLeftCol(gi) = pLeft
     tabH = 0
-    IF gTabBarW(gi) > 0 THEN tabH = 22
+    IF gTabBarW(gi) > 0 THEN tabH = 18
     contentBottom = ch - tabH
     IF contentBottom < 0 THEN contentBottom = 0
     rw = gSRowW(k)
@@ -2049,6 +2057,7 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
     IF gNoColHdr(gi) <> 0 THEN hh = 0
     infoH = MlgInfoHeight()
     hh = hh + infoH
+    IF infoH > 0 THEN hh = hh - 1
     winClr = MlgWinColor(gi)
     hdrClr = MlgHdrColor(gi)
     lineClr = MlgLineColor(gi)
@@ -2070,17 +2079,20 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
             NEXT c
             tx = 66
             FOR slotNo = 1 TO 16
-                IF gSActive(MlgKey(gi, slotNo)) <> 0 AND tx + 40 <= gTabBarW(gi) THEN
-                    act = 0
-                    IF slotNo = gCurSheet(gi) THEN act = 1
-                    IF act <> 0 THEN bg = &HFFFFFF ELSE bg = hdrClr
-                    MlgFillRect hdc, tx, ty, tx + 80, ch, bg
-                    MlgFillRect hdc, tx, ty, tx + 1, ch, &H0
-                    MlgFillRect hdc, tx + 79, ty, tx + 80, ch, &H0
+                IF gSActive(MlgKey(gi, slotNo)) <> 0 THEN
                     sname = gSName(MlgKey(gi, slotNo))
-                    MlgDrawText hdc, sname, tx, ty, tx + 79, ch, 0, &H25
-                    IF slotNo = gCurSheet(gi) THEN MlgFillRect hdc, tx, ty, tx + 80, ty + 2, selClr
-                    tx = tx + 80
+                    tw = MlgTabW(hdc, sname)
+                    IF tx + tw <= gTabBarW(gi) THEN
+                        act = 0
+                        IF slotNo = gCurSheet(gi) THEN act = 1
+                        IF act <> 0 THEN bg = &HFFFFFF ELSE bg = hdrClr
+                        MlgFillRect hdc, tx, ty, tx + tw, ch, bg
+                        MlgFillRect hdc, tx, ty, tx + 1, ch, &H0
+                        MlgFillRect hdc, tx + tw - 1, ty, tx + tw, ch, &H0
+                        MlgDrawText hdc, sname, tx, ty, tx + tw - 1, ch, 0, &H25
+                        IF slotNo = gCurSheet(gi) THEN MlgFillRect hdc, tx, ty, tx + tw, ty + 2, selClr
+                        tx = tx + tw
+                    END IF
                 END IF
             NEXT slotNo
             MlgFillRect hdc, 0, ty, cw, ty + 1, &H0
@@ -2100,6 +2112,7 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
     END IF
     ' column headers
     IF hh > infoH THEN
+        SelectObject hdc, gHdrFont(gi)
         x = rw
         leftCol = gLeftCol(gi)
         IF leftCol < 1 THEN leftCol = 1
@@ -2120,8 +2133,10 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
                 x = x + w
             END IF
         NEXT c
+        IF infoH = 0 THEN MlgFillRect hdc, rw, 0, cw, 1, &H0
         MlgFillRect hdc, 0, hh - 1, cw, hh, &H0
         IF rw > 0 THEN MlgFillRect hdc, rw - 1, infoH, rw, hh, &H0
+        SelectObject hdc, gCellFont(gi)
     END IF
     IF infoH > 0 THEN
         IF gCallBack(gi * 8 + 7) <> 0 THEN
@@ -2130,9 +2145,11 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
             mstr = MlgCStr(gLowBuf, 1024)
             IF LEN(mstr) > 0 THEN gInfoBar = mstr
         END IF
-        MlgFillRect hdc, 0, 0, cw, infoH, &HF0F0F0
+        MlgFillRect hdc, 0, 0, cw, infoH, hdrClr
         IF rw > 0 THEN MlgFillRect hdc, 0, 0, rw, infoH, hdrClr
-        MlgDrawText hdc, gInfoBar, rw + 2, 0, cw - 2, infoH, 0, &H25
+        SelectObject hdc, gHdrFont(gi)
+        MlgDrawText hdc, gInfoBar, 1, 0, cw + 1, infoH, 0, &H25
+        SelectObject hdc, gCellFont(gi)
         MlgFillRect hdc, 0, infoH - 1, cw, infoH, &H0
     END IF
     ' all rows
@@ -2152,7 +2169,7 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
                 MlgFillRect hdc, 4, y + (h \ 2) - 2, 5, y + (h \ 2) + 3, 0
                 MlgFillRect hdc, 5, y + (h \ 2) - 1, 6, y + (h \ 2) + 2, 0
                 MlgFillRect hdc, 6, y + (h \ 2), 7, y + (h \ 2) + 1, 0
-            ELSEIF gA2Flag(gi) = 0 THEN
+            ELSE
                 hdrTxt = MlgCellGet(k, r, 0)
                 IF LEN(hdrTxt) > 0 THEN
                     MlgDrawCenterBlock hdc, hdrTxt, 2, y + 1, rw - 2, y + h - 1, 0
@@ -2216,6 +2233,10 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
                     b1 = PEEK(BYTE, ovp + 1)
                     b2 = PEEK(BYTE, ovp + 2)
                     b3 = PEEK(BYTE, ovp + 3)
+                ELSE
+                    b0 = 0 : b1 = 0 : b2 = 0 : b3 = 0
+                END IF
+                IF (b0 OR b1 OR b2 OR b3) <> 0 THEN
                     bmpSlot = b1 AND 15
                     fontSlot = b0 AND 15
                     usingSlot = b1 AND 15
@@ -2282,9 +2303,9 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
                     END IF
                 ELSEIF ctype = 2 THEN
                     IF LEN(s) > 0 AND s <> "0" THEN
-                        MlgDrawCheck hdc, x + (w \ 2) - 6, y + (h \ 2) - 6, 1
+                        MlgDrawCheck hdc, x + (w - 12) \ 2, y + (h - 12) \ 2, 1
                     ELSE
-                        MlgDrawCheck hdc, x + (w \ 2) - 6, y + (h \ 2) - 6, 0
+                        MlgDrawCheck hdc, x + (w - 12) \ 2, y + (h - 12) \ 2, 0
                     END IF
                 ELSEIF ctype = 3 OR ctype = 4 THEN
                     textFlags = &H24
@@ -2294,10 +2315,10 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
                         textFlags = textFlags OR 2
                     END IF
                     IF w > 20 THEN
-                        MlgDrawText hdc, s, x + 2, y, x + w - 18, y + h, fg, textFlags
-                        MlgDrawGlyphBtn hdc, x + w - 17, y + 2, x + w - 2, y + h - 2, 0
+                        MlgDrawText hdc, s, x + 2, y + 1, x + w - 18, y + h + 1, fg, textFlags
+                        IF r = gSelRow(gi) AND c = gSelCol(gi) THEN MlgDrawGlyphBtn hdc, x + w - 17, y + 2, x + w - 2, y + h - 2, 0
                     ELSE
-                        MlgDrawText hdc, s, x + 1, y, x + w - 2, y + h, fg, textFlags
+                        MlgDrawText hdc, s, x + 1, y + 1, x + w - 2, y + h + 1, fg, textFlags
                     END IF
                 ELSEIF ctype = 5 THEN
                     textFlags = &H24
@@ -2307,10 +2328,10 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
                         textFlags = textFlags OR 2
                     END IF
                     IF w > 20 THEN
-                        MlgDrawText hdc, s, x + 2, y, x + w - 18, y + h, fg, textFlags
-                        MlgDrawGlyphBtn hdc, x + w - 17, y + 2, x + w - 2, y + h - 2, 1
+                        MlgDrawText hdc, s, x + 2, y + 1, x + w - 18, y + h + 1, fg, textFlags
+                        IF r = gSelRow(gi) AND c = gSelCol(gi) THEN MlgDrawGlyphBtn hdc, x + w - 17, y + 2, x + w - 2, y + h - 2, 1
                     ELSE
-                        MlgDrawText hdc, s, x + 1, y, x + w - 2, y + h, fg, textFlags
+                        MlgDrawText hdc, s, x + 1, y + 1, x + w - 2, y + h + 1, fg, textFlags
                     END IF
                 ELSEIF ctype = 6 THEN
                     IF gCallBack(gi * 8 + 5) <> 0 THEN
@@ -2376,7 +2397,7 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
                             IF gSVAlign(gi) = 1 THEN vAlignFlag = 8
                             IF gSVAlign(gi) = 3 THEN vAlignFlag = 0
                             textFlags = &H20 OR vAlignFlag OR hAlignFlags
-                            MlgDrawText hdc, s, x + 3, y, x + w - 3, y + h, fg, textFlags
+                            MlgDrawText hdc, s, x + 2, y + 1, x + w - 2, y + h + 1, fg, textFlags
                         END IF
                         IF prevFont <> 0 THEN SelectObject hdc, prevFont
                     END IF
@@ -2397,7 +2418,7 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
         r = r + 1
     LOOP
     ' selected cell border (if focused)
-    IF primaryPane <> 0 AND (GetFocus() = hWnd OR gDirtyFlag(gi) <> 0) THEN
+    IF primaryPane <> 0 THEN
         dr = gSelRow(gi)
         dc = gSelCol(gi)
         IF dr < 1 THEN dr = 1
@@ -2422,11 +2443,11 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
             IF by < hh THEN by = hh
             IF bx + bw > cw THEN bw = cw - bx
             IF by + bh > contentBottom THEN bh = contentBottom - by
-            IF bw > 2 AND bh > 2 THEN
-                MlgFillRect hdc, bx, by, bx + bw, by + 2, &H0
-                MlgFillRect hdc, bx, by + bh - 2, bx + bw, by + bh, &H0
-                MlgFillRect hdc, bx, by, bx + 2, by + bh, &H0
-                MlgFillRect hdc, bx + bw - 2, by, bx + bw, by + bh, &H0
+            IF bw > 4 AND bh > 4 THEN
+                MlgFillRect hdc, bx, by, bx + bw, by + 3, &H0
+                MlgFillRect hdc, bx, by + bh - 3, bx + bw, by + bh, &H0
+                MlgFillRect hdc, bx, by, bx + 3, by + bh, &H0
+                MlgFillRect hdc, bx + bw - 3, by, bx + bw, by + bh, &H0
             END IF
         END IF
     END IF
@@ -2534,16 +2555,19 @@ SUB MlgPaintPane(BYVAL gi AS LONG, BYVAL inHdc AS QUAD, BYVAL paneW AS LONG, BYV
         NEXT c
         tx = 66
         FOR slotNo = 1 TO 16
-            IF gSActive(MlgKey(gi, slotNo)) <> 0 AND tx + 40 <= gTabBarW(gi) THEN
-                act = 0
-                IF slotNo = gCurSheet(gi) THEN act = 1
-                IF act <> 0 THEN bg = &HFFFFFF ELSE bg = hdrClr
-                MlgFillRect hdc, tx, ty, tx + 80, ch, bg
-                MlgFillRect hdc, tx, ty, tx + 1, ch, &H0
-                MlgFillRect hdc, tx + 79, ty, tx + 80, ch, &H0
+            IF gSActive(MlgKey(gi, slotNo)) <> 0 THEN
                 sname = gSName(MlgKey(gi, slotNo))
-                MlgDrawText hdc, sname, tx, ty, tx + 79, ch, 0, &H25
-                tx = tx + 80
+                tw = MlgTabW(hdc, sname)
+                IF tx + tw <= gTabBarW(gi) THEN
+                    act = 0
+                    IF slotNo = gCurSheet(gi) THEN act = 1
+                    IF act <> 0 THEN bg = &HFFFFFF ELSE bg = hdrClr
+                    MlgFillRect hdc, tx, ty, tx + tw, ch, bg
+                    MlgFillRect hdc, tx, ty, tx + 1, ch, &H0
+                    MlgFillRect hdc, tx + tw - 1, ty, tx + tw, ch, &H0
+                    MlgDrawText hdc, sname, tx, ty, tx + tw - 1, ch, 0, &H25
+                    tx = tx + tw
+                END IF
             END IF
         NEXT slotNo
         MlgFillRect hdc, 0, ty, cw, ty + 1, &H0
@@ -2560,56 +2584,94 @@ END SUB
 SUB MlgPaintTabBar(BYVAL hdc AS QUAD, BYVAL gi AS LONG, BYVAL cw AS LONG, BYVAL ch AS LONG, BYVAL ty AS LONG)
     LOCAL c AS LONG
     LOCAL tx AS LONG
+    LOCAL tw AS LONG
     LOCAL slotNo AS LONG
+    LOCAL oldFont AS QUAD
     LOCAL act AS LONG
     LOCAL hdrClr AS LONG
     LOCAL winClr AS LONG
     LOCAL bg AS LONG
     LOCAL sname AS STRING
+    LOCAL k AS LONG
+    LOCAL lx AS LONG
+    LOCAL rx AS LONG
+    LOCAL dx AS LONG
     hdrClr = MlgHdrColor(gi)
     winClr = MlgWinColor(gi)
+    oldFont = SelectObject(hdc, gCellFont(gi))
+    ' Whole bar starts one pixel below the pane bottom; right side is the
+    ' light sheet-tab scroll area, left 299px is the tab strip (PB/Win MLG).
     MlgFillRect hdc, 0, ty, cw, ch, winClr
-    FOR c = 0 TO 3
-        MlgFillRect hdc, c * 16, ty, c * 16 + 16, ch, hdrClr
-        MlgFillRect hdc, c * 16 + 15, ty, c * 16 + 16, ch, &H0
-        IF c = 0 THEN
-            MlgFillRect hdc, c * 16 + 4, ty + 10, c * 16 + 5, ty + 12, 0
-            MlgFillRect hdc, c * 16 + 5, ty + 9, c * 16 + 6, ty + 13, 0
-            MlgFillRect hdc, c * 16 + 6, ty + 8, c * 16 + 7, ty + 14, 0
-        ELSEIF c = 1 THEN
-            MlgFillRect hdc, c * 16 + 10, ty + 10, c * 16 + 11, ty + 12, 0
-            MlgFillRect hdc, c * 16 + 9, ty + 9, c * 16 + 10, ty + 13, 0
-            MlgFillRect hdc, c * 16 + 8, ty + 8, c * 16 + 9, ty + 14, 0
-        ELSEIF c = 2 THEN
-            MlgFillRect hdc, c * 16 + 3, ty + 8, c * 16 + 5, ty + 9, 0
-            MlgFillRect hdc, c * 16 + 5, ty + 10, c * 16 + 7, ty + 11, 0
-            MlgFillRect hdc, c * 16 + 7, ty + 8, c * 16 + 10, ty + 9, 0
-            MlgFillRect hdc, c * 16 + 4, ty + 9, c * 16 + 6, ty + 10, 0
-            MlgFillRect hdc, c * 16 + 6, ty + 11, c * 16 + 8, ty + 12, 0
-        ELSE
-            MlgFillRect hdc, c * 16 + 4, ty + 8, c * 16 + 6, ty + 9, 0
-            MlgFillRect hdc, c * 16 + 6, ty + 10, c * 16 + 8, ty + 11, 0
-            MlgFillRect hdc, c * 16 + 8, ty + 8, c * 16 + 12, ty + 9, 0
-            MlgFillRect hdc, c * 16 + 5, ty + 9, c * 16 + 7, ty + 10, 0
-            MlgFillRect hdc, c * 16 + 7, ty + 11, c * 16 + 9, ty + 12, 0
-        END IF
+    MlgFillRect hdc, 0, ty, 299, ch, hdrClr
+    ' Right scroll area: white second row, light body, dark thumb line.
+    IF cw > 299 THEN
+        MlgFillRect hdc, 299, ty + 2, cw, ty + 3, &HFFFFFF
+        MlgFillRect hdc, 299, ty + 3, cw, ty + 17, winClr
+        MlgFillRect hdc, 317, ty + 10, 478, ty + 11, &H858585
+    END IF
+    ' Top border rows
+    MlgFillRect hdc, 0, ty + 1, cw, ty + 2, &H0
+    MlgFillRect hdc, 0, ty + 2, 293, ty + 3, &H0
+    ' Button separators and strip dividers
+    FOR c = 1 TO 4
+        MlgFillRect hdc, c * 16 + (c - 1), ty + 3, c * 16 + c, ty + 17, &H0
     NEXT c
+    MlgFillRect hdc, 292, ty + 1, 293, ty + 18, &H0
+    MlgFillRect hdc, 297, ty + 1, 298, ty + 18, &H0
+    ' Four scroll icons (9 rows, exact PB/Win masks)
+    FOR k = 0 TO 8
+        dx = ABS(k - 4)
+        ' button 1: bar + left triangle
+        MlgFillRect hdc, 4, ty + 6 + k, 6, ty + 7 + k, &H0
+        MlgFillRect hdc, 6 + dx, ty + 6 + k, 11, ty + 7 + k, &H0
+        ' button 2: left triangle
+        MlgFillRect hdc, 22 + dx, ty + 6 + k, 27, ty + 7 + k, &H0
+        ' button 3: right triangle
+        MlgFillRect hdc, 39, ty + 6 + k, 44 - dx, ty + 7 + k, &H0
+        ' button 4: right triangle + bar
+        MlgFillRect hdc, 54, ty + 6 + k, 59 - dx, ty + 7 + k, &H0
+        MlgFillRect hdc, 59, ty + 6 + k, 61, ty + 7 + k, &H0
+    NEXT k
     tx = 66
-    FOR slotNo = 1 TO 16
-        IF gSActive(MlgKey(gi, slotNo)) <> 0 AND tx + 40 <= gTabBarW(gi) THEN
-            act = 0
-            IF slotNo = gCurSheet(gi) THEN act = 1
-            IF act <> 0 THEN bg = &HFFFFFF ELSE bg = hdrClr
-            MlgFillRect hdc, tx, ty, tx + 80, ch, bg
-            MlgFillRect hdc, tx, ty, tx + 1, ch, &H0
-            MlgFillRect hdc, tx + 79, ty, tx + 80, ch, &H0
-            sname = gSName(MlgKey(gi, slotNo))
-            MlgDrawText hdc, sname, tx, ty, tx + 79, ch, 0, &H25
-            tx = tx + 80
-        END IF
-    NEXT slotNo
-    MlgFillRect hdc, 0, ty, cw, ty + 1, &H0
-    MlgFillRect hdc, tx, ty, tx + 1, ch, &H0
+    ' Unselected tabs first (trapezoid outline, gray fill), then the active one.
+    FOR act = 0 TO 1
+        tx = 66
+        FOR slotNo = 1 TO 16
+            IF gSActive(MlgKey(gi, slotNo)) <> 0 THEN
+                sname = gSName(MlgKey(gi, slotNo))
+                tw = MlgTabW(hdc, sname)
+                IF tx + tw <= gTabBarW(gi) THEN
+                    IF (act = 1 AND slotNo = gCurSheet(gi)) OR (act = 0 AND slotNo <> gCurSheet(gi)) THEN
+                        IF act = 0 THEN
+                            ' gray body reset (covers top border only outside slanted sides)
+                            FOR k = 0 TO 14
+                                lx = tx + (k \ 2)
+                                rx = tx + tw - ((k + 1) \ 2)
+                                MlgFillRect hdc, lx, ty + 2 + k, lx + 1, ty + 3 + k, &H0
+                                MlgFillRect hdc, rx, ty + 2 + k, rx + 1, ty + 3 + k, &H0
+                            NEXT k
+                            MlgFillRect hdc, tx + 8, ty + 17, tx + tw - 5, ty + 18, &H0
+                        ELSE
+                            FOR k = 0 TO 14
+                                lx = tx + (k \ 2)
+                                rx = tx + tw - ((k + 1) \ 2)
+                                MlgFillRect hdc, lx, ty + 2 + k, rx + 1, ty + 3 + k, &H0
+                                MlgFillRect hdc, lx + 1, ty + 2 + k, rx, ty + 3 + k, &HFFFFFF
+                            NEXT k
+                            MlgFillRect hdc, tx + 8, ty + 17, tx + tw - 5, ty + 18, &H0
+                        END IF
+                        IF act = 0 THEN
+                            MlgDrawText hdc, sname, tx, ty + 1, tx + tw, ty + 18, 0, &H25
+                        ELSE
+                            MlgDrawText hdc, sname, tx, ty + 1, tx + tw, ty + 18, 0, &H25
+                        END IF
+                    END IF
+                    tx = tx + tw - 6
+                END IF
+            END IF
+        NEXT slotNo
+    NEXT act
+    SelectObject hdc, oldFont
 END SUB
 
 SUB MlgPaintGrid(BYVAL gi AS LONG)
@@ -2645,7 +2707,7 @@ SUB MlgPaintGrid(BYVAL gi AS LONG)
     cw = rc.right
     ch = rc.bottom
     tabH = 0
-    IF gTabBarW(gi) > 0 THEN tabH = 22
+    IF gTabBarW(gi) > 0 THEN tabH = 18
     contentBottom = ch - tabH
     IF contentBottom < 0 THEN contentBottom = 0
     k = MlgCurK(gi)
@@ -2919,7 +2981,26 @@ END SUB
 FUNCTION MlgGetFmtOverrideEx(BYVAL k AS LONG, BYVAL r AS LONG, BYVAL c AS LONG, BYVAL typ AS LONG) AS LONG
     LOCAL p AS QUAD
     LOCAL b AS LONG
+    LOCAL gi AS LONG
+    LOCAL slot AS LONG
+    gi = k \ 16
     p = MlgOvPtr(k, r, c)
+    IF typ < 0 THEN
+        IF -typ = 3 THEN
+            FUNCTION = gCellFont(gi)
+            IF p <> 0 THEN
+                slot = PEEK(BYTE, p) AND 15
+                IF slot >= 1 AND slot <= 6 THEN
+                    IF gSysFont(gi * 8 + slot) <> 0 THEN FUNCTION = gSysFont(gi * 8 + slot)
+                ELSEIF slot >= 7 AND slot <= 15 THEN
+                    IF gUserFont(gi * 16 + slot) <> 0 THEN FUNCTION = gUserFont(gi * 16 + slot)
+                END IF
+            END IF
+        ELSE
+            FUNCTION = 0
+        END IF
+        EXIT FUNCTION
+    END IF
     IF p = 0 THEN
         FUNCTION = 0
         EXIT FUNCTION
@@ -4802,6 +4883,7 @@ SUB MlgStartEdit(BYVAL gi AS LONG, BYVAL r AS LONG, BYVAL c AS LONG, BYVAL ch AS
     hh = gSHdrH(k)
     IF gNoColHdr(gi) <> 0 THEN hh = 0
     hh = hh + MlgInfoHeight()
+    IF MlgInfoHeight() > 0 THEN hh = hh - 1
     y = hh
     bi = gTopRow(gi)
     IF bi < 1 THEN bi = 1
@@ -5274,7 +5356,7 @@ SUB MlgShowRMenu(BYVAL gi AS LONG, BYVAL hWnd AS QUAD, BYVAL mx AS LONG, BYVAL m
     x = mx
     y = my
     tabH = 0
-    IF gTabBarW(gi) > 0 THEN tabH = 22
+    IF gTabBarW(gi) > 0 THEN tabH = 18
     contentBottom = rc.bottom - tabH
     rw = gSRowW(k)
     IF gNoRowHdr(gi) <> 0 THEN rw = 0
@@ -5282,6 +5364,7 @@ SUB MlgShowRMenu(BYVAL gi AS LONG, BYVAL hWnd AS QUAD, BYVAL mx AS LONG, BYVAL m
     hh = rh
     IF gNoColHdr(gi) <> 0 THEN hh = 0
     hh = hh + MlgInfoHeight()
+    IF MlgInfoHeight() > 0 THEN hh = hh - 1
     rowHit = 0
     colHit = 0
     isTab = 0
@@ -5432,7 +5515,7 @@ FUNCTION MlgHitRow(BYVAL gi AS LONG, BYVAL my AS LONG) AS LONG
     k = MlgCurK(gi)
     GetClientRect gHwndG(gi), VARPTR(rc)
     tabH = 0
-    IF gTabBarW(gi) > 0 THEN tabH = 22
+    IF gTabBarW(gi) > 0 THEN tabH = 18
     cb = rc.bottom - tabH
     infoH = MlgInfoHeight()
     rw = gSRowW(k)
@@ -5614,7 +5697,7 @@ FUNCTION MlgWndProc(BYVAL hWnd AS QUAD, BYVAL uMsg AS DWORD, BYVAL wParam AS QUA
                 st = st OR &H100000
                 SetWindowLongA hWnd, -16, st
                 cls = "LISTBOX"
-                gListHwnd(gi) = CreateWindowExA(0, VARPTR(cls), "", &H50000001, 0, 0, 120, 120, hWnd, 900, GetModuleHandleA(0), 0)
+                gListHwnd(gi) = CreateWindowExA(0, VARPTR(cls), "", &H40000001, 0, 0, 120, 120, hWnd, 900, GetModuleHandleA(0), 0)
                 MlgUpdateScroll gi
                 InvalidateRect hWnd, 0, 1
             END IF
@@ -5934,7 +6017,7 @@ FUNCTION MlgWndProc(BYVAL hWnd AS QUAD, BYVAL uMsg AS DWORD, BYVAL wParam AS QUA
             x = MlgLoWordQ(lParam)
             y = MlgHiWordQ(lParam)
             tabH = 0
-            IF gTabBarW(gi) > 0 THEN tabH = 22
+            IF gTabBarW(gi) > 0 THEN tabH = 18
             contentBottom = rc.bottom - tabH
             rw = gSRowW(k)
             IF gNoRowHdr(gi) <> 0 THEN rw = 0
@@ -5942,6 +6025,7 @@ FUNCTION MlgWndProc(BYVAL hWnd AS QUAD, BYVAL uMsg AS DWORD, BYVAL wParam AS QUA
             hh = rh
             IF gNoColHdr(gi) <> 0 THEN hh = 0
             hh = hh + MlgInfoHeight()
+    IF MlgInfoHeight() > 0 THEN hh = hh - 1
             ' dropdown list popup is open: select item or dismiss
             IF gCmbGrid = gi THEN
                 cmbIdx = -1

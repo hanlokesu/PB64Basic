@@ -4,6 +4,16 @@ Complete release history for PB64Basic, newest first.
 
 The first entry is also shown in the [README](README.md#changelog).
 
+### v0.2.326 (2027-01-02)
+
+**Batch 38 validation sweep and MLG 64-bit paint parity**: this release records 50 fresh PowerBASIC samples (45 from `gsfsoftware/Tutorials`, 5 Jos\u00e9 Roca forum Petzold samples), keeps every original BAS unchanged, and improves the compiler and bundled MLG control found during the three-layer compile/runtime/semantic comparison. Final reviewed outcomes: **16 identical, 17 near, 5 MLG look-and-feel residual, 3 nondeterministic, 5 semantic-equivalent no-window, 3 DLL-only, 1 upstream missing-DLL typo**. The five `diff` cases are MLG Workbook/Printing samples with remaining border/tab-bar raster differences, documented rather than claimed pixel-identical.
+
+- **Compiler preprocessor**: `#RESOURCE` and manifest paths now resolve relative to the directory of the top-level `.bas` project file, even when the directive is expanded from an `#INCLUDE`d library in another folder. Explicit `#LINK "MLG.SLL"` overrides are redirected by basename to the shipped 64-bit MLG so a 32-bit vendor SLL cannot be picked up accidentally.
+- **MLG 64-bit clean-room control** (`MLG.dll` / `MLG.SLL`, rebuilt): fixed cell format override detection so an all-zero override no longer wipes column alignment; centered ID columns, restored row numbers when `/a2` is used, aligned info-bar height/text, redrew the tab strip and arrow buttons, restored the native checkbox drawing, and drew the active-cell border. Samples 028/030 improved from 17.9%/28.9% at the start of the investigation to 3.208%/3.631%; sample 047 became pixel-identical.
+- **Batch 38 evidence MP4**: the batch 38 evidence MP4 (1,550,874 bytes, 1920x1080, 15 fps, 40.27 s) shows the title, reviewed outcome table, nine real PB64Basic vs PB/Win 10 screenshot pairs and the boundary statement. It is the second asset on the v0.2.326 GitHub Release.
+- **Verification**: `examples\batch533_test.bas` prints `BATCH533=ok FAILURES:0` on x86_64 and i686; `verify_coverage_docs.py` remains 37 checks / 0 failures; release packaging, fresh-download ZIP smoke test and independent online readback verify the hashes.
+- **Boundary**: MLG is a clean-room API-compatible 64-bit implementation, not the original vendor binary; five Workbook/Printing samples still show MLG tab-bar/border look-and-feel raster differences (6.959%-26.624%). Android was not rebuilt or retested; the standalone IDE is not a claim of 100% JK-IDE equivalence.
+
 ### v0.2.325 (2027-01-01)
 
 **DDT Visual Designer demo video and 44-video gallery**: this release adds the requested 56-second demo of the standalone PB64Basic IDE DDT Visual Designer and updates the sticky Video Gallery to 44 videos with a short description for every entry. It is a video, documentation and verification release; compiler, runtime and IDE behavior are unchanged from v0.2.324.
