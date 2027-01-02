@@ -4,6 +4,15 @@ Complete release history for PB64Basic, newest first.
 
 The first entry is also shown in the [README](README.md#changelog).
 
+### v0.2.327 (2027-01-02)
+
+**WinExtra.inc menu constants completed (BBS topic 37)**: the PB64Basic overlay now defines the menu item flags and state constants that Windows API Headers III v1.07 leave commented out, so existing PowerBASIC menu code using `%MF_*` and `%MFS_*` compiles without unknown-equate errors.
+
+- **Header update**: `include\PB64Basic\WinExtra.inc` now provides `%MF_ENABLED`, `%MF_GRAYED`, `%MF_DISABLED`, `%MF_CHECKED`, `%MF_UNHILITE`, `%MF_HILITE`, and the corresponding `%MFS_*` aliases including `%MFS_DEFAULT`. Values follow WinUser.h; the include guard and existing definitions remain.
+- **Compatibility**: no compiler, runtime, IDE, or statement coverage change; programs that do not include `WinExtra.inc` are unaffected. Existing installations keep their customized `WinExtra.inc` and receive new definitions during setup upgrade.
+- **Verification**: `examples\batch534_test.bas` includes `WinExtra.inc` directly, checks the constant values on x86_64 and i686, and prints `BATCH534=ok FAILURES:0`; release packaging and fresh-download ZIP verification confirm the updated header is present.
+- **Boundary**: this is a header-overlay correction only; no new Windows API implementation or runtime behavior is claimed.
+
 ### v0.2.326 (2027-01-02)
 
 **Batch 38 validation sweep and MLG 64-bit paint parity**: this release records 50 fresh PowerBASIC samples (45 from `gsfsoftware/Tutorials`, 5 Jos\u00e9 Roca forum Petzold samples), keeps every original BAS unchanged, and improves the compiler and bundled MLG control found during the three-layer compile/runtime/semantic comparison. Final reviewed outcomes: **16 identical, 17 near, 5 MLG look-and-feel residual, 3 nondeterministic, 5 semantic-equivalent no-window, 3 DLL-only, 1 upstream missing-DLL typo**. The five `diff` cases are MLG Workbook/Printing samples with remaining border/tab-bar raster differences, documented rather than claimed pixel-identical.

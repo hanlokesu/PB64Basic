@@ -701,7 +701,8 @@ exit code 0:
 > - **0** documented keywords not yet implemented
 >
 > Counts are computed directly from [statement-coverage.csv](docs/statement-coverage.csv) (954 rows, deduplicated). **0** official keywords are not implemented yet; **32** entry is a fork extension, implemented here but not an official PB keyword (ACOS, ACOSH, ARRAY SELECT, ASIN, ASINH, ATANH, ATN2, CBRT, COSH, COT, COTH, CSC, CSCH, DIALOG CENTER, ERF, EXPM1, FLOOR, GRAPHIC BITMAP CAPTURE, HYPOT, ISEVEN, ISODD, LOG1P, NUL, OBJEXTERN, PRINT AT, RESOURCE SAVE FILE, SEC, SECH, SINH, TANH, TRUNC, VERSION$). Rows whose internal codegen name uses an underscore are shown here in their spaced form - `GRAPHIC_CIRCLE` appears as `GRAPHIC CIRCLE`; the raw names are in [statement-coverage.md](docs/statement-coverage.md).
-> Updated through batch 533 (v0.2.326). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> Updated through batch 534 (v0.2.327). **No official keyword remains unimplemented - every non-Tier-3 official keyword is implemented.**
+> batch 534 (v0.2.327) - WinExtra.inc overlay completed for BBS topic 37: MF_/MFS_ menu constants matching WinUser.h; batch534_test self-check; no compiler or runtime change.
 > batch 533 (v0.2.326): gsfsoftware/Tutorials batch 38 - 50 fresh samples (45 gsfsoftware + 5 Jose Roca forum Petzold); 16 identical, 17 near, 5 MLG look-and-feel residual, 3 nondeterministic (RANDOMIZE TIMER), 5 semantic-equivalent no-window cluster samples, 3 DLL-only, 1 upstream missing-DLL typo; compiler resource-base/project-dir and #LINK override fixes; expanded 64-bit clean-room MLG paint parity (centering, row numbers, info bar, tabs, checkboxes, active-cell border); evidence MP4.
 > batch 532 (v0.2.325) - DDT Visual Designer demo video (56 s, 11 control types); Video Gallery updated to 44 videos with descriptions; IDE-generated customer_entry.bas compiled and launched on x64 and i686; batch532_test self-check; no compiler, runtime or IDE change.
 > batch 531 (v0.2.324) - PB64Basic IDE intelligent completion: 586 keywords/directives, 514 multi-word statements, 13 snippets, document symbols and identifiers; typing popup, Ctrl+Space, indentation-aware snippet expansion, comment/string/REM/ASM suppression; frozen EXE rebuilt and smoke-tested; batch531_test self-check; no compiler or runtime change.
@@ -1568,6 +1569,15 @@ endorsed by the PowerBASIC company.
 ---
 
 ## Changelog
+### v0.2.327 (2027-01-02)
+
+**WinExtra.inc menu constants completed (BBS topic 37)**: the PB64Basic overlay now defines the menu item flags and state constants that Windows API Headers III v1.07 leave commented out, so existing PowerBASIC menu code using `%MF_*` and `%MFS_*` compiles without unknown-equate errors.
+
+- **Header update**: `include\PB64Basic\WinExtra.inc` now provides `%MF_ENABLED`, `%MF_GRAYED`, `%MF_DISABLED`, `%MF_CHECKED`, `%MF_UNHILITE`, `%MF_HILITE`, and the corresponding `%MFS_*` aliases including `%MFS_DEFAULT`. Values follow WinUser.h; the include guard and existing definitions remain.
+- **Compatibility**: no compiler, runtime, IDE, or statement coverage change; programs that do not include `WinExtra.inc` are unaffected. Existing installations keep their customized `WinExtra.inc` and receive new definitions during setup upgrade.
+- **Verification**: `examples\batch534_test.bas` includes `WinExtra.inc` directly, checks the constant values on x86_64 and i686, and prints `BATCH534=ok FAILURES:0`; release packaging and fresh-download ZIP verification confirm the updated header is present.
+- **Boundary**: this is a header-overlay correction only; no new Windows API implementation or runtime behavior is claimed.
+
 ### v0.2.326 (2027-01-02)
 
 **Batch 38 validation sweep and MLG 64-bit paint parity**: this release records 50 fresh PowerBASIC samples (45 from `gsfsoftware/Tutorials`, 5 José Roca forum Petzold samples), keeps every original BAS unchanged, and improves the compiler and bundled MLG control found during the three-layer compile/runtime/semantic comparison. Final reviewed outcomes: **16 identical, 17 near, 5 MLG look-and-feel residual, 3 nondeterministic, 5 semantic-equivalent no-window, 3 DLL-only, 1 upstream missing-DLL typo**. The five `diff` cases are MLG Workbook/Printing samples with remaining border/tab-bar raster differences, documented rather than claimed pixel-identical.
